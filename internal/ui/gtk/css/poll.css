@@ -25,14 +25,14 @@
 .poll-end-status {
   margin: 0 12px 0 8px;
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .poll-end-status { margin: 3px 12px 0; }
-.dark .poll-subtitle, .dark .poll-end-status { color: @secondary_dark; }
+.dark .poll-subtitle, .dark .poll-end-status { color: var(--secondary_dark); }
 .dark .out .poll-subtitle, .dark .out .poll-end-status { color: #adc4ba; }
-.poll-end-status.ended { color: @destructive; }
-.dark .bubble .poll-end-status.ended { color: @destructive_dark; }
+.poll-end-status.ended { color: var(--destructive); }
+.dark .bubble .poll-end-status.ended { color: var(--destructive_dark); }
 
 .poll-options { margin-top: 6px; }
 
@@ -70,37 +70,37 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
 .poll-indicator {
   min-width: 14px;
   min-height: 14px;
-  border: 2px solid @secondary;
+  border: 2px solid var(--secondary);
   border-radius: 50%;
   transition: background-color 160ms ease-out, border-color 160ms ease-out;
 }
-.dark .poll-indicator { border-color: @secondary_dark; }
+.dark .poll-indicator { border-color: var(--secondary_dark); }
 .poll-indicator.checked {
-  border-color: @action;
-  background: @action;
+  border-color: var(--action);
+  background: var(--action);
 }
 .dark .poll-indicator.checked {
   border-color: var(--accent);
   background: var(--accent);
 }
 .poll-check { color: #ffffff; }
-.dark .poll-check { color: @recv_bg_dark; }
-.dark .out .poll-check { color: @sent_bg_dark; }
+.dark .poll-check { color: var(--recv_bg_dark); }
+.dark .out .poll-check { color: var(--sent_bg_dark); }
 
 .poll-voters .poll-voter-avatar {
   min-width: 16px;
   min-height: 16px;
   background: #d9fdd3;
-  box-shadow: 0 0 0 1px @recv_bg;
+  box-shadow: 0 0 0 1px var(--recv_bg);
 }
 .poll-voters .poll-voter-avatar + .poll-voter-avatar { margin-left: -5px; }
-.out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px @sent_bg; }
+.out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px var(--sent_bg); }
 .dark .poll-voters .poll-voter-avatar {
   background: #10372b;
-  box-shadow: 0 0 0 1px @recv_bg_dark;
+  box-shadow: 0 0 0 1px var(--recv_bg_dark);
 }
-.dark .out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px @sent_bg_dark; }
-.poll-voter-avatar .sender-avatar-icon { color: @action; }
+.dark .out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px var(--sent_bg_dark); }
+.poll-voter-avatar .sender-avatar-icon { color: var(--action); }
 .dark .poll-voter-avatar .sender-avatar-icon { color: var(--accent); }
 
 .poll-more, .poll-count {
@@ -120,15 +120,15 @@ progressbar.poll-bar > trough > progress {
   background: rgba(0, 0, 0, 0.12);
 }
 .dark progressbar.poll-bar > trough { background: rgba(255, 255, 255, 0.15); }
-progressbar.poll-bar > trough > progress { background: @action; }
+progressbar.poll-bar > trough > progress { background: var(--action); }
 .dark progressbar.poll-bar > trough > progress { background: var(--accent); }
 
 .poll-error, .poll-more-options {
   margin: 4px 12px;
   font-size: 12px;
 }
-.poll-error { color: @destructive; }
-.dark .poll-error { color: @destructive_dark; }
+.poll-error { color: var(--destructive); }
+.dark .poll-error { color: var(--destructive_dark); }
 .poll-meta { margin: 0 12px 12px; }
 .poll-meta .bubble-meta { font-size: 12px; }
 
@@ -142,7 +142,7 @@ button.poll-view-votes {
   box-shadow: none;
   font-size: 14px;
   font-weight: 500;
-  color: @action;
+  color: var(--action);
 }
 .dark button.poll-view-votes {
   border-top-color: rgba(255, 255, 255, 0.10);
@@ -150,9 +150,9 @@ button.poll-view-votes {
 }
 /* Switched off (nobody voted yet): the card's secondary text colour, not
    dimmed further (at 65 % it was 2.7:1). */
-button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
-.dark button.poll-view-votes:disabled { color: @secondary_dark; }
-.dark .out button.poll-view-votes:disabled { color: alpha(@dark_text, 0.7); }
+button.poll-view-votes:disabled { color: var(--secondary); opacity: 1; }
+.dark button.poll-view-votes:disabled { color: var(--secondary_dark); }
+.dark .out button.poll-view-votes:disabled { color: color-mix(in srgb, var(--dark_text) 70%, transparent); }
 
 /* ---------- votes panel ---------- */
 
@@ -163,7 +163,7 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 .poll-votes-question {
   font-size: 16px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
   margin-bottom: 4px;
 }
 
@@ -173,18 +173,18 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 
 .poll-votes-summary {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
   margin-bottom: 16px;
 }
 
 .dark .poll-votes-summary {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .poll-votes-option {
   font-size: 14px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .poll-votes-option {
@@ -207,7 +207,7 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 
 .poll-votes-pill.winner,
 .dark .poll-votes-pill.winner {
-  background-color: @action;
+  background-color: var(--action);
   color: #ffffff;
 }
 
@@ -215,12 +215,12 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 .poll-votes-empty {
   font-size: 12px;
   padding-left: 4px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .poll-votes-none,
 .dark .poll-votes-empty {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .poll-voter-row {
@@ -230,7 +230,7 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 .poll-voter-name {
   font-size: 14px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .poll-voter-name {
@@ -239,9 +239,9 @@ button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
 
 .poll-voter-time {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .poll-voter-time {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }

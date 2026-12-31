@@ -87,11 +87,11 @@ button.folder-option:focus:focus-visible {
 /* The list a Settings drop-down opens is a menu too. */
 dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
   outline-width: 0;
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark dropdown.settings-dropdown-button > popover listview > row:focus:focus-visible {
-  background-color: @hover_dark;
+  background-color: var(--hover_dark);
 }
 
 /* A scrolled area takes the focus itself only when nothing inside it
@@ -116,7 +116,7 @@ window.main-window.quiet-focus :focus:focus-visible {
  * theme paints blue with the focus and grey without). The text keeps its
  * own colour. */
 selection {
-  background-color: alpha(var(--accent), 0.3);
+  background-color: color-mix(in srgb, var(--accent) 30%, transparent);
   color: inherit;
 }
 
@@ -307,13 +307,13 @@ popover.message-menu button.msg-action:hover:active {
 }
 
 .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover {
-  border-color: @destructive;
-  background-color: alpha(@destructive, 0.1);
+  border-color: var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
 
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover {
-  border-color: @destructive_dark;
-  background-color: alpha(@destructive_dark, 0.12);
+  border-color: var(--destructive_dark);
+  background-color: color-mix(in srgb, var(--destructive_dark) 12%, transparent);
 }
 
 .info-dialog-buttons > button:active,
@@ -322,7 +322,7 @@ button.poll-dialog-cancel:active,
 button.poll-dialog-cancel:hover:active,
 button.poll-dialog-add:active,
 button.poll-dialog-add:hover:active {
-  background-color: alpha(var(--accent), 0.2);
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 .info-dialog-buttons > button.info-dialog-default:active,
@@ -351,19 +351,19 @@ menubutton.new-chat > button:hover:active,
 
 .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:active,
 .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover:active {
-  border-color: @destructive;
-  background-color: alpha(@destructive, 0.2);
+  border-color: var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 20%, transparent);
 }
 
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:active,
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger:hover:active {
-  border-color: @destructive_dark;
-  background-color: alpha(@destructive_dark, 0.22);
+  border-color: var(--destructive_dark);
+  background-color: color-mix(in srgb, var(--destructive_dark) 22%, transparent);
 }
 
 .msg-delete-buttons > button.msg-delete-button.danger:active,
 .msg-delete-buttons > button.msg-delete-button.danger:hover:active {
-  background-color: alpha(currentColor, 0.26);
+  background-color: color-mix(in srgb, currentColor 26%, transparent);
 }
 
 /* Calls actions and the Settings drop-down */

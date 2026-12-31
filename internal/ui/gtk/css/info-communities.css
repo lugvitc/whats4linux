@@ -1,10 +1,10 @@
 /* Sidebar rows share the chat list styles in sidebar.css. */
 .community-row.selected {
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
 }
 
 .dark .community-row.selected {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 /* ---------- tab states (p-8 text-sm text-gray-500 / dark gray-400) ---------- */
@@ -16,7 +16,7 @@
 label.tab-status {
   padding: 24px 16px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .tab-status-box label.tab-status {
@@ -24,16 +24,16 @@ label.tab-status {
 }
 
 .dark label.tab-status {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 label.tab-status.tab-empty-hint {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark label.tab-status.tab-empty-hint {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .tab-empty-icon {
@@ -41,7 +41,7 @@ label.tab-status.tab-empty-hint {
 }
 
 .dark .tab-empty-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.tab-action {
@@ -62,11 +62,11 @@ button.tab-action:hover {
 /* ---------- community avatars (rounded squares) ---------- */
 
 .square-avatar {
-  color: @primary; /* AVATAR_ICON_COLOR; the dark value differs so a theme switch redraws */
+  color: var(--primary); /* AVATAR_ICON_COLOR; the dark value differs so a theme switch redraws */
 }
 
 .dark .square-avatar {
-  color: @badge_text;
+  color: var(--badge_text);
 }
 
 .square-avatar-80 {
@@ -92,17 +92,17 @@ button.tab-action:hover {
 }
 
 .dark .communities-welcome-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .communities-welcome-hint {
   margin-top: 16px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .communities-welcome-hint {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* ---------- community home (bg-light-secondary / dark-bg) ---------- */
@@ -138,15 +138,15 @@ button.tab-action:hover {
 
 .community-card {
   padding-bottom: 10px;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
-.dark .community-card { border-color: @divider_dark; }
+.dark .community-card { border-color: var(--divider_dark); }
 /* 2 px above and below every row, as between the rows of the chat list. */
 .community-card .community-row { margin: 2px 0; }
 .community-row .chat-name { font-weight: 600; }
-.community-card .community-row:hover { background: @hover; }
-.dark .community-card .community-row:hover { background: @hover_dark; }
+.community-card .community-row:hover { background: var(--hover); }
+.dark .community-card .community-row:hover { background: var(--hover_dark); }
 
 button.community-more, button.community-shortcut {
   padding: 0;
@@ -159,7 +159,7 @@ button.community-more, button.community-shortcut {
 button.community-more {
   min-height: 56px;
   padding: 0 12px; /* the row's; the label is placed by newCommunityRow */
-  color: @action;
+  color: var(--action);
   font-weight: 400;
   font-size: 16px;
 }
@@ -173,8 +173,8 @@ button.community-shortcut.community-create {
   padding: 12px 12px;
   min-height: 48px;
 }
-button.community-shortcut:hover, button.community-more:hover { background-color: @hover; }
-.dark button.community-shortcut:hover, .dark button.community-more:hover { background-color: @hover_dark; }
+button.community-shortcut:hover, button.community-more:hover { background-color: var(--hover); }
+.dark button.community-shortcut:hover, .dark button.community-more:hover { background-color: var(--hover_dark); }
 .community-action-icon {
   border-radius: 999px;
   padding: 9px;
@@ -195,15 +195,15 @@ button.community-back {
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 button.community-back:hover {
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
 }
 
 .dark button.community-back {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .dark button.community-back:hover {
@@ -213,75 +213,75 @@ button.community-back:hover {
 .community-top-name {
   font-size: 16px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .community-top-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .community-top-members {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .community-top-members {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .community-hero {
   margin: 12px 12px 0;
   border-radius: 16px;
   padding: 32px 24px 24px;
-  background-color: @panel;
+  background-color: var(--panel);
 }
 
 .dark .community-hero {
-  background-color: @panel_dark;
+  background-color: var(--panel_dark);
 }
 
 .community-hero-name {
   margin-top: 16px;
   font-size: 20px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .community-hero-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .community-hero-subtitle {
   margin-top: 8px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .community-hero-subtitle.topic {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .community-hero-subtitle,
 .dark .community-hero-subtitle.topic {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .community-status {
   padding: 24px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .community-status.error {
-  color: @destructive;
+  color: var(--destructive);
 }
 
 .dark .community-status {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .dark .community-status.error {
-  color: @destructive_dark;
+  color: var(--destructive_dark);
 }
 
 /* Rows have the Chats row's box (.chat-row: inset 10 px, 48 px plus
@@ -302,9 +302,9 @@ button.community-back:hover {
   padding: 14px 10px 8px;
   font-size: 14px;
   font-weight: 600;
-  color: @secondary;
+  color: var(--secondary);
 }
-.dark .community-section-header { color: @secondary_dark; }
+.dark .community-section-header { color: var(--secondary_dark); }
 button.community-group-row {
   min-height: 48px;
   margin: 2px 0;
@@ -317,15 +317,15 @@ button.community-group-row {
 }
 .community-group-row .chat-name { font-weight: 400; }
 .community-group-row .chat-preview { font-weight: 400; }
-button.community-group-row:hover { background-color: @hover; }
-.dark button.community-group-row:hover { background-color: @hover_dark; }
+button.community-group-row:hover { background-color: var(--hover); }
+.dark button.community-group-row:hover { background-color: var(--hover_dark); }
 button.community-group-row.selected { background-color: #e5e7eb; }
-.dark button.community-group-row.selected { background-color: @dark_tertiary; }
+.dark button.community-group-row.selected { background-color: var(--dark_tertiary); }
 
 .community-empty {
   padding: 16px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .community-empty.centered {
@@ -339,7 +339,7 @@ button.community-group-row.selected { background-color: #e5e7eb; }
 }
 
 .dark .community-empty {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* A group we are not in (opacity-75): shown and focusable, never opened,
@@ -366,9 +366,9 @@ button.community-group-row.not-joined:hover {
 }
 .info-community-block {
   margin: 0 20px;
-  border-top: 1px solid @divider;
+  border-top: 1px solid var(--divider);
   padding: 10px 0;
 }
-.dark .info-community-block { border-top-color: @divider_dark; }
+.dark .info-community-block { border-top-color: var(--divider_dark); }
 button.info-community .info-row-title { font-size: 16px; }
 button.info-community .info-muted { font-size: 14px; }

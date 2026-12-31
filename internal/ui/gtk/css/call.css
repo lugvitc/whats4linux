@@ -6,16 +6,16 @@
   margin: 8px;
   padding: 12px;
   border-radius: 16px;
-  border: 1px solid @divider;
-  background-color: @panel;
+  border: 1px solid var(--divider);
+  background-color: var(--panel);
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .call-overlay {
   border-color: rgba(255, 255, 255, 0.1);
-  background-color: @sheet_dark;
-  color: @dark_text;
+  background-color: var(--sheet_dark);
+  color: var(--dark_text);
 }
 
 /* The other side's picture, or why there is none. */
@@ -29,11 +29,11 @@
 
 .call-video-hint {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .call-video-hint {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .call-name {
@@ -44,7 +44,7 @@
 .call-status,
 .call-duration {
   font-size: 12px;
-  color: @action;
+  color: var(--action);
 }
 
 .dark .call-status,
@@ -82,17 +82,17 @@ button.call-people {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
   font-size: 12px;
   font-weight: normal;
 }
 
 .dark button.call-people {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.call-people:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark button.call-people:hover {
@@ -127,12 +127,12 @@ button.call-people.open .call-chevron-icon {
 }
 
 .call-person-state {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 12px;
 }
 
 .dark .call-person-state {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .call-person.away {
@@ -144,33 +144,33 @@ button.call-people.open .call-chevron-icon {
 .call-camera-line {
   margin-top: 8px;
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .call-camera-line {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .call-camera-line.call-mic-line {
-  color: @destructive;
+  color: var(--destructive);
 }
 
 .dark .call-camera-line.call-mic-line {
-  color: @destructive_dark;
+  color: var(--destructive_dark);
 }
 
 /* The camera is open, or may be: the colours of the active device row. */
 .call-camera-line.live {
   padding: 6px 10px;
   border-radius: 10px;
-  background-color: @sent_bg;
-  color: @primary;
+  background-color: var(--sent_bg);
+  color: var(--primary);
   font-weight: 500;
 }
 
 .dark .call-camera-line.live {
   background-color: #103629;
-  color: @sent_bg;
+  color: var(--sent_bg);
 }
 
 /* The same over a page that covers the card: a notice like the toast. */
@@ -178,8 +178,8 @@ button.call-people.open .call-chevron-icon {
   margin: 16px;
   padding: 6px 6px 6px 14px;
   border-radius: 9999px;
-  background-color: @sent_bg;
-  color: @primary;
+  background-color: var(--sent_bg);
+  color: var(--primary);
   font-size: 13px;
   font-weight: 500;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -187,7 +187,7 @@ button.call-people.open .call-chevron-icon {
 
 .dark .call-camera-pill {
   background-color: #103629;
-  color: @sent_bg;
+  color: var(--sent_bg);
 }
 
 /* ---------- chevron ---------- */
@@ -201,15 +201,15 @@ button.call-chevron {
   background: none;
   background-image: none;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 button.call-chevron:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark button.call-chevron {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .dark button.call-chevron:hover {
@@ -259,12 +259,12 @@ button.call-button.call-toggle {
   min-width: 0;
   padding: 4px 8px;
   background-color: #e5e7e8;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark button.call-button.call-toggle {
-  background-color: @hover_dark;
-  color: @dark_text;
+  background-color: var(--hover_dark);
+  color: var(--dark_text);
 }
 
 button.call-button.call-toggle:hover {
@@ -331,7 +331,7 @@ button.call-button:disabled {
 .call-devices {
   margin-bottom: 8px;
   padding-bottom: 4px;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .call-devices {
@@ -346,21 +346,21 @@ button.call-button:disabled {
   padding: 0 4px 4px 4px;
   font-size: 13px;
   font-weight: 600;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .call-device-title {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .call-device-status {
   padding: 8px 4px 0 4px;
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .call-device-status {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.call-device {
@@ -373,15 +373,15 @@ button.call-device {
   box-shadow: none;
   font-size: 12px;
   font-weight: normal;
-  color: @primary;
+  color: var(--primary);
 }
 
 button.call-device:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark button.call-device {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .dark button.call-device:hover {

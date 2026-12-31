@@ -13,12 +13,12 @@
 }
 
 .media-placeholder {
-  background-color: @divider;
+  background-color: var(--divider);
   border-radius: 8px;
 }
 
 .dark .media-placeholder {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 .media-placeholder.loaded,

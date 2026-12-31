@@ -8,7 +8,7 @@
 
 .system-pill {
   background-color: rgba(255, 255, 255, 0.8);
-  color: @secondary;
+  color: var(--secondary);
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 9999px;
@@ -17,7 +17,7 @@
 
 .dark .system-pill {
   background-color: rgba(255, 255, 255, 0.1);
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* ---------- JumpToMessage highlight (1.5 s) ---------- */
@@ -38,7 +38,7 @@ button.bubble-chevron {
   border: none;
   border-radius: 0 10px 10px 0;
   background: radial-gradient(ellipse 32px 28px at 85% 45%,
-                              currentColor 54%, alpha(currentColor, 0) 92%);
+                              currentColor 54%, color-mix(in srgb, currentColor 0%, transparent) 92%);
   box-shadow: none;
   opacity: 0;
   transition: opacity 120ms cubic-bezier(0.13, 0.87, 0.5, 1);
@@ -49,17 +49,17 @@ button.bubble-chevron {
  * (the glyph itself is symmetric). */
 button.bubble-chevron:dir(rtl) { transform: scaleX(-1); }
 
-.bubble.in + .bubble-chevron { color: @recv_bg; }
-.bubble.out + .bubble-chevron { color: @sent_bg; }
-.dark .bubble.in + .bubble-chevron { color: @recv_bg_dark; }
-.dark .bubble.out + .bubble-chevron { color: @sent_bg_dark; }
+.bubble.in + .bubble-chevron { color: var(--recv_bg); }
+.bubble.out + .bubble-chevron { color: var(--sent_bg); }
+.dark .bubble.in + .bubble-chevron { color: var(--recv_bg_dark); }
+.dark .bubble.out + .bubble-chevron { color: var(--sent_bg_dark); }
 
 .bubble-chevron .menu-arrow {
-  color: @secondary;
+  color: var(--secondary);
   transform: translateX(32px);
   transition: transform 120ms cubic-bezier(0.13, 0.87, 0.5, 1);
 }
-.dark .bubble-chevron .menu-arrow { color: @secondary_dark; }
+.dark .bubble-chevron .menu-arrow { color: var(--secondary_dark); }
 .dark .bubble.out + .bubble-chevron .menu-arrow { color: #a7c4b9; }
 
 /* What lies beneath the arrow decides its backing; the row sets one of
@@ -88,44 +88,44 @@ button.bubble-chevron.over-art {
 button.bubble-chevron.over-quote {
   border-radius: 0 8px 0 0;
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.05) 50%, alpha(mix(currentColor, black, 0.05), 0) 100%);
+                              color-mix(in srgb, currentColor 95%, black 5%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 95%, black 5%) 0%, transparent) 100%);
 }
 button.bubble-chevron.over-quote.card-hover {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.1) 50%, alpha(mix(currentColor, black, 0.1), 0) 100%);
+                              color-mix(in srgb, currentColor 90%, black 10%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 90%, black 10%) 0%, transparent) 100%);
 }
 .dark button.bubble-chevron.over-quote {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.21) 50%, alpha(mix(currentColor, black, 0.21), 0) 100%);
+                              color-mix(in srgb, currentColor 79%, black 21%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 79%, black 21%) 0%, transparent) 100%);
 }
 .dark button.bubble-chevron.over-quote.card-hover {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.35) 50%, alpha(mix(currentColor, black, 0.35), 0) 100%);
+                              color-mix(in srgb, currentColor 65%, black 35%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 65%, black 35%) 0%, transparent) 100%);
 }
 button.bubble-chevron.over-quote.card-pressed {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.14) 50%, alpha(mix(currentColor, black, 0.14), 0) 100%);
+                              color-mix(in srgb, currentColor 86%, black 14%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 86%, black 14%) 0%, transparent) 100%);
 }
 .dark button.bubble-chevron.over-quote.card-pressed {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.42) 50%, alpha(mix(currentColor, black, 0.42), 0) 100%);
+                              color-mix(in srgb, currentColor 58%, black 42%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 58%, black 42%) 0%, transparent) 100%);
 }
 button.bubble-chevron.over-link {
   border-radius: 0 6px 0 0;
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.1) 50%, alpha(mix(currentColor, black, 0.1), 0) 100%);
+                              color-mix(in srgb, currentColor 90%, black 10%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 90%, black 10%) 0%, transparent) 100%);
 }
 button.bubble-chevron.over-link.card-hover {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.13) 50%, alpha(mix(currentColor, black, 0.13), 0) 100%);
+                              color-mix(in srgb, currentColor 87%, black 13%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 87%, black 13%) 0%, transparent) 100%);
 }
 .dark button.bubble-chevron.over-link {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.25) 50%, alpha(mix(currentColor, black, 0.25), 0) 100%);
+                              color-mix(in srgb, currentColor 75%, black 25%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 75%, black 25%) 0%, transparent) 100%);
 }
 .dark button.bubble-chevron.over-link.card-hover {
   background: radial-gradient(ellipse 59% 46% at 59% 53%,
-                              mix(currentColor, black, 0.3) 50%, alpha(mix(currentColor, black, 0.3), 0) 100%);
+                              color-mix(in srgb, currentColor 70%, black 30%) 50%, color-mix(in srgb, color-mix(in srgb, currentColor 70%, black 30%) 0%, transparent) 100%);
 }
 
 .bubble-wrap:hover > .bubble-chevron,
@@ -188,13 +188,13 @@ button.bubble-chevron.retry-visible { margin-right: 26px; }
 /* ---------- side panel (ChatInfo.tsx: back arrow + title header) ---------- */
 
 .side-panel {
-  background-color: @panel;
-  border-left: 1px solid @divider;
+  background-color: var(--panel);
+  border-left: 1px solid var(--divider);
 }
 
 .dark .side-panel {
-  background-color: @dark_bg;
-  border-left-color: @divider_dark;
+  background-color: var(--dark_bg);
+  border-left-color: var(--divider_dark);
 }
 
 /* Over the whole content pane the panel starts at the split pane's own
@@ -205,29 +205,29 @@ button.bubble-chevron.retry-visible { margin-right: 26px; }
 }
 
 .dark .main-paned.end-covered > separator {
-  background-color: @dark_bg;
+  background-color: var(--dark_bg);
 }
 
 .side-panel-header {
   min-height: 40px;
   padding: 12px;
-  background-color: @panel;
-  border-bottom: 1px solid @divider;
+  background-color: var(--panel);
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .side-panel-header {
-  background-color: @dark_bg;
-  border-bottom-color: @divider_dark;
+  background-color: var(--dark_bg);
+  border-bottom-color: var(--divider_dark);
 }
 
 .side-panel-title {
   font-size: 16px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .side-panel-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* ---------- full pages (SettingsScreen.tsx covers the window) ---------- */

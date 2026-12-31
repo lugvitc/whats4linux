@@ -50,11 +50,11 @@
   border: 3px solid transparent;
   border-radius: 9999px;
   background-clip: padding-box;
-  background-color: alpha(@secondary, 0.45);
+  background-color: color-mix(in srgb, var(--secondary) 45%, transparent);
   transition: min-width 120ms ease-out, min-height 120ms ease-out, background-color 120ms ease-out;
 }
 
-.main-window.dark scrollbar slider { background-color: alpha(@secondary_dark, 0.5); }
+.main-window.dark scrollbar slider { background-color: color-mix(in srgb, var(--secondary_dark) 50%, transparent); }
 
 .main-window scrollbar.vertical slider {
   min-width: 6px;
@@ -78,14 +78,14 @@
 .main-window scrollbar.vertical > range.fine-tune slider { min-width: 4px; }
 .main-window scrollbar.horizontal > range.fine-tune slider { min-height: 4px; }
 
-.main-window scrollbar slider:hover { background-color: alpha(@secondary, 0.65); }
-.main-window.dark scrollbar slider:hover { background-color: alpha(@secondary_dark, 0.7); }
+.main-window scrollbar slider:hover { background-color: color-mix(in srgb, var(--secondary) 65%, transparent); }
+.main-window.dark scrollbar slider:hover { background-color: color-mix(in srgb, var(--secondary_dark) 70%, transparent); }
 
 .main-window scrollbar slider:active,
-.main-window scrollbar > range.dragging slider { background-color: alpha(@secondary, 0.85); }
+.main-window scrollbar > range.dragging slider { background-color: color-mix(in srgb, var(--secondary) 85%, transparent); }
 
 .main-window.dark scrollbar slider:active,
-.main-window.dark scrollbar > range.dragging slider { background-color: alpha(@secondary_dark, 0.9); }
+.main-window.dark scrollbar > range.dragging slider { background-color: color-mix(in srgb, var(--secondary_dark) 90%, transparent); }
 
 .main-window scrollbar slider:disabled,
 .main-window.dark scrollbar slider:disabled { background-color: transparent; }

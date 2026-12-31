@@ -9,25 +9,25 @@
 }
 
 .msg-search-pill {
-  background: @light_secondary;
+  background: var(--light_secondary);
   border-radius: 9999px;
   padding: 0 8px 0 16px;
   min-height: 40px;
 }
 
 .dark .msg-search-pill {
-  background: @dark_tertiary;
+  background: var(--dark_tertiary);
 }
 
 .msg-search-icon,
 .msg-search-anyone {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 text.msg-search-text,
 text.msg-search-people {
   font-size: 14px;
-  color: @primary;
+  color: var(--primary);
   caret-color: var(--accent);
   background: none;
   border: none;
@@ -36,7 +36,7 @@ text.msg-search-people {
 
 text.msg-search-text > placeholder,
 text.msg-search-people > placeholder {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 button.msg-search-clear,
@@ -49,23 +49,23 @@ button.msg-search-chip-clear {
   padding: 6px;
   min-width: 0;
   min-height: 0;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark button.msg-search-clear,
 .dark button.msg-search-filter,
 .dark button.msg-search-chip-clear {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 button.msg-search-filter:hover,
 button.msg-search-clear:hover,
 button.msg-search-chip-clear:hover {
-  background: alpha(@muted, 0.15);
+  background: color-mix(in srgb, var(--muted) 15%, transparent);
 }
 
 button.msg-search-filter.active {
-  color: @action;
+  color: var(--action);
 }
 
 .msg-search-chips {
@@ -73,7 +73,7 @@ button.msg-search-filter.active {
 }
 
 .msg-search-chip {
-  background: alpha(var(--accent), 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   border-radius: 9999px;
   padding: 0 2px 0 4px;
 }
@@ -89,7 +89,7 @@ button.msg-search-chip-body {
 .msg-search-status,
 .msg-search-footer,
 .msg-search-pop-note {
-  color: @secondary;
+  color: var(--secondary);
   padding: 16px 8px;
 }
 
@@ -110,7 +110,7 @@ row.msg-search-row {
 }
 
 .msg-search-when {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 0.85em;
 }
 
@@ -141,8 +141,8 @@ button.msg-search-end {
   border: none;
   border-radius: 12px;
   box-shadow: none;
-  background: @light_secondary;
-  color: @primary;
+  background: var(--light_secondary);
+  color: var(--primary);
 }
 
 button.msg-search-end:hover {
@@ -150,13 +150,13 @@ button.msg-search-end:hover {
 }
 
 button.msg-search-end:checked {
-  background: alpha(var(--accent), 0.2);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .msg-search-end-name {
   font-size: 0.85em;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 calendar.msg-search-calendar > grid > label.day-number:checked {
@@ -164,14 +164,14 @@ calendar.msg-search-calendar > grid > label.day-number:checked {
   color: var(--on-accent);
 }
 
-.dark text.msg-search-text, .dark text.msg-search-people { color: @dark_text; }
+.dark text.msg-search-text, .dark text.msg-search-people { color: var(--dark_text); }
 .dark text.msg-search-text > placeholder, .dark text.msg-search-people > placeholder,
 .dark .msg-search-icon, .dark .msg-search-anyone, .dark .msg-search-status,
 .dark .msg-search-footer, .dark .msg-search-pop-note, .dark .msg-search-when,
-.dark .msg-search-end-name { color: @secondary_dark; }
+.dark .msg-search-end-name { color: var(--secondary_dark); }
 .dark button.msg-search-filter.active { color: var(--accent); }
-.dark button.msg-search-end { background: @dark_tertiary; color: @dark_text; }
+.dark button.msg-search-end { background: var(--dark_tertiary); color: var(--dark_text); }
 .dark button.msg-search-end:hover { background: #393b3b; }
-.dark button.msg-search-end:checked { background: alpha(var(--accent), 0.2); }
-row.msg-search-row:hover, row.msg-search-sender:hover { background-color: @hover; }
-.dark row.msg-search-row:hover, .dark row.msg-search-sender:hover { background-color: @hover_dark; }
+.dark button.msg-search-end:checked { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+row.msg-search-row:hover, row.msg-search-sender:hover { background-color: var(--hover); }
+.dark row.msg-search-row:hover, .dark row.msg-search-sender:hover { background-color: var(--hover_dark); }

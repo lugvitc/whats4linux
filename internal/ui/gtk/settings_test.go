@@ -30,7 +30,7 @@ func setTestIsolateScreens(t testing.TB, builtins bool) {
 }
 
 func TestFontScaleCSS(t *testing.T) {
-	css := `@define-color accent #21c063;
+	css := `:root { --accent_dark: #21c063; }
 /* a comment { font-size: 99px; } */
 window.main-window { background: red; font-size: 14px; color: black; }
 .a, .b > label { font-size: 13px }

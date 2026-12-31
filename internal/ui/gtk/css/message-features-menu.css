@@ -3,9 +3,9 @@ popover.chat-menu > contents,
 popover.message-menu > contents {
   min-width: 144px;
   padding: 6px;
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 16px;
-  background-color: @panel;
+  background-color: var(--panel);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
 }
 
@@ -24,12 +24,12 @@ popover.message-menu.motion-again > contents { animation: menu-open-again 160ms 
 }
 
 popover.message-menu > contents { min-width: 224px; }
-popover.header-chat-menu separator { margin: 6px 8px; background: @divider; }
-.dark popover.header-chat-menu separator { background: @divider_dark; }
+popover.header-chat-menu separator { margin: 6px 8px; background: var(--divider); }
+.dark popover.header-chat-menu separator { background: var(--divider_dark); }
 .dark popover.chat-menu > contents,
 .dark popover.message-menu > contents {
-  background-color: @sheet_dark;
-  border-color: @divider_dark;
+  background-color: var(--sheet_dark);
+  border-color: var(--divider_dark);
 }
 
 popover.chat-menu modelbutton,
@@ -41,33 +41,33 @@ popover.message-menu button.msg-action {
   border-radius: 10px;
   font-size: 14px;
   font-weight: normal;
-  color: @primary;
+  color: var(--primary);
   transition: background-color 120ms ease-out;
 }
 
 .dark popover.chat-menu modelbutton,
 .dark popover.chat-menu button.msg-action,
-.dark popover.message-menu button.msg-action { color: @dark_text; }
+.dark popover.message-menu button.msg-action { color: var(--dark_text); }
 
 popover.chat-menu modelbutton:hover,
 popover.chat-menu modelbutton:focus-visible,
 popover.chat-menu button.msg-action:hover,
 popover.chat-menu button.msg-action:focus-visible,
 popover.message-menu button.msg-action:hover,
-popover.message-menu button.msg-action:focus-visible { background-color: @hover; }
+popover.message-menu button.msg-action:focus-visible { background-color: var(--hover); }
 
 .dark popover.chat-menu modelbutton:hover,
 .dark popover.chat-menu modelbutton:focus-visible,
 .dark popover.chat-menu button.msg-action:hover,
 .dark popover.chat-menu button.msg-action:focus-visible,
 .dark popover.message-menu button.msg-action:hover,
-.dark popover.message-menu button.msg-action:focus-visible { background-color: @hover_dark; }
+.dark popover.message-menu button.msg-action:focus-visible { background-color: var(--hover_dark); }
 
 .msg-action-icon { color: inherit; opacity: 0.8; }
 popover.chat-menu button.msg-action.danger,
-popover.message-menu button.msg-action.danger { color: @destructive; }
+popover.message-menu button.msg-action.danger { color: var(--destructive); }
 .dark popover.chat-menu button.msg-action.danger,
-.dark popover.message-menu button.msg-action.danger { color: @destructive_dark; }
+.dark popover.message-menu button.msg-action.danger { color: var(--destructive_dark); }
 
 /* delete dialog */
 
@@ -86,9 +86,9 @@ popover.message-menu button.msg-action.danger { color: @destructive; }
   color: var(--on-accent);
 }
 .msg-delete-buttons > button.msg-delete-button:hover { background-color: var(--accent-hover); }
-.msg-delete-buttons > button.msg-delete-button.danger { border-color: @destructive; background: none; color: @destructive; }
-.dark .msg-delete-buttons > button.msg-delete-button.danger { border-color: @destructive_dark; color: @destructive_dark; }
-.msg-delete-buttons > button.msg-delete-button.danger:hover { background: alpha(currentColor,0.17); }
+.msg-delete-buttons > button.msg-delete-button.danger { border-color: var(--destructive); background: none; color: var(--destructive); }
+.dark .msg-delete-buttons > button.msg-delete-button.danger { border-color: var(--destructive_dark); color: var(--destructive_dark); }
+.msg-delete-buttons > button.msg-delete-button.danger:hover { background: color-mix(in srgb, currentColor 17%, transparent); }
 
 popover.header-chat-menu > contents { min-width: 208px; padding: 6px; }
 popover.header-chat-menu button.msg-action { min-height: 20px; padding: 7px 8px; border-radius: 9px; }

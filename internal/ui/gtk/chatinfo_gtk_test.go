@@ -390,14 +390,14 @@ func TestMembersPageVirtualised(t *testing.T) {
 			return true
 		}},
 		uiStep{"bound", func(u *ui) bool { return page.boundRows() > 0 }},
-		uiStep{"allocated", func(u *ui) bool { return page.list.AllocatedHeight() > 0 }},
+		uiStep{"allocated", func(u *ui) bool { return page.list.Height() > 0 }},
 		uiStep{"virtualised", func(u *ui) bool {
 			// GtkListView keeps at most a few hundred row widgets; the
 			// page's list must be height-constrained (not 1024 rows tall).
 			if n := page.boundRows(); n > 256 || len(page.rows) > 256 {
 				failf("%d rows bound, %d built for 1024 members", n, len(page.rows))
 			}
-			if h := page.list.AllocatedHeight(); h > u.window.AllocatedHeight() {
+			if h := page.list.Height(); h > u.window.Height() {
 				failf("list height %d: not virtualised", h)
 			}
 			return true

@@ -2,11 +2,11 @@
 .status-state {
   padding: 24px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .status-state {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* The same box as a chat row (sidebar.css .chat-row): the minimum height
@@ -22,18 +22,18 @@
 
 /* every update viewed (WhatsApp greys the ring) */
 .status-ring.seen {
-  color: @muted;
+  color: var(--muted);
 }
 
 .status-section {
   padding: 24px 16px 18px;
   font-size: 14px;
   font-weight: 400;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .status-section {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 list.status-list > row.status-heading,
@@ -46,19 +46,19 @@ list.status-list > row.status-heading:hover,
 .status-name {
   font-size: 16px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .status-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .status-time {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
-.dark .status-time { color: @secondary_dark; }
+.dark .status-time { color: var(--secondary_dark); }
 
 /* The player always uses a dark surround, including in light theme. */
 .story-viewer, .dark .story-viewer { background: #242626; color: white; }
@@ -109,23 +109,23 @@ list.status-list > row.status-heading:hover,
 /* On the content area's wallpaper, with the bar of .welcome. */
 .status-welcome { padding: 16px; }
 .status-title { font-size: 30px; font-weight: 400; }
-.status-symbol { color: @secondary; margin-bottom: 18px; }
+.status-symbol { color: var(--secondary); margin-bottom: 18px; }
 .dark .status-symbol { color: #494949; }
 .status-action-name { font-size: 12px; }
 .status-welcome button.status-new {
   padding: 0; min-height: 48px; min-width: 60px; border-radius: 24px;
-  background: @panel; color: @primary; box-shadow:none; border:none;
+  background: var(--panel); color: var(--primary); box-shadow:none; border:none;
 }
-.dark .status-welcome button.status-new { background: @dark_tertiary; color: white; }
-.status-welcome button.status-new:hover { background: @hover; }
-.dark .status-welcome button.status-new:hover { background: @hover_dark; }
+.dark .status-welcome button.status-new { background: var(--dark_tertiary); color: white; }
+.status-welcome button.status-new:hover { background: var(--hover); }
+.dark .status-welcome button.status-new:hover { background: var(--hover_dark); }
 .status-privacy { padding: 20px 30px; }
 .status-plus { background-color: var(--accent); color: var(--on-accent); border-radius: 50%; min-height: 17px; min-width: 17px; font-size: 13px; font-weight: bold; }
 .status-tab .status-mine > button, .status-tab button.status-watch, list.status-list > row {
   background: none; border: none; box-shadow: none; padding: 0; border-radius: 12px; margin: 0 10px;
 }
-.status-tab .status-mine > button:hover, .status-tab button.status-watch:hover, list.status-list > row:hover { background: @hover; }
-.dark .status-tab .status-mine > button:hover, .dark .status-tab button.status-watch:hover, .dark list.status-list > row:hover { background: @hover_dark; }
+.status-tab .status-mine > button:hover, .status-tab button.status-watch:hover, list.status-list > row:hover { background: var(--hover); }
+.dark .status-tab .status-mine > button:hover, .dark .status-tab button.status-watch:hover, .dark list.status-list > row:hover { background: var(--hover_dark); }
 .status-tab .status-mine, .status-tab .status-watch { margin-bottom: 12px; }
 .story-editor { color: white; background: #202020; }
 .story-editor.color0 { background: #c3a143; }
@@ -149,8 +149,8 @@ list.status-list > row.status-heading:hover,
 .status-audience { border: 1px solid white; border-radius: 24px; padding: 9px 16px; font-size: 14px; }
 .story-editor button.story-send { min-width: 56px; min-height: 56px; }
 .story-editor button.story-send:hover { background: var(--accent-hover); }
-.status-dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px @panel; }
-.dark .status-dot { box-shadow: 0 0 0 2px @panel_dark; }
+.status-dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
+.dark .status-dot { box-shadow: 0 0 0 2px var(--panel_dark); }
 .story-text.font1 { font-weight: bold; }
 .story-text.font2 { font-family: cursive; font-style: italic; }
 .story-text.font3 { font-family: serif; }

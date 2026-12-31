@@ -8,11 +8,11 @@
 
 .info-profile {
   padding: 24px;
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
 }
 
 .dark .info-profile {
-  background-color: @dark_secondary;
+  background-color: var(--dark_secondary);
 }
 
 .info-avatar {
@@ -22,24 +22,24 @@
 .info-name {
   font-size: 20px;
   font-weight: 600;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .info-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .info-subtitle,
 .info-muted,
 .info-caption {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .info-subtitle,
 .dark .info-muted,
 .dark .info-caption {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .info-created {
@@ -50,11 +50,11 @@
 .info-block {
   margin: 0 12px;
   padding: 8px 0;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .info-block {
-  border-bottom-color: @divider_dark;
+  border-bottom-color: var(--divider_dark);
 }
 
 /* The lines divide the blocks: nothing follows the last one. */
@@ -76,21 +76,21 @@
 .info-row-title,
 .member-title {
   font-size: 15px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .info-text,
 .dark .info-row-title,
 .dark .member-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .info-icon {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .info-icon {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .info-row {
@@ -112,24 +112,24 @@ button.info-row-button {
 
 button.info-row-button:hover,
 button.info-row-button:focus-visible {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark button.info-row-button:hover,
 .dark button.info-row-button:focus-visible {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 button.info-row-button.danger,
 button.info-row-button.danger .info-row-title,
 button.info-row-button.danger .info-icon {
-  color: @destructive;
+  color: var(--destructive);
 }
 
 .dark button.info-row-button.danger,
 .dark button.info-row-button.danger .info-row-title,
 .dark button.info-row-button.danger .info-icon {
-  color: @destructive_dark;
+  color: var(--destructive_dark);
 }
 
 /* members */
@@ -165,12 +165,12 @@ listview.members-list > row:selected {
 
 list.members-preview > row:hover,
 listview.members-list > row:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark list.members-preview > row:hover,
 .dark listview.members-list > row:hover {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 
@@ -179,29 +179,29 @@ listview.members-list > row:hover {
 .info-members { margin: 0 8px; }
 .info-members > .info-row { padding: 6px 14px; }
 .info-members .members-count, .member-section {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 14px;
   font-weight: 500;
 }
-.dark .info-members .members-count, .dark .member-section { color: @secondary_dark; }
+.dark .info-members .members-count, .dark .member-section { color: var(--secondary_dark); }
 .member-row, button.member-shortcut {
   padding: 0 10px;
   min-height: 72px;
   border-radius: 12px;
 }
 .member-title { font-size: 16px; font-weight: 400; }
-.member-subtitle { color: @secondary; margin-top: 4px; font-size: 14px; }
-.dark .member-subtitle { color: @secondary_dark; }
+.member-subtitle { color: var(--secondary); margin-top: 4px; font-size: 14px; }
+.dark .member-subtitle { color: var(--secondary_dark); }
 button.member-shortcut {
   margin: 0 8px;
   border: none;
   background: none;
   box-shadow: none;
 }
-button.member-shortcut:hover, .member-row:hover { background: @hover; }
-.dark button.member-shortcut:hover, .dark .member-row:hover { background: @hover_dark; }
-.member-symbol { padding: 12px; border-radius: 50%; background: @hover; color: @secondary; }
-.dark .member-symbol { background: @hover_dark; color: @secondary_dark; }
+button.member-shortcut:hover, .member-row:hover { background: var(--hover); }
+.dark button.member-shortcut:hover, .dark .member-row:hover { background: var(--hover_dark); }
+.member-symbol { padding: 12px; border-radius: 50%; background: var(--hover); color: var(--secondary); }
+.dark .member-symbol { background: var(--hover_dark); color: var(--secondary_dark); }
 .member-symbol.positive, .dark .member-symbol.positive { background: var(--accent); color: var(--on-accent); }
 .admin-pill {
   font-size: 12px;
@@ -224,12 +224,12 @@ menubutton.member-chevron > button {
   border: none;
   box-shadow: none;
   background: none;
-  color: @secondary;
+  color: var(--secondary);
 }
-.dark menubutton.member-chevron > button { color: @secondary_dark; }
+.dark menubutton.member-chevron > button { color: var(--secondary_dark); }
 .member-dialog {
-  background: @panel;
-  color: @primary;
+  background: var(--panel);
+  color: var(--primary);
   border-radius: 16px;
   box-shadow: 0 12px 32px rgba(0,0,0,0.22);
   padding-bottom: 10px;
@@ -243,8 +243,8 @@ menubutton.member-chevron > button {
 .member-section { padding: 20px 14px; }
 .members-list { padding: 0 6px; }
 .admin-chips { padding: 4px 22px 8px; }
-button.admin-chip-remove { background: none; border: none; padding: 2px; min-width: 26px; min-height: 26px; box-shadow: none; color: @secondary; }
-.dark button.admin-chip-remove { color: @secondary_dark; }
+button.admin-chip-remove { background: none; border: none; padding: 2px; min-width: 26px; min-height: 26px; box-shadow: none; color: var(--secondary); }
+.dark button.admin-chip-remove { color: var(--secondary_dark); }
 button.admin-save {
   min-width: 60px;
   min-height: 60px;
@@ -271,7 +271,7 @@ button.members-more {
   box-shadow: none;
   font-size: 16px;
   font-weight: 400;
-  color: @action;
+  color: var(--action);
 }
 
 .dark button.members-more {
@@ -293,11 +293,11 @@ checkbutton.info-timer-option radio:checked {
 
 .info-nav-row {
   padding: 8px 16px;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .info-nav-row {
-  border-bottom-color: @divider_dark;
+  border-bottom-color: var(--divider_dark);
 }
 
 button.info-nav-back {
@@ -308,21 +308,21 @@ button.info-nav-back {
   border: none;
   background: none;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
 }
 
-.dark button.info-nav-back { color: @secondary_dark; }
-button.info-nav-back:hover, button.members-search:hover, button.members-more:hover { background-color: @hover; }
-.dark button.info-nav-back:hover, .dark button.members-search:hover, .dark button.members-more:hover { background-color: @hover_dark; }
+.dark button.info-nav-back { color: var(--secondary_dark); }
+button.info-nav-back:hover, button.members-search:hover, button.members-more:hover { background-color: var(--hover); }
+.dark button.info-nav-back:hover, .dark button.members-search:hover, .dark button.members-more:hover { background-color: var(--hover_dark); }
 
 .info-nav-title {
   font-size: 15px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .info-nav-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .info-timer-page {
@@ -331,32 +331,32 @@ button.info-nav-back:hover, button.members-search:hover, button.members-more:hov
 
 .info-timer-option {
   padding: 8px 0;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .info-timer-option {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .info-error {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .info-error {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* chat notice banner */
 
 .info-banner {
   padding: 8px 16px;
-  background-color: @light_secondary;
-  border-bottom: 1px solid @divider;
+  background-color: var(--light_secondary);
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .info-banner {
-  background-color: @dark_secondary;
-  border-bottom-color: @divider_dark;
+  background-color: var(--dark_secondary);
+  border-bottom-color: var(--divider_dark);
 }
 
 /* the blocked bar sits in the composer area in place of the input row */
@@ -368,11 +368,11 @@ button.info-nav-back:hover, button.members-search:hover, button.members-more:hov
 
 .info-banner-text {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .info-banner-text {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 button.info-banner-unblock {
@@ -405,23 +405,23 @@ button.info-banner-unblock:hover {
 .info-dialog-body,
 .info-dialog-check {
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .info-dialog-body,
 .dark .info-dialog-check {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .info-dialog-buttons > button {
   min-height: 38px;
   padding: 0 18px;
   border-radius: 9999px;
-  border: 1px solid @action;
+  border: 1px solid var(--action);
   box-shadow: none;
   background: none;
   background-image: none;
-  color: @action;
+  color: var(--action);
 }
 
 .dark .info-dialog-buttons > button {
@@ -429,7 +429,7 @@ button.info-banner-unblock:hover {
   border-color: var(--accent);
 }
 
-.info-dialog-buttons > button:hover { background-color: alpha(var(--accent),0.1); }
+.info-dialog-buttons > button:hover { background-color: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 .info-dialog-buttons > button.info-dialog-default {
   border-color: var(--accent);
@@ -444,30 +444,30 @@ button.info-banner-unblock:hover {
 }
 
 .info-dialog-buttons > button.info-dialog-confirm.danger {
-  border-color: @destructive;
-  background-color: @destructive;
+  border-color: var(--destructive);
+  background-color: var(--destructive);
   color: white;
 }
 
 .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
   background-color: transparent;
-  color: @destructive;
+  color: var(--destructive);
 }
 
 .dark .info-dialog-buttons > button.info-dialog-default ~ button.info-dialog-confirm.danger {
-  color: @destructive_dark;
-  border-color: @destructive_dark;
+  color: var(--destructive_dark);
+  border-color: var(--destructive_dark);
 }
 
 .group-form { padding: 20px; }
 .group-permissions { padding: 8px 16px 18px; }
-.permission-heading { padding: 12px 10px 6px; color: @secondary; font-size: 16px; }
-.dark .permission-heading { color: @secondary_dark; }
+.permission-heading { padding: 12px 10px 6px; color: var(--secondary); font-size: 16px; }
+.dark .permission-heading { color: var(--secondary_dark); }
 .group-setting { margin: 0 12px; padding: 8px 0; min-height: 43px; }
 switch.settings-switch.permission-switch {
   min-width: 34px;
   min-height: 24px;
-  color: @secondary;
+  color: var(--secondary);
 }
 switch.settings-switch.permission-switch:not(:checked), .dark switch.settings-switch.permission-switch:not(:checked) {
   background: transparent;
@@ -503,16 +503,16 @@ button.member-option {
   border: none;
   border-radius: 8px;
 }
-button.member-option:hover { background-color: @hover; }
-.dark button.member-option:hover { background-color: @hover_dark; }
+button.member-option:hover { background-color: var(--hover); }
+.dark button.member-option:hover { background-color: var(--hover_dark); }
 button.group-picture {
   min-width: 98px;
   min-height: 98px;
   border-radius: 999px;
   padding: 0;
   color: var(--accent);
-  background-color: alpha(var(--accent), 0.15);
+  background-color: color-mix(in srgb, var(--accent) 15%, transparent);
   border: none;
   box-shadow: none;
 }
-button.group-picture:hover { background-color: alpha(var(--accent), 0.25); }
+button.group-picture:hover { background-color: color-mix(in srgb, var(--accent) 25%, transparent); }

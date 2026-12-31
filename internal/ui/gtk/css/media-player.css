@@ -7,13 +7,13 @@
   margin-top: 2px;
   padding: 0 12px 0 8px;
   border-radius: 12px;
-  background-color: alpha(black, 0.06);
-  color: @primary;
+  background-color: color-mix(in srgb, black 6%, transparent);
+  color: var(--primary);
 }
 
 .dark .audio-player {
-  background-color: alpha(black, 0.18);
-  color: @dark_text;
+  background-color: color-mix(in srgb, black 18%, transparent);
+  color: var(--dark_text);
 }
 
 button.audio-play {
@@ -83,11 +83,11 @@ scale.audio-seek:disabled > trough > slider {
 .audio-time {
   font-size: 0.75em;
   font-feature-settings: "tnum";
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .audio-time {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* Voice notes sit directly on the message surface. */
@@ -111,7 +111,7 @@ scale.audio-seek:disabled > trough > slider {
 }
 
 .voice button.audio-play:hover {
-  background: alpha(currentColor, 0.10);
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .voice button.audio-speed {
@@ -122,7 +122,7 @@ scale.audio-seek:disabled > trough > slider {
   font-size: 11px;
   font-weight: bold;
   color: inherit;
-  background: alpha(currentColor, 0.10);
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .voice .sender-avatar {
@@ -133,18 +133,18 @@ scale.audio-seek:disabled > trough > slider {
   background: #0e382d;
 }
 
-.voice .sender-avatar-icon { color: @action; }
+.voice .sender-avatar-icon { color: var(--action); }
 .dark .voice .sender-avatar-icon { color: #23d366; }
 
 .voice .voice-mic {
   border-radius: 50%;
-  background: @recv_bg;
+  background: var(--recv_bg);
   color: #497869;
 }
 
-.bubble.out .voice-mic { background: @sent_bg; }
-.dark .voice .voice-mic { background: @recv_bg_dark; color: #91b4aa; }
-.dark .bubble.out .voice-mic { background: @sent_bg_dark; }
+.bubble.out .voice-mic { background: var(--sent_bg); }
+.dark .voice .voice-mic { background: var(--recv_bg_dark); color: #91b4aa; }
+.dark .bubble.out .voice-mic { background: var(--sent_bg_dark); }
 
 .voice scale.audio-seek {
   padding: 10px 0;
@@ -154,11 +154,11 @@ scale.audio-seek:disabled > trough > slider {
   min-height: 3px;
   border: none;
   box-shadow: none;
-  background: alpha(currentColor, 0.23);
+  background: color-mix(in srgb, currentColor 23%, transparent);
 }
 
 .bubble.out .voice scale.audio-seek > trough {
-  background: alpha(var(--audio), 0.35);
+  background: color-mix(in srgb, var(--audio) 35%, transparent);
 }
 
 .voice scale.audio-seek > trough > highlight,

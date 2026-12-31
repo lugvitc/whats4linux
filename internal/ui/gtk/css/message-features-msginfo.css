@@ -3,30 +3,30 @@
  * icon + title, recipients with 40 px avatars and times). */
 
 .msginfo {
-  background-color: @light_secondary;
+  background-color: var(--light_secondary);
 }
 
 .dark .msginfo {
-  background-color: @dark_bg;
+  background-color: var(--dark_bg);
 }
 
 .msginfo-preview {
   padding: 24px 0;
-  background-color: @wallpaper;
+  background-color: var(--wallpaper);
 }
 
 .dark .msginfo-preview {
-  background-color: @wallpaper_dark;
+  background-color: var(--wallpaper_dark);
 }
 
 .msginfo-section {
   margin-top: 10px;
   padding: 12px 0 8px 0;
-  background-color: @panel;
+  background-color: var(--panel);
 }
 
 .dark .msginfo-section {
-  background-color: @dark_secondary;
+  background-color: var(--dark_secondary);
 }
 
 .msginfo-section.direct {
@@ -43,11 +43,11 @@
 
 .msginfo-section-title {
   font-size: 15px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .msginfo-section-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .msginfo-ticks {
@@ -64,20 +64,20 @@
 
 .msginfo-name {
   font-size: 16px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .msginfo-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .msginfo-time {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .msginfo-time {
-  color: @muted;
+  color: var(--muted);
 }
 
 .msginfo-time.direct {
@@ -88,10 +88,10 @@
 .msginfo-error {
   margin: 24px 30px;
   font-size: 14px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .msginfo-empty,
 .dark .msginfo-error {
-  color: @muted;
+  color: var(--muted);
 }

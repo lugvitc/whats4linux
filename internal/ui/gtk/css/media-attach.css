@@ -20,14 +20,14 @@
   margin: 0 0 8px 0;
   padding: 8px;
   border-radius: 12px;
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .attach-card.motion-in { animation: composer-slide-in 160ms ease-out; }
 .attach-card.motion-again { animation: composer-slide-in-again 160ms ease-out; }
 
 .dark .attach-card {
-  background-color: @sheet_dark;
+  background-color: var(--sheet_dark);
 }
 
 .attach-thumb {
@@ -36,16 +36,16 @@
 
 .attach-name {
   font-size: 14px;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .attach-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .attach-meta {
   font-size: 12px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 button.attach-toggle {
@@ -57,7 +57,7 @@ button.attach-toggle {
   background: none;
   box-shadow: none;
   font-size: 12px;
-  color: @action;
+  color: var(--action);
 }
 
 button.attach-toggle:hover {
@@ -77,15 +77,15 @@ button.attach-remove {
   background: none;
   box-shadow: none;
   font-size: 18px;
-  color: @destructive;
+  color: var(--destructive);
 }
 
 button.attach-remove:hover {
-  background-color: alpha(@destructive, 0.12);
+  background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
   border-radius: 50%;
 }
 
-.dark button.attach-remove { color: @destructive_dark; }
+.dark button.attach-remove { color: var(--destructive_dark); }
 
 button.attach-remove.attach-thumb-remove {
   margin: 4px;
@@ -93,13 +93,13 @@ button.attach-remove.attach-thumb-remove {
   min-height: 24px;
   padding: 0;
   border-radius: 9999px;
-  background-color: @destructive;
+  background-color: var(--destructive);
   color: #ffffff;
   font-size: 14px;
 }
 
 button.attach-remove.attach-thumb-remove:hover {
-  background-color: shade(@destructive, 0.92);
+  background-color: color-mix(in srgb, var(--destructive) 92%, black 8%);
   color: #ffffff;
 }
 
@@ -114,19 +114,19 @@ button.attach-remove.attach-thumb-remove:hover {
 }
 
 .attach-batch {
-  background: @canvas;
-  color: @primary;
+  background: var(--canvas);
+  color: var(--primary);
 }
 
 .dark .attach-batch {
-  background: @canvas_dark;
-  color: @dark_text;
+  background: var(--canvas_dark);
+  color: var(--dark_text);
 }
 
 /* Like the side panel's header: a 40 px close button, 12 px around. */
 .attach-batch-header {
   padding: 12px;
-  border-bottom: 1px solid alpha(currentColor, .12);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .attach-batch-preview {
@@ -145,28 +145,28 @@ button.attach-remove.attach-thumb-remove:hover {
   box-shadow: none;
 }
 
-.dark .attach-meta { color: @secondary_dark; }
+.dark .attach-meta { color: var(--secondary_dark); }
 .attach-batch-caption:focus-within { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 
 .attach-batch-footer {
   padding: 14px 18px;
-  border-top: 1px solid alpha(currentColor, .12);
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
 
 button.attach-batch-tile {
   min-width: 54px;
   min-height: 54px;
   padding: 4px;
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 10px;
   background: transparent;
   box-shadow: none;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark button.attach-batch-tile {
-  border-color: @divider_dark;
-  color: @secondary_dark;
+  border-color: var(--divider_dark);
+  color: var(--secondary_dark);
 }
 
 /* The selection frame is drawn inside the tile (the border and a ring
@@ -204,7 +204,7 @@ button.attach-batch-tile-remove {
   padding: 0;
   border-radius: 50%;
   background: #fff;
-  color: @primary;
+  color: var(--primary);
   font-size: 12px;
   font-weight: bold;
 }

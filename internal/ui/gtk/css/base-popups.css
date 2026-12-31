@@ -8,9 +8,9 @@
 
 .main-window popover > contents,
 .main-window popover > arrow {
-  border: 1px solid @divider;
-  background-color: @panel;
-  color: @primary;
+  border: 1px solid var(--divider);
+  background-color: var(--panel);
+  color: var(--primary);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
 }
 
@@ -20,9 +20,9 @@
 
 .dark popover > contents,
 .dark popover > arrow {
-  border-color: @divider_dark;
-  background-color: @sheet_dark;
-  color: @dark_text;
+  border-color: var(--divider_dark);
+  background-color: var(--sheet_dark);
+  color: var(--dark_text);
 }
 
 /* ---------- calendar ---------- */
@@ -44,28 +44,28 @@
   min-height: 28px;
   padding: 0;
   border-radius: 9999px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark calendar > header > button {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .main-window calendar > header > button:hover {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark calendar > header > button:hover {
-  background-color: @hover_dark;
+  background-color: var(--hover_dark);
 }
 
 .main-window calendar > grid > label.day-name {
-  color: @secondary;
+  color: var(--secondary);
   font-size: 12px;
 }
 
 .dark calendar > grid > label.day-name {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .main-window calendar > grid > label.day-number {
@@ -80,7 +80,7 @@
 }
 
 .main-window calendar > grid > label.day-number:checked {
-  background-color: alpha(var(--accent), 0.2);
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 .main-window calendar > grid > label.day-number:selected {
@@ -91,7 +91,7 @@
 }
 
 .main-window calendar > grid > label:focus {
-  outline-color: alpha(var(--accent), 0.5);
+  outline-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 /* ---------- menus GTK builds itself ---------- */
@@ -109,14 +109,14 @@
   border: 1px solid transparent;
   border-radius: 10px;
   background-color: transparent;
-  color: @primary;
+  color: var(--primary);
   font-size: 14px;
   font-weight: normal;
   transition: background-color 120ms ease-out;
 }
 
 .dark modelbutton {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* GTK marks the first row of a menu as selected when the menu opens:
@@ -124,12 +124,12 @@
  * highlighted. */
 .main-window modelbutton:hover,
 .main-window modelbutton:focus-visible {
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 .dark modelbutton:hover,
 .dark modelbutton:focus-visible {
-  background-color: @hover_dark;
+  background-color: var(--hover_dark);
 }
 
 /* That background is the whole focus display of a row, as in the app's
@@ -139,24 +139,24 @@
 }
 
 .main-window modelbutton:disabled label {
-  color: @muted;
+  color: var(--muted);
 }
 
 .main-window popover.menu separator {
   margin: 6px 8px;
-  background-color: @divider;
+  background-color: var(--divider);
 }
 
 .dark popover.menu separator {
-  background-color: @divider_dark;
+  background-color: var(--divider_dark);
 }
 
 .main-window popover.menu accelerator {
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark popover.menu accelerator {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 /* ---------- pickers ---------- */
@@ -181,7 +181,7 @@
 }
 
 .dark tooltip {
-  border: 1px solid @divider_dark;
-  background-color: @dark_tertiary;
-  color: @dark_text;
+  border: 1px solid var(--divider_dark);
+  background-color: var(--dark_tertiary);
+  color: var(--dark_text);
 }

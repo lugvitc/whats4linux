@@ -17,9 +17,9 @@ button.reaction-pill {
   padding: 3px 8px;
   border: none;
   border-radius: 9999px;
-  background: @panel;
+  background: var(--panel);
   box-shadow: 0 1px 2px rgba(11, 20, 26, 0.16);
-  color: @primary;
+  color: var(--primary);
   font-size: 12px;
   font-weight: normal;
 }
@@ -34,9 +34,9 @@ button.reaction-pill:focus-visible {
 }
 
 .dark button.reaction-pill {
-  background: @dark_tertiary;
+  background: var(--dark_tertiary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .dark button.reaction-pill:hover {
@@ -50,11 +50,11 @@ button.reaction-pill:focus-visible {
 .reaction-pill-count {
   font-size: 11px;
   font-weight: 600;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .reaction-pill-count {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* ---------- the reactor list ---------- */
@@ -63,48 +63,48 @@ popover.reaction-details-popover > contents {
   padding: 0;
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: 18px;
-  background-color: @panel;
+  background-color: var(--panel);
   box-shadow: 0 18px 32px rgba(0, 0, 0, 0.22);
 }
 
 .dark popover.reaction-details-popover > contents {
   border-color: rgba(255, 255, 255, 0.05);
-  background-color: @dark_secondary;
+  background-color: var(--dark_secondary);
 }
 
 .reaction-details-header {
   padding: 16px 12px 12px;
-  border-bottom: 1px solid @divider;
+  border-bottom: 1px solid var(--divider);
 }
 
 .dark .reaction-details-header {
-  border-bottom-color: @divider_dark;
+  border-bottom-color: var(--divider_dark);
 }
 
 .reaction-details-title {
   font-size: 14px;
   font-weight: 600;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .reaction-details-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 button.reaction-details-chip {
   min-width: 36px;
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid @divider;
+  border: 1px solid var(--divider);
   border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: @primary;
+  color: var(--primary);
   font-size: 14px;
 }
-.dark button.reaction-details-chip { border-color: @divider_dark; color: @dark_text; }
-button.reaction-details-chip:hover { background-color: @hover; }
-.dark button.reaction-details-chip:hover { background-color: @dark_tertiary; }
+.dark button.reaction-details-chip { border-color: var(--divider_dark); color: var(--dark_text); }
+button.reaction-details-chip:hover { background-color: var(--hover); }
+.dark button.reaction-details-chip:hover { background-color: var(--dark_tertiary); }
 button.reaction-details-chip.active { background-color: #e9f9ef; border-color: #c8ecd3; color: #0b542d; }
 .dark button.reaction-details-chip.active { background-color: #1c4336; border-color: #2d684f; color: #d9fdd3; }
 button.reaction-details-chip:focus-visible { outline: 2px solid var(--accent); }
@@ -129,36 +129,36 @@ listview.reaction-details-list > row:focus-visible {
 .reaction-details-person {
   padding: 8px;
   border-radius: 12px;
-  background-color: @hover;
+  background-color: var(--hover);
 }
 
 listview.reaction-details-list > row:hover .reaction-details-person {
   background-color: #e8ebeb;
 }
 
-.dark .reaction-details-person { background-color: @dark_tertiary; }
+.dark .reaction-details-person { background-color: var(--dark_tertiary); }
 
 .dark listview.reaction-details-list > row:hover .reaction-details-person {
-  background-color: @dark_tertiary;
+  background-color: var(--dark_tertiary);
 }
 
 .reaction-details-name {
   font-size: 16px;
   font-weight: 600;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .reaction-details-name {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .reaction-details-sub {
   font-size: 13px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .reaction-details-sub {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .reaction-details-emoji {

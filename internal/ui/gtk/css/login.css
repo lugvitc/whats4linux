@@ -1,24 +1,24 @@
 /* Login screen styles (LoginScreen.tsx). */
 
 .login {
-  background-color: @canvas;
+  background-color: var(--canvas);
   padding: 16px;
 }
 
 .dark .login {
-  background-color: @dark_bg;
+  background-color: var(--dark_bg);
 }
 
 .login-card {
-  background-color: @panel;
-  border: 1px solid @divider;
+  background-color: var(--panel);
+  border: 1px solid var(--divider);
   border-radius: 18px;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
 }
 
 .dark .login-card {
-  background-color: @sheet_dark;
-  border-color: @divider_dark;
+  background-color: var(--sheet_dark);
+  border-color: var(--divider_dark);
 }
 
 .login-left {
@@ -27,11 +27,11 @@
 
 .login-right {
   padding: 16px 48px;
-  border-left: 1px solid @divider;
+  border-left: 1px solid var(--divider);
 }
 
 .dark .login-right {
-  border-left-color: @divider_dark;
+  border-left-color: var(--divider_dark);
 }
 
 .login-head {
@@ -49,29 +49,29 @@
 .login-title {
   font-size: 24px;
   font-weight: 500;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .login-title {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 .login-step {
   font-size: 18px;
-  color: @secondary;
+  color: var(--secondary);
 }
 
 .dark .login-step {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .login-step b {
   font-weight: 600;
-  color: @primary;
+  color: var(--primary);
 }
 
 .dark .login-step b {
-  color: @dark_text;
+  color: var(--dark_text);
 }
 
 /* QR stays white with a quiet zone in both themes. No frame: a shadow
@@ -88,24 +88,24 @@
 }
 
 .login-loading {
-  color: @secondary;
+  color: var(--secondary);
 }
 
-.dark .login-loading { color: @secondary_dark; }
+.dark .login-loading { color: var(--secondary_dark); }
 
 .login-caption {
-  color: @secondary;
+  color: var(--secondary);
   margin-bottom: 16px;
 }
 
 .dark .login-caption {
-  color: @secondary_dark;
+  color: var(--secondary_dark);
 }
 
 .login-status {
   font-size: 14px;
   font-weight: 500;
-  color: @action;
+  color: var(--action);
 }
 
 .dark .login-status {
@@ -113,11 +113,11 @@
 }
 
 .login-status.failed {
-  color: @destructive;
+  color: var(--destructive);
 }
 
 .dark .login-status.failed {
-  color: @destructive_dark;
+  color: var(--destructive_dark);
 }
 
 /* Try again after a timeout or error, centred in the QR area. */
