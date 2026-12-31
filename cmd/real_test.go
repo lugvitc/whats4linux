@@ -21,8 +21,11 @@ import (
 func stubSeams(t *testing.T, code int) *[]gtkui.Options {
 	t.Helper()
 	var runs []gtkui.Options
-	prevRun, prevLoad, prevNew := runGTK, loadAppSettings, newBackend
-	t.Cleanup(func() { runGTK, loadAppSettings, newBackend = prevRun, prevLoad, prevNew })
+	prevRun, prevLoad, prevNew, prevIntegrate := runGTK, loadAppSettings, newBackend, integrateDesktop
+	t.Cleanup(func() {
+		runGTK, loadAppSettings, newBackend, integrateDesktop = prevRun, prevLoad, prevNew, prevIntegrate
+	})
+	integrateDesktop = func() error { return nil }
 	loadAppSettings = func() error { return nil }
 	runGTK = func(open func() (model.Backend, error), opts gtkui.Options) int {
 		runs = append(runs, opts)
@@ -48,6 +51,11 @@ func writeTestFile(t *testing.T, path string) {
 // databases in the same dirs; settings files stay; the run is unique.
 func TestRunRealCleansThenOpens(t *testing.T) {
 	runs := stubSeams(t, 0)
+	installed := 0
+	integrateDesktop = func() error {
+		installed++
+		return errors.New("read-only desktop")
+	}
 	root := t.TempDir()
 	dirs := dataDirs{config: filepath.Join(root, "config"), cache: filepath.Join(root, "cache")}
 	for _, n := range []string{"messages.db", "session.wa", "app.db", "app.db-wal"} {
@@ -64,6 +72,9 @@ func TestRunRealCleansThenOpens(t *testing.T) {
 	if len(*runs) != 1 || !(*runs)[0].Unique {
 		t.Fatalf("runs = %+v, want one unique run", *runs)
 	}
+	if installed != 1 || !strings.Contains(logs.String(), "desktop integration: read-only desktop") {
+		t.Fatalf("expected one non-fatal desktop integration attempt, got %d\n%s", installed, logs.String())
+	}
 	for _, n := range []string{"messages.db", "session.wa", "app.db", "app.db-wal"} {
 		if _, err := os.Lstat(filepath.Join(dirs.config, n)); err == nil {
 			t.Errorf("%s not removed", n)
@@ -77,9 +88,10 @@ func TestRunRealCleansThenOpens(t *testing.T) {
 	if !strings.Contains(logs.String(), "removed legacy data: "+filepath.Join(dirs.config, "messages.db")) {
 		t.Fatalf("removals not logged:\n%s", logs.String())
 	}
-	// Second start: nothing left to remove, nothing logged about it.
+	// A screenshot run skips integration and the legacy data is already gone.
 	logs.Reset()
-	if code := runReal(gtkConfig{}, dirs, log); code != 0 || strings.Contains(logs.String(), "removed legacy") {
+	cfg := gtkConfig{opts: gtkui.Options{Screenshot: "test.png"}}
+	if code := runReal(cfg, dirs, log); code != 0 || installed != 1 || strings.Contains(logs.String(), "removed legacy") {
 		t.Fatalf("second run: %d\n%s", code, logs.String())
 	}
 }
@@ -123,6 +135,10 @@ func TestOpenRealSettingsError(t *testing.T) {
 
 func TestRunRealRefusesLockedAccount(t *testing.T) {
 	stubSeams(t, 0)
+	integrateDesktop = func() error {
+		t.Fatal("changed desktop while another instance held the account lock")
+		return nil
+	}
 	root := t.TempDir()
 	dirs := dataDirs{config: filepath.Join(root, "config"), cache: filepath.Join(root, "cache")}
 	if err := os.MkdirAll(dirs.config, 0o700); err != nil {

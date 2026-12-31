@@ -15,6 +15,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 
 	"github.com/lugvitc/whats4linux/internal/backend"
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/fileopen"
 	"github.com/lugvitc/whats4linux/internal/logredact"
 	"github.com/lugvitc/whats4linux/internal/misc"
@@ -39,9 +40,10 @@ func defaultDataDirs() (dataDirs, error) {
 
 // Seams for tests: the GTK runner and the backend constructor.
 var (
-	runGTK          = gtkui.RunOpen
-	newBackend      = func(opts backend.Options) (model.Backend, error) { return backend.New(opts) }
-	loadAppSettings = settings.LoadSettings
+	runGTK           = gtkui.RunOpen
+	newBackend       = func(opts backend.Options) (model.Backend, error) { return backend.New(opts) }
+	loadAppSettings  = settings.LoadSettings
+	integrateDesktop = desktop.Integrate
 )
 
 // runReal runs the GTK UI on the real backend and returns the exit code.
@@ -63,7 +65,17 @@ func runReal(cfg gtkConfig, dirs dataDirs, log waLog.Logger) int {
 			return nil, fmt.Errorf("cannot lock account directory (is Whats4Linux already running?): %w", err)
 		}
 		b, err = openReal(dirs, log)
-		return b, err
+		if err != nil {
+			return nil, err
+		}
+		// Only the primary instance reaches here. Do this before the
+		// first window is mapped so the shell can resolve its icon.
+		if cfg.opts.Screenshot == "" {
+			if err := integrateDesktop(); err != nil {
+				log.Warnf("desktop integration: %v", err)
+			}
+		}
+		return b, nil
 	}, cfg.opts)
 	if b != nil {
 		if err := b.Close(); err != nil {
