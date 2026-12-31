@@ -31,6 +31,7 @@ const fakeVideoCycle = 8
 
 // videoState is the camera part of the Backend (guarded by its mu).
 type videoState struct {
+	cameras    cameraChoice
 	camera     *cameraRun // our camera is opening, or will once the call is active
 	noCamera   bool       // SimulateCameraFailure
 	noSwitch   bool       // SimulateSwitchDeclined
