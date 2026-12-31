@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"slices"
@@ -70,6 +71,7 @@ type statusRowEntry struct {
 	layer      *gtk.Overlay
 	nameLabel  *gtk.Label
 	whenLabel  *gtk.Label
+	avatar     *Avatar
 	group      *atomic.Pointer[model.StatusGroup] // read by draw func; holds no widget refs
 	previewW   gtk.Widgetter
 	previewKey string
@@ -381,7 +383,18 @@ func statusPreviewKey(g model.StatusGroup) string {
 	if len(g.Updates) == 0 {
 		return ""
 	}
-	return g.Updates[len(g.Updates)-1].ID
+	m := g.Updates[len(g.Updates)-1]
+	path := ""
+	if m.Media != nil {
+		path = m.Media.ThumbPath
+		if path == "" && m.Kind == model.KindImage {
+			path = m.Media.LocalPath
+		}
+	}
+	// Include kind and resolved path: a same-ID update can switch from
+	// media to text or change thumb availability, which the ID alone
+	// would keep serving as the stale overlay.
+	return fmt.Sprintf("%s|%d|%s", m.ID, m.Kind, path)
 }
 
 // render updates existing rows in place keyed by SenderID, adding only new
@@ -528,6 +541,7 @@ func (t *statusTab) updateRowEntry(e *statusRowEntry, g model.StatusGroup, seen 
 	e.group.Store(&gc)
 	setClass(&e.ring.Widget, "seen", seen)
 	e.nameLabel.SetText(g.Name)
+	e.avatar.UpdateName(g.Name)
 	when := view.VoteTimeLabel(g.LastAt.In(now.Location()), now)
 	e.whenLabel.SetText(when)
 	e.row.SetTooltipText(g.Name)
@@ -617,6 +631,7 @@ func (t *statusTab) newRowEntry(g model.StatusGroup, seen bool, now time.Time) *
 		layer:      layer,
 		nameLabel:  name,
 		whenLabel:  when,
+		avatar:     av,
 		group:      groupPtr,
 		previewW:   previewW,
 		previewKey: statusPreviewKey(g),

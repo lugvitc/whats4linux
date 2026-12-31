@@ -346,6 +346,20 @@ func (t *callsTab) loadLog() {
 			} else {
 				t.h.Toast(i18n.T("Couldn’t load favourites"))
 			}
+			// Folder favourites may have changed since the snapshot was
+			// taken; then the off-thread sort is stale.
+			if !slices.EqualFunc(folderFavs, func() []string {
+				out := make([]string, 0, len(t.h.sidebar.list.folders.Favorites))
+				for jid, on := range t.h.sidebar.list.folders.Favorites {
+					if on {
+						out = append(out, jid)
+					}
+				}
+				slices.Sort(out)
+				return out
+			}(), func(a, b string) bool { return a == b }) {
+				t.sortedFav = nil
+			}
 			t.refresh()
 		})
 	}()
@@ -368,6 +382,8 @@ func (t *callsTab) rowKey(r callListRow) string {
 	sel := t.mode == callsSelect && len(r.call.ids) > 0 && t.selected[r.call.ids[0]]
 	return fmt.Sprintf("c:%s:%s:%d:%d:%v:%v", r.jid, r.call.status, len(r.call.ids), r.call.at.Unix(), r.call.video, sel)
 }
+
+func (t *callsTab) invalidateSortedFav() { t.sortedFav = nil }
 
 func (t *callsTab) refresh() {
 	var rows []callListRow

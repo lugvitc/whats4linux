@@ -162,14 +162,23 @@ func (l *chatList) updateInPlace(id string, fn func(*model.Chat)) bool {
 	return true
 }
 
+// chatInsertPos is the stable-sort insertion point for c: the first row c
+// strictly precedes, skipping rows with the same sort key so a new chat
+// lands after existing ones with an equal (e.g. zero) LastAt, as
+// SortChats' stable sort would leave them.
+func chatInsertPos(chats []model.Chat, c model.Chat) int {
+	return sort.Search(len(chats), func(i int) bool {
+		return (c.Pinned != chats[i].Pinned || !c.LastAt.Equal(chats[i].LastAt)) && chatLess(c, chats[i])
+	})
+}
+
 // upsertSorted updates or inserts c in O(log n) binary search instead of
 // re-sorting the whole list or rebuilding byID.
 func (l *chatList) upsertSorted(c model.Chat) {
 	l.byID[c.ID] = c
 	idx := l.indexOf(c.ID)
 	if idx < 0 {
-		pos := sort.Search(len(l.chats), func(i int) bool { return chatLess(c, l.chats[i]) })
-		l.chats = slices.Insert(l.chats, pos, c)
+		l.chats = slices.Insert(l.chats, chatInsertPos(l.chats, c), c)
 		return
 	}
 	old := l.chats[idx]
@@ -185,7 +194,7 @@ func (l *chatList) upsertSorted(c model.Chat) {
 	// Remove from idx, binary-search new position, shift once.
 	copy(l.chats[idx:], l.chats[idx+1:])
 	rest := l.chats[:len(l.chats)-1]
-	pos := sort.Search(len(rest), func(i int) bool { return chatLess(c, rest[i]) })
+	pos := chatInsertPos(rest, c)
 	copy(l.chats[pos+1:], rest[pos:])
 	l.chats[pos] = c
 }
@@ -260,13 +269,16 @@ func (l *chatList) apply(ev model.Event) bool {
 			}
 		})
 	case model.EventChatMuted:
-		until := time.Time{}
-		if ev.Muted && ev.Chat != nil {
-			until = ev.Chat.MutedUntil
-		}
 		l.updateInPlace(ev.ChatID, func(c *model.Chat) {
 			c.Muted = ev.Muted
-			c.MutedUntil = until
+			switch {
+			case !ev.Muted:
+				c.MutedUntil = time.Time{}
+			case ev.Chat != nil:
+				c.MutedUntil = ev.Chat.MutedUntil
+			}
+			// Muted without a stored row: keep the previous end, as
+			// ApplyMuted did (a timed mute keeps its end).
 		})
 	case model.EventChatUpdate:
 		if ev.Chat == nil {
