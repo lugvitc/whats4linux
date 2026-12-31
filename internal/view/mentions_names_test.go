@@ -615,3 +615,37 @@ func TestGroupMentionSynthesisBoundaries(t *testing.T) {
 		{Start: len("@One and "), End: len("@One and @Two"), Mention: "2@g.us"},
 	})
 }
+
+func TestHasMentionText(t *testing.T) {
+	const group = "123@g.us"
+	if !HasMentionText("hi @123@g.us", nil) || !HasMentionText("@123@g.us", []model.Entity{ent(textfmt.Bold, 0, len("@123"))}) {
+		t.Fatal("missed group mention in raw text")
+	}
+	if !HasMentionText("hi @456", []model.Entity{ent(textfmt.Mention, 3, 4, "456@s.whatsapp.net")}) {
+		t.Fatal("missed stored user mention")
+	}
+	if HasMentionText("hi @456", nil) || HasMentionText("x@123@g.us", nil) || HasMentionText("hi @123@g.us", []model.Entity{ent(textfmt.Code, 3, len("@123@g.us"))}) {
+		t.Fatal("false mention")
+	}
+	if HasMentionText("see https://x.io/@123@g.us", nil) {
+		t.Fatal("group token inside URL reported as mention")
+	}
+}
+
+func TestMalformedGroupMentionJID(t *testing.T) {
+	if isGroupMentionJID("abc@g.us") || isGroupMentionJID("@g.us") || isGroupMentionJID("123.g.us") {
+		t.Fatal("malformed group JID accepted")
+	}
+	for _, jid := range []string{"123@g.us", "123:5@g.us", "123.0:2@g.us"} {
+		if !isGroupMentionJID(jid) {
+			t.Fatalf("valid group JID %q rejected", jid)
+		}
+	}
+	text := "@abc@g.us hi"
+	ents := []model.Entity{ent(textfmt.Mention, 0, len("@abc@g.us"), "abc@g.us")}
+	got, spans := RichTextWithNames(text, ents, nil)
+	if got != text {
+		t.Fatalf("malformed entity shortened %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{{Start: 0, End: len("@abc@g.us"), Mention: "abc@g.us"}})
+}

@@ -620,7 +620,7 @@ func (s *Sidebar) eachRow(fn func(*sidebarPage, *chatRow)) {
 func (s *Sidebar) namesChanged() {
 	s.eachRow(func(p *sidebarPage, r *chatRow) {
 		chat, ok := s.list.chat(r.id)
-		if !ok || (s.typing[r.id] == nil && !view.HasMention(chat.LastEntities)) {
+		if !ok || (s.typing[r.id] == nil && !view.HasMentionText(chat.LastMessage, chat.LastEntities)) {
 			return
 		}
 		p.bindChatRow(r, chat)

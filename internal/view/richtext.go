@@ -510,10 +510,11 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 	return out, moved, reps
 }
 
-// isGroupMentionJID reports whether jid is a group mention: a canonical
-// group JID or a legacy stored value with the g.us server suffix.
+// isGroupMentionJID reports whether jid is a group mention with a valid
+// numeric group user, optionally carrying a legacy device suffix.
 func isGroupMentionJID(jid string) bool {
-	return MentionGroup(jid) || strings.HasSuffix(jid, "@"+groupServer)
+	_, ok := groupMentionDigits(jid)
+	return ok
 }
 
 // groupMentionDigits returns the all-digit user part of a group JID, dropping
@@ -782,6 +783,18 @@ func messageEntities(m model.Message) []model.Entity {
 // HasMention reports whether ents mention someone (a Mention with a JID).
 func HasMention(ents []model.Entity) bool {
 	for _, e := range ents {
+		if e.Type == textfmt.Mention && e.Data != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasMentionText reports whether text and ents would render a mention,
+// including a standalone group mention synthesized from raw text when no
+// Mention entity was stored.
+func HasMentionText(text string, ents []model.Entity) bool {
+	for _, e := range synthesizeGroupMentions(text, validEntities(text, ents)) {
 		if e.Type == textfmt.Mention && e.Data != "" {
 			return true
 		}
