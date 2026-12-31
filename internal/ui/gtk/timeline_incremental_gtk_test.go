@@ -80,3 +80,26 @@ func TestChatViewPatchesConversation(t *testing.T) {
 		t.Error("the revoked message is not drawn as deleted")
 	}
 }
+
+// A refresh may change what is not drawn, like the stored order of a message
+// that arrived live. Rows bound later must get it too.
+func TestRefreshUpdatesTheRowLookup(t *testing.T) {
+	v, _, be, _, _ := coverSetup(t)
+	last := v.ctl.msgs[len(v.ctl.msgs)-1]
+	m := patchMessage("live", false, last.At.Add(time.Minute))
+	m.ChatID = v.ChatID()
+	v.Apply(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &m})
+	if got := v.byKey["m_live"].Msg; got == nil || got.Seq != 0 {
+		t.Fatalf("live message is %+v", got)
+	}
+	stored := m
+	stored.Seq = last.Seq + 1000
+	be.mu.Lock()
+	be.msgs[m.ChatID] = append(slices.Clone(be.msgs[m.ChatID]), stored)
+	be.mu.Unlock()
+	v.Refresh()
+	pumpUntil(t, "refreshed", func() bool { return v.ctl.msgs[len(v.ctl.msgs)-1].Seq == stored.Seq })
+	if got := v.byKey["m_live"].Msg.Seq; got != stored.Seq {
+		t.Errorf("order of the row's message is %d, want %d", got, stored.Seq)
+	}
+}

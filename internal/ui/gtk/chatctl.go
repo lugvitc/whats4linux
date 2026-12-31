@@ -397,6 +397,7 @@ func (k *chatController) apply(ev model.Event) {
 				return
 			}
 		}
+		ownEcho := m.FromMe && m.Status == model.StatusPending // before an early receipt changes it
 		m = k.withEarly([]model.Message{m})[0]
 		appended := false
 		if !known && k.canPatchIncremental() && len(k.msgs) > 0 &&
@@ -419,7 +420,7 @@ func (k *chatController) apply(ev model.Event) {
 		switch {
 		case uploaded:
 			upd = updInPlace // its row was there already
-		case m.FromMe && m.Status == model.StatusPending:
+		case ownEcho:
 			upd = updSent // the backend's echo of our own send
 		}
 		if appended {
@@ -1814,6 +1815,7 @@ type timelineDiff struct {
 	added        []string
 	changed      []string
 	changedIdx   []int // where the changed rows are now, and rows changed in ways that are not drawn
+	rebuilt      bool  // every row is new: rows outside the splice may have changed in ways that are not drawn
 }
 
 // diffTimeline compares two timelines by key: common prefix and suffix stay,

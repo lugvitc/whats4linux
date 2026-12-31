@@ -755,6 +755,7 @@ func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 
 func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	d := diffTimeline(v.rows, rows)
+	d.rebuilt = true
 	v.applyDiff(rows, d, upd)
 }
 
@@ -773,7 +774,7 @@ func (v *ChatView) applyDiff(rows []view.Row, d timelineDiff, upd rowUpdate) {
 	v.rows = rows
 	v.syncSelectedMessages()
 	v.syncChannelStart()
-	if upd == updReset || upd == updWindow || len(rows) == 0 || v.byKey == nil {
+	if d.rebuilt {
 		v.byKey = make(map[string]view.Row, len(rows))
 		for _, r := range rows {
 			v.byKey[r.Key] = r

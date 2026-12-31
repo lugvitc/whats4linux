@@ -408,3 +408,16 @@ func TestUnchangedUpdateDoesNotRebind(t *testing.T) {
 		t.Error("an undrawn change was lost")
 	}
 }
+
+// Our own message scrolls the chat down also when its receipt came first.
+func TestOwnEchoAfterItsReceiptScrollsDown(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	k, s := patchController(&now, patchMessage("a", false, now))
+	k.apply(model.Event{Type: model.EventMessageStatus, ChatID: chatA.ID, MessageIDs: []string{"b"}, NewStatus: model.StatusDelivered})
+	echo := patchMessage("b", true, now.Add(time.Second))
+	echo.Status = model.StatusPending
+	receive(k, echo)
+	if got := s.last(t); got.upd != updSent || got.rows[len(got.rows)-1].Msg.Status != model.StatusDelivered {
+		t.Errorf("update %d, last message %+v; want %d and delivered", got.upd, got.rows[len(got.rows)-1].Msg, updSent)
+	}
+}
