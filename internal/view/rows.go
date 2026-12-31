@@ -28,6 +28,10 @@ type Row struct {
 }
 
 func sameGroup(a, b model.Message) bool {
+	// Each invitation has its own sender and menu, even back-to-back.
+	if a.Event != nil && a.Event.PrimaryOnly() || b.Event != nil && b.Event.PrimaryOnly() {
+		return false
+	}
 	return sameSender(a, b) && SameDay(a.At, b.At)
 }
 
@@ -172,6 +176,7 @@ func mergeUpdate(old, m model.Message) model.Message {
 	m.Quote = keepAux(m.Quote, old.Quote)
 	m.Media = keepAux(m.Media, old.Media)
 	m.Poll = keepAux(m.Poll, old.Poll)
+	m.Event = keepAux(m.Event, old.Event)
 	m.Contact = keepAux(m.Contact, old.Contact)
 	if !m.Edited {
 		// An edit drops the old text's preview and business card (the

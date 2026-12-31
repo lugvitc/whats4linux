@@ -215,10 +215,11 @@ func (s *themeSelector) buildPreview() gtk.Widgetter {
 	s.preview.AddNamed(themeSelCentered(live), themeSelNoPreview)
 
 	kc := gtk.NewBox(gtk.OrientationHorizontal, 16)
-	name := gtk.NewLabel(i18n.T("Command"))
+	name := gtk.NewLabel(i18n.T("Copy"))
 	name.AddCSSClass("settings-shortcut-label")
+	name.SetWrap(true)
 	kc.Append(name)
-	kc.Append(newSettingsKeycaps([]string{"Ctrl", "P"}))
+	kc.Append(newSettingsKeycaps([]string{"Ctrl", "C"}))
 	s.preview.AddNamed(themeSelCentered(kc), "Keyboard Shortcut")
 
 	sw := gtk.NewBox(gtk.OrientationVertical, 12)

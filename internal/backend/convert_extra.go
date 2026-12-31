@@ -151,11 +151,11 @@ func noteText(note *waE2E.Message) string {
 	return note.GetExtendedTextMessage().GetText()
 }
 
-// eventTime formats an event or call time (local).
+// eventTime formats a scheduled call time (local).
 func eventTime(t time.Time) string { return t.Local().Format("Mon, Jan 2 · 3:04 PM") }
 
 // moreText renders scheduled calls, channel invites, sticker packs,
-// requests, event invites, poll results, products, orders, payments and
+// requests, poll results, products, orders, payments and
 // status mentions as plain text. It reports false for unknown content (or
 // a product without a title).
 func moreText(c *converted, msg *waE2E.Message) bool {
@@ -193,8 +193,6 @@ func moreText(c *converted, msg *waE2E.Message) bool {
 		t.line("📞 Requested your phone number")
 	case msg.GetRequestLocationMessage() != nil:
 		t.line("📍 Requested your location")
-	case msg.GetEventInviteMessage() != nil:
-		eventInviteLines(&t, msg.GetEventInviteMessage())
 	case msg.GetPollResultSnapshotMessage() != nil || msg.GetPollResultSnapshotMessageV3() != nil:
 		pr := msg.GetPollResultSnapshotMessage()
 		if pr == nil {
@@ -235,23 +233,6 @@ func moreText(c *converted, msg *waE2E.Message) bool {
 	}
 	c.msg.Text, c.msg.Entities = t.b.String(), t.ents
 	return true
-}
-
-func eventInviteLines(t *textBuilder, ev *waE2E.EventInviteMessage) {
-	head := "📅 " + ev.GetEventTitle()
-	if ev.GetIsCanceled() {
-		head += " (canceled)"
-	}
-	t.line(head)
-	if ev.GetStartTime() > 0 {
-		t.line(eventTime(time.Unix(ev.GetStartTime(), 0)))
-	}
-	if ev.GetLocationName() != "" {
-		t.line("📍 " + ev.GetLocationName())
-	}
-	if ev.GetCaption() != "" {
-		t.line(ev.GetCaption())
-	}
 }
 
 // paymentText writes the summary of a payment message (WhatsApp Pay) and

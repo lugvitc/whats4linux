@@ -30,25 +30,26 @@ import (
 //	W4L_CSS_DEV=dir       runs against the CSS files in dir instead of
 //	                      the embedded stylesheet (no rebuild per edit)
 
-// The five states, in render order.
+// States in render order.
 const (
 	stRest = iota
 	stHover
 	stPressed
+	stShortcut // GTK still reports :focus-visible after Ctrl+A
 	stFocus
 	stDisabled
 	stOpen // a menu button while its menu is open (:checked)
 	stCount
 )
 
-var stateNames = [stCount]string{"rest", "hover", "pressed", "focus", "disabled", "open"}
+var stateNames = [stCount]string{"rest", "hover", "pressed", "shortcut", "focus", "disabled", "open"}
 
 // Where a control shows the keyboard focus.
 const (
 	ringNone   = ""       // not checked
 	ringInside = "inside" // a ring just inside the control's edge
 	ringAround = "around" // a ring outside the control, across a gap (accent-filled controls)
-	ringFill   = "fill"   // no ring: the background highlight of a menu item
+	ringFill   = "fill"   // a highlighted row without a ring
 )
 
 // stateTarget is one control and what its states must show.
@@ -64,7 +65,7 @@ type stateTarget struct {
 	kept  bool   // a selected control: pressing leaves its selected fill
 }
 
-// stateShot is a control's five renders: the control's box grown by
+// stateShot holds a control's renders: the control's box grown by
 // stateMargin on each side, clipped to the rendered ancestor.
 type stateShot struct {
 	img [stCount]*image.NRGBA
@@ -231,6 +232,8 @@ func (tg stateTarget) wanted(st int) bool {
 		return tg.hover || tg.press
 	case stPressed:
 		return tg.press || tg.kept
+	case stShortcut:
+		return tg.ring == ringInside || tg.ring == ringAround
 	case stFocus:
 		return tg.ring != ringNone
 	case stDisabled:
@@ -253,7 +256,7 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 			return gtk.StateFlagPrelight
 		case stPressed:
 			return gtk.StateFlagPrelight | gtk.StateFlagActive
-		case stFocus:
+		case stShortcut, stFocus:
 			return gtk.StateFlagFocused | gtk.StateFlagFocusVisible | gtk.StateFlagFocusWithin
 		case stOpen:
 			return gtk.StateFlagChecked
@@ -261,6 +264,7 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 		return 0
 	}
 	var out []uiStep
+	var note func(uint)
 	for _, tg := range targets {
 		si := 0
 		applied := false
@@ -297,6 +301,16 @@ func stepsStateShots(t *testing.T, label string, targets []stateTarget, shots ma
 					if enabledFor = insensitiveOwner(w); enabledFor != nil {
 						enabledFor.SetSensitive(true)
 					}
+				}
+				// Same GTK flags for both. Only the kind of input changes.
+				if note == nil {
+					note = focusInputFor(&u.window.Window)
+				}
+				switch si {
+				case stShortcut:
+					note(gdk.KEY_a)
+				case stFocus:
+					note(gdk.KEY_Down)
 				}
 				if si == stDisabled {
 					w.SetSensitive(false)
@@ -446,6 +460,17 @@ func checkStates(tg stateTarget, s *stateShot) []string {
 		}
 	}
 
+	if img := s.img[stShortcut]; img != nil {
+		green := 0
+		for _, p := range changed(rest, img) {
+			if isAccent(pixel(img, p.X, p.Y)) && !isAccent(pixel(rest, p.X, p.Y)) {
+				green++
+			}
+		}
+		if green >= 24 {
+			fail("Ctrl+A paints %d new accent pixels", green)
+		}
+	}
 	if tg.ring != ringNone {
 		diff := changed(rest, s.img[stFocus])
 		var ring []image.Point
@@ -460,7 +485,7 @@ func checkStates(tg stateTarget, s *stateShot) []string {
 				fail("the keyboard focus changes %d pixels: no highlight", len(diff))
 			}
 			if len(ring)*10 > len(diff) {
-				fail("the keyboard focus paints %d accent pixels of %d changed: a ring on a menu item", len(ring), len(diff))
+				fail("the keyboard focus paints %d accent pixels of %d changed: a ring on a highlighted row", len(ring), len(diff))
 			}
 		default:
 			if len(ring) < 24 {
@@ -607,7 +632,11 @@ func runStateCases(t *testing.T, scenario, theme string, cases []stateCase) {
 			return bad
 		})
 	}
-	runUISteps(t, newFakeScenario(t, scenario), Options{Theme: theme, CSSDevDir: os.Getenv("W4L_CSS_DEV")}, steps(parts...)...)
+	opts := Options{Theme: theme, CSSDevDir: os.Getenv("W4L_CSS_DEV")}
+	if scenario == "m5" {
+		opts.Width, opts.Height = 1100, 1024 // Keep the Block row in the contact panel's viewport.
+	}
+	runUISteps(t, newFakeScenario(t, scenario), opts, steps(parts...)...)
 	var bad []string
 	for _, c := range checks {
 		bad = append(bad, c()...)
@@ -619,7 +648,7 @@ func runStateCases(t *testing.T, scenario, theme string, cases []stateCase) {
 
 // Every control shows the keyboard focus as the accent ring in its own
 // shape (never the theme's blue, round on round buttons, around
-// accent-filled ones, a background on menu items), gives hover and
+// accent-filled ones, a background on menu and archive rows), gives hover and
 // pressed feedback like its siblings, and is dimmed when disabled.
 func TestInteractiveStates(t *testing.T) {
 	m5 := []stateCase{
@@ -633,17 +662,23 @@ func TestInteractiveStates(t *testing.T) {
 			{name: "rail tab", find: nthMapped("sidebar-tab", 1), ring: ringInside, round: true, hover: true, press: true},
 			{name: "rail tab (open, badge)", find: nthMapped("sidebar-tab", 0), ring: ringInside, round: true, kept: true},
 			{name: "sidebar menu button", find: buttonIn(nthMapped("header-button", 0)), ring: ringInside, round: true, hover: true, press: true, dim: true, open: true},
-			{name: "new chat button", find: buttonIn(nthMapped("new-chat", 0)), ring: ringAround, round: true, hover: true, press: true, dim: true},
+			{name: "new chat button", find: func(u *ui) gtk.Widgetter { return u.sidebar.newChat }, ring: ringAround, round: true, hover: true, press: true, dim: true},
 			{name: "filter chip", find: nthMapped("folder-chip", 1), ring: ringInside, hover: true, press: true},
 			{name: "filter chip (active)", find: nthMapped("folder-chip", 0), ring: ringInside, kept: true},
 			{name: "more filters button", find: buttonIn(nthMapped("folder-more", 0)), ring: ringInside, hover: true, press: true},
-			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringInside, hover: true, press: true},
+			{name: "Archived row", find: nthMapped("archived-entry", 0), ring: ringFill, hover: true, press: true},
 			{name: "chat row", find: listRow("chat-list", 1), ring: ringInside, hover: true, press: true},
 			{name: "chat header button", find: nthMapped("header-action", 0), ring: ringInside, hover: true, press: true, dim: true},
 			{name: "attach button", find: buttonIn(nthMapped("composer-attach", 0)), ring: ringInside, round: true, hover: true, press: true, dim: true, open: true},
 			{name: "emoji button", find: nthMapped("composer-emoji", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},
 			{name: "mic button", find: nthMapped("composer-action", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},
 			{name: "message list", find: nthMapped("chat-scroll", 0), ring: ringInside},
+		}},
+		{prepare: func(u *ui) bool {
+			u.sidebar.ShowArchived(true)
+			return u.sidebar.archivedHeader.Mapped()
+		}, after: func(u *ui) { u.sidebar.ShowArchived(false) }, targets: []stateTarget{
+			{name: "Archived back row", find: nthMapped("archived-header", 0), ring: ringFill, hover: true, press: true},
 		}},
 		{show: "m5-info-contact", targets: []stateTarget{
 			{name: "panel close button", find: nthMapped("button.header-button", 0), ring: ringInside, round: true, hover: true, press: true, dim: true},

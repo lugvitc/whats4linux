@@ -16,10 +16,10 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
-// Logout confirmation texts (WhatsApp Web's wording).
+// Logout confirmation texts.
 const (
 	logoutConfirmTitle  = "Log out?"
-	logoutConfirmDetail = "This removes WhatsApp for Linux from your linked devices and deletes its local data: chats, messages and media on this computer."
+	logoutConfirmDetail = "This removes " + appName + " from your linked devices and deletes its chats, messages and media on this computer."
 	logoutConfirmCancel = "Cancel"
 	logoutConfirmOK     = "Log out"
 	logoutConfirmOKIdx  = 1
@@ -28,7 +28,7 @@ const (
 // Logout outcomes shown as toasts.
 const (
 	toastLogoutFailed  = "Couldn't log out"
-	toastRestartNeeded = "Logged out. Restart WhatsApp for Linux to log in again."
+	toastRestartNeeded = "Logged out. Restart " + appName + " to log in again."
 )
 
 // logoutFailureToast is the toast for a failed Logout: a logout that wiped

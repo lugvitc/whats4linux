@@ -321,8 +321,6 @@ func newSettingsUpdatesSection(sc *settingsCtx) gtk.Widgetter {
 							renderSnapshot(mgr.Snapshot())
 						})
 					}()
-					renderSnapshot(mgr.Snapshot())
-					setStatus(i18n.Tf("Downloaded and verified: %s", dest))
 				})
 			},
 		)

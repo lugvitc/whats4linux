@@ -1,0 +1,5 @@
+whats4linux (0.0.0-1) unstable; urgency=medium
+
+  * Package the native GTK application.
+
+ -- Whats4Linux maintainers <41898282+github-actions[bot]@users.noreply.github.com>  Sun, 27 Dec 2026 00:00:00 +0000

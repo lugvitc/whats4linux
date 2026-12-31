@@ -17,3 +17,6 @@ result
 *.AppImage
 docs/
 .agent/
+/pkg/
+/src/
+/*.pkg.tar*

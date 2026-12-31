@@ -19,6 +19,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/desktop"
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/notify"
@@ -33,7 +34,10 @@ var startNativeTray func(*ui) func()
 var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
-const AppID = "net.lugvitc.whats4linux"
+const AppID = desktop.AppID
+
+// appName is the product name used by the window, sidebar and notifications.
+const appName = "Whats4Linux"
 
 // Page names of the top-level stack and the content stack.
 const (
@@ -379,7 +383,10 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	installPointerCursors() // hand cursor on clickable widgets (cursor.go)
 	u.window = gtk.NewApplicationWindow(app)
 	noTooltipUnderOpeningPopovers() // popover_tooltip.go
-	u.window.SetTitle(i18n.T("WhatsApp"))
+	u.window.SetTitle(appName)
+	if linuxDesktop {
+		u.window.SetIconName(AppID)
+	}
 	u.window.AddCSSClass("main-window")
 	if opts.Screenshot == "" { // screenshots are exactly Width×Height
 		u.window.SetDefaultSize(fitToMonitors(opts.Width, opts.Height, displayMonitors()))
@@ -738,11 +745,10 @@ func newWelcome() gtk.Widgetter {
 	icon.SetHAlign(gtk.AlignCenter)
 	icon.SetDrawFunc(drawChatBubbleIcon)
 
-	title := gtk.NewLabel(i18n.T("WhatsApp for Linux"))
+	title := gtk.NewLabel(appName)
 	title.AddCSSClass("welcome-title")
 
-	text := gtk.NewLabel(i18n.T("Send and receive messages without keeping your phone online.\n" +
-		"Use WhatsApp on up to 4 linked devices and 1 phone."))
+	text := gtk.NewLabel(i18n.T("Select a chat or start a new conversation."))
 	text.AddCSSClass("welcome-text")
 	text.SetJustify(gtk.JustifyCenter)
 	text.SetWrap(true)
@@ -785,6 +791,11 @@ func drawChatBubbleIcon(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 }
 
 func (u *ui) installShortcuts() {
+	// Capture Tab before GTK moves focus, including in a popover.
+	keys := tabStopsFor(&u.window.Window).keys
+	keys.SetPropagationLimit(gtk.LimitNone)
+	keys.ConnectKeyPressed(u.handleTab)
+
 	ctrl := gtk.NewShortcutController()
 	ctrl.SetScope(gtk.ShortcutScopeManaged)
 	ctrl.AddShortcut(gtk.NewShortcut(
@@ -808,6 +819,32 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
 	))
 	u.window.AddController(ctrl)
+}
+
+// Keep focus in place for Tab, Shift+Tab and Ctrl+Tab. The composer
+// can still accept suggestions and the CSS editor can indent text.
+func (u *ui) handleTab(keyval, _ uint, state gdk.ModifierType) bool {
+	switch keyval {
+	case gdk.KEY_Tab, gdk.KEY_KP_Tab, gdk.KEY_ISO_Left_Tab:
+	default:
+		return false
+	}
+	if state&(gdk.AltMask|gdk.SuperMask|gdk.MetaMask|gdk.HyperMask) != 0 {
+		return false
+	}
+	if state&gdk.ControlMask != 0 {
+		return true
+	}
+	if k := u.chatView.input; k.view.IsFocus() {
+		k.key(keyval, state)
+		return true
+	}
+	if f := u.window.Focus(); f != nil {
+		if v, ok := gtk.BaseWidget(f).Cast().(*gtk.TextView); ok && v.Editable() && v.AcceptsTab() {
+			return false
+		}
+	}
+	return true
 }
 
 // escape dismisses a page, side panel or active message selection.

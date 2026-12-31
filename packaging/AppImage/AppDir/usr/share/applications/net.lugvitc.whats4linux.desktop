@@ -1,9 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Whats4Linux
-Comment=Unofficial WhatsApp client for Linux
+Comment=Send messages and make calls from your desktop
 Exec=whats4linux
 Icon=net.lugvitc.whats4linux
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 StartupNotify=true
+StartupWMClass=whats4linux

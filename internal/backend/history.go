@@ -8,6 +8,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -21,8 +22,8 @@ const maxHistoryBatch = 50
 var historyTimeout = 15 * time.Second
 
 // handleHistorySync stores the messages of a history sync batch (pairing:
-// bootstrap/recent/full; on demand: older pages of one chat). Messages that
-// are already stored are not touched. Progress is published as
+// bootstrap/recent/full; on demand: older pages of one chat). An existing row can be
+// upgraded when its original calendar payload is available. Progress is published as
 // EventHistorySync; a stored batch ends with EventChatListRefresh.
 func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	data := v.Data
@@ -80,6 +81,8 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 	// pin listed before its target would otherwise find nothing to change.
 	// The second pass runs in message-time order.
 	var ops []converted
+	var covers []eventCover
+	var changes []*events.Message
 	stored := 0
 	for _, hm := range conv.GetMessages() {
 		web := hm.GetMessage()
@@ -117,10 +120,18 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			if b.saveNew(c, false) {
 				stored++
 			}
+			if c.event != nil && !c.event.Invite {
+				b.importEventResponses(c.event, web.GetEventResponses())
+			}
 		case opPollVote:
 			// Votes in history arrive encrypted without the live context;
 			// the phone re-sends current tallies live.
 		case opSkip:
+			if evt.Message.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT || evt.Message.GetEncEventResponseMessage() != nil {
+				changes = append(changes, evt)
+			} else if cover, ok := b.eventCoverFor(evt); ok {
+				covers = append(covers, cover)
+			}
 		default:
 			ops = append(ops, c)
 		}
@@ -133,6 +144,19 @@ func (b *Backend) storeConversation(chatJID types.JID, conv *waHistorySync.Conve
 			continue
 		}
 		b.apply(c, false)
+	}
+	// Side messages can precede their event in a history batch. Apply them
+	// after creation, in time order, with the same checks as live delivery.
+	sort.SliceStable(changes, func(i, j int) bool { return changes[i].Info.Timestamp.Before(changes[j].Info.Timestamp) })
+	for _, update := range changes {
+		if r := update.Message.GetEncEventResponseMessage(); r != nil {
+			b.applyEventResponse(update, r)
+		} else {
+			b.applyEventEdit(update, update.Message.GetSecretEncryptedMessage())
+		}
+	}
+	for _, cover := range covers {
+		b.saveEventCover(cover, false)
 	}
 	return stored
 }
@@ -269,7 +293,7 @@ func (b *Backend) saveOrphanEdit(c converted) bool {
 	}
 	m := c.msg
 	m.ID, m.Edited = c.target, true
-	return b.saveNew(converted{op: opSave, msg: m, noBump: true, raw: c.raw, content: c.content}, false)
+	return b.saveNew(converted{op: opSave, msg: m, event: m.Event, noBump: true, raw: c.raw, content: c.content}, false)
 }
 
 func (b *Backend) signalHistorySync(chatJID string) {

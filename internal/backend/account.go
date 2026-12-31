@@ -17,31 +17,56 @@ import (
 var _ model.AccountEditor = (*Backend)(nil)
 var _ model.AccountPrivacy = (*Backend)(nil)
 
-func (b *Backend) ProfileAbout(ctx context.Context) (string, error) {
+func (b *Backend) ProfileAbout(ctx context.Context) (model.ProfileAbout, error) {
 	ctx, done, err := b.op(ctx)
 	if err != nil {
-		return "", err
+		return model.ProfileAbout{}, err
 	}
 	defer done()
 	c, err := b.loggedIn()
 	if err != nil {
-		return "", err
+		return model.ProfileAbout{}, err
+	}
+	me := b.self()
+	if me.PN.IsEmpty() {
+		return model.ProfileAbout{}, ErrNotReady
+	}
+	cache, jid, now := b.abouts(), b.ownJID(), b.clock()
+	cache.mu.Lock()
+	last := cache.m[jid]
+	cache.mu.Unlock()
+	// Reopening Edit profile shouldn't keep triggering device lookups.
+	// A local change also needs time to propagate to the user-info query.
+	if age := now.Sub(last.at); !last.at.IsZero() && age >= 0 && age < 30*time.Second && (last.expiresAt.IsZero() || now.Before(last.expiresAt)) {
+		return model.ProfileAbout{Text: last.about, ExpiresAt: last.expiresAt}, nil
 	}
 	gc, err := groupClient(c)
 	if err != nil {
-		return "", err
+		return model.ProfileAbout{}, err
 	}
-	j := c.DeviceStore().GetJID().ToNonAD()
-	users, err := gc.GetUserInfo(ctx, []types.JID{j})
+	users, err := gc.GetUserInfo(ctx, []types.JID{me.PN})
 	if err != nil {
-		return "", err
+		return model.ProfileAbout{}, err
 	}
 	for id, u := range users {
-		if id == j || len(users) == 1 {
-			return validUTF8(u.Status), nil
+		if !me.has(id) {
+			continue
 		}
+		entry := aboutEntry{about: validUTF8(u.Status), at: now, verified: u.VerifiedName != nil}
+		if last.expiresAt.After(now) && (entry.about == last.about || entry.about == last.rawText) {
+			entry.about, entry.rawText, entry.expiresAt = last.about, last.rawText, last.expiresAt
+		}
+		// A read that began before a successful save must not undo that save.
+		cache.mu.Lock()
+		if current := cache.m[jid]; current != last {
+			entry = current
+		} else {
+			cache.m[jid] = entry
+		}
+		cache.mu.Unlock()
+		return model.ProfileAbout{Text: entry.about, ExpiresAt: entry.expiresAt}, nil
 	}
-	return "", model.ErrNotFound
+	return model.ProfileAbout{}, model.ErrNotFound
 }
 
 func (b *Backend) SetProfileName(ctx context.Context, name string) error {
@@ -65,6 +90,14 @@ func (b *Backend) SetProfileName(ctx context.Context, name string) error {
 }
 
 func (b *Backend) SetProfileAbout(ctx context.Context, text string) error {
+	return b.SetTimedAbout(ctx, text, "", 0)
+}
+
+func (b *Backend) SetTimedAbout(ctx context.Context, text, emoji string, duration time.Duration) error {
+	if duration < 0 || duration > 30*24*time.Hour || duration%time.Second != 0 ||
+		!utf8.ValidString(emoji) || strings.ContainsRune(emoji, 0) || len(emoji) > 128 {
+		return model.ErrInvalid
+	}
 	text = strings.TrimSpace(text)
 	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 139 || strings.ContainsRune(text, 0) {
 		return model.ErrInvalid
@@ -78,16 +111,19 @@ func (b *Backend) SetProfileAbout(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	w, ok := c.(interface {
-		SetStatusMessage(context.Context, types.SetStatusInput) error
-	})
-	if !ok {
-		return model.ErrUnsupported
+	input := types.SetStatusInput{Text: &text}
+	input.Duration.Duration = duration
+	if emoji != "" {
+		input.Emoji = &types.SetStatusEmoji{Content: emoji}
 	}
-	if err := w.SetStatusMessage(ctx, types.SetStatusInput{Text: &text}); err != nil {
+	if err := c.SetStatusMessage(ctx, input); err != nil {
 		return err
 	}
-	b.abouts().put(b.ownJID(), aboutEntry{about: text, at: b.clock()})
+	entry := aboutEntry{about: strings.TrimSpace(emoji + " " + text), rawText: text, at: b.clock()}
+	if duration > 0 {
+		entry.expiresAt = entry.at.Add(duration)
+	}
+	b.abouts().put(b.ownJID(), entry)
 	return nil
 }
 

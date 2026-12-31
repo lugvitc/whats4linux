@@ -18,7 +18,7 @@ func QuoteSnippet(q model.Quote) string {
 		return "This message was deleted"
 	}
 	if strings.TrimSpace(q.Text) != "" {
-		if q.Kind == model.KindPoll { // Text is the question
+		if q.Kind == model.KindPoll || q.Kind == model.KindEvent {
 			return kindSnippet(q.Kind, "", q.Text)
 		}
 		return q.Text
@@ -48,6 +48,11 @@ func kindSnippet(k model.MessageKind, fileName, question string) string {
 			return "📊 " + q
 		}
 		return "📊 Poll"
+	case model.KindEvent:
+		if q := cleanLine(question); q != "" {
+			return "📅 " + q
+		}
+		return "📅 Event"
 	case model.KindContact:
 		return "👤 Contact"
 	case model.KindLocation:
@@ -112,6 +117,9 @@ func QuoteOf(m model.Message) model.Quote {
 	}
 	if m.Kind == model.KindPoll && m.Poll != nil && q.Text == "" {
 		q.Text = m.Poll.Question
+	}
+	if m.Kind == model.KindEvent && m.Event != nil && q.Text == "" {
+		q.Text = m.Event.Title
 	}
 	return q
 }

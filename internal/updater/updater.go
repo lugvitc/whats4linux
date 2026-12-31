@@ -565,7 +565,14 @@ func (c *Client) fetchBytes(ctx context.Context, url string, maxBytes int64, lab
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("updater: %s returned %s", label, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("updater: read %s: %w", label, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("updater: %s exceeds %d byte limit", label, maxBytes)
+	}
+	return data, nil
 }
 
 // CompareVersions compares two SemVer-compatible version strings (optional "v"

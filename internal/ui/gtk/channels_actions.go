@@ -117,6 +117,7 @@ func closeConversation(h *Host, id string) {
 	if v == nil || v.ChatID() != id || id == "" {
 		return
 	}
+	v.input.batch.close()
 	if draft := v.input.text(); draft != "" {
 		v.drafts[id] = draft
 	}
@@ -175,7 +176,7 @@ func showChannelLink(h *Host, m model.ChannelSummary) {
 	col.Append(row)
 	col.Append(callsLabel(i18n.T("People with this link can view and follow your channel."), "channel-link-copy"))
 	col.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
-	col.Append(communityShortcut(i18n.T("Send link via WhatsApp"), iconMsgForward, false, func() { shareChannelLink(h, m) }))
+	col.Append(communityShortcut(i18n.T("Send link in a chat"), iconMsgForward, false, func() { shareChannelLink(h, m) }))
 	col.Append(communityShortcut(i18n.T("Copy link"), iconMsgCopy, false, func() { link.Clipboard().SetText(m.Link); h.Toast(i18n.T("Link copied")) }))
 	qr := gtk.NewImage()
 	qr.SetPixelSize(224)

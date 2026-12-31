@@ -91,10 +91,6 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// appName is the human-readable application name notification daemons
-// show (GLib otherwise sends the binary's name).
-const appName = "Whats4Linux"
-
 var appNameOnce sync.Once
 
 // setupNotificationBackend applies notificationBackend to the process

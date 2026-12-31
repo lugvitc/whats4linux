@@ -24,12 +24,12 @@ func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
 func settingsGeneralRows(*Host) []settingsRow {
 	var rows []settingsRow
 	if linuxDesktop {
-		rows = append(rows, settingsToggleRow("start-at-login", i18n.T("Start WhatsApp at login"), "",
+		rows = append(rows, settingsToggleRow("start-at-login", i18n.Tf("Start %s at login", appName), "",
 			func(s model.Settings) bool { return s.StartAtLogin },
 			func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}))
 	}
 	if linuxDesktop || startNativeTray != nil {
-		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.T("Keep WhatsApp running after closing the application window"),
+		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.Tf("Keep %s running when you close the window", appName),
 			func(s model.Settings) bool { return s.MinimizeToTray },
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}))
 	}
