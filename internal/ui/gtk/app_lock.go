@@ -43,6 +43,22 @@ func init() {
 			openAppLockDialog(h)
 		},
 	})
+	registerShortcut(Shortcut{
+		ID:      "app-lock",
+		Trigger: "<Control><Shift>l",
+		Activate: func(h *Host) bool {
+			if h == nil || h.Window() == nil || appLockRestore != nil {
+				return false
+			}
+			_, cfg := loadAppLockConfig()
+			if cfg.Hash == "" {
+				openAppLockDialog(h)
+				return true
+			}
+			showAppLockScreen(h)
+			return true
+		},
+	})
 }
 
 func appLockConfigPath() (string, error) {
