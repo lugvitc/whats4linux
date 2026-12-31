@@ -1,6 +1,7 @@
 package gtkui
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -147,6 +148,9 @@ type emojiGrid struct {
 	scroll *gtk.ScrolledWindow
 	keys   *gtk.StringList
 	rows   []emoji.LayoutRow
+	// rowPrefix[i] = sum of base row heights for rows [0,i); rebuilt in
+	// setRows so scroll lookups binary-search instead of scanning all rows.
+	rowPrefix []int
 
 	items    map[uintptr]*gridRow // list item → its row widget
 	byWidget map[uintptr]*gridRow // row widget → row
@@ -293,6 +297,10 @@ func (g *emojiGrid) pointerAt(x, y float64) {
 // and the rows on screen are refilled in place.
 func (g *emojiGrid) setRows(rows []emoji.LayoutRow) {
 	g.rows = rows
+	g.rowPrefix = make([]int, len(rows)+1)
+	for i, r := range rows {
+		g.rowPrefix[i+1] = g.rowPrefix[i] + rowHeight(r.Kind)
+	}
 	g.near = 0 // callers scroll to the top
 	old, n := int(g.keys.NItems()), len(rows)
 	if n > old {
@@ -605,19 +613,36 @@ func rowHeight(k emoji.RowKind) int {
 
 // rowAtOffset is the row covering scroll offset y when every list item
 // adds pad pixels to its row (-1 for no rows). Row heights are fixed, so
-// this needs no layout pass.
+// this needs no layout pass. It builds the base-height prefix sum; callers
+// on the scroll hot path should cache that prefix and use rowAtOffsetPrefix.
 func rowAtOffset(rows []emoji.LayoutRow, pad int, y float64) int {
 	if len(rows) == 0 {
 		return -1
 	}
-	off := 0.0
+	base := make([]int, len(rows)+1)
 	for i, r := range rows {
-		off += float64(rowHeight(r.Kind) + pad)
-		if off > y {
-			return i
-		}
+		base[i+1] = base[i] + rowHeight(r.Kind)
 	}
-	return len(rows) - 1
+	return rowAtOffsetPrefix(base, pad, y)
+}
+
+// rowAtOffsetPrefix is rowAtOffset using a precomputed prefix sum of base
+// row heights (rowPrefix[i] = sum of rowHeight for rows [0,i)). Each row
+// adds pad pixels, so the cumulative bottom of row i is
+// base[i+1] + (i+1)*pad. The first row whose bottom passes y is found with
+// binary search, making a scroll lookup O(log n) instead of O(rows).
+func rowAtOffsetPrefix(base []int, pad int, y float64) int {
+	n := len(base) - 1
+	if n <= 0 {
+		return -1
+	}
+	i := sort.Search(n, func(i int) bool {
+		return float64(base[i+1]+(i+1)*pad) > y
+	})
+	if i == n {
+		return n - 1
+	}
+	return i
 }
 
 // itemPad is the list item chrome around a row (theme padding), measured
@@ -636,7 +661,14 @@ func (g *emojiGrid) itemPad() int {
 
 // scrolled follows the scroll position with the active category.
 func (g *emojiGrid) scrolled() {
-	pos := rowAtOffset(g.rows, g.itemPad(), g.scroll.VAdjustment().Value()+1)
+	y := g.scroll.VAdjustment().Value() + 1
+	pad := g.itemPad()
+	var pos int
+	if len(g.rowPrefix) == len(g.rows)+1 {
+		pos = rowAtOffsetPrefix(g.rowPrefix, pad, y)
+	} else {
+		pos = rowAtOffset(g.rows, pad, y)
+	}
 	if pos >= 0 {
 		g.setNear(pos)
 	}
