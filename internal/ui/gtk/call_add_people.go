@@ -260,7 +260,8 @@ func newCallRingButton(h *Host) *callRingButton {
 func (b *callRingButton) bind(p model.CallPerson) {
 	b.id, b.name = p.ID, callPersonName(p)
 	_, ok := b.h.Backend().(callRinger)
-	b.btn.SetVisible(ok && p.State == model.CallPersonLeft && callCtlOf(b.h).call.State == model.CallStateActive)
+	b.btn.SetVisible(ok && p.State == model.CallPersonLeft && !p.Guest && // a guest has no phone to ring
+		callCtlOf(b.h).call.State == model.CallStateActive)
 	b.btn.SetSensitive(b.ringing != b.id)
 	setAccessibleLabel(b.btn, i18n.Tf("Ring %s again", b.name))
 }

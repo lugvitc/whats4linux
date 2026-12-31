@@ -439,6 +439,32 @@ func TestRingAgain(t *testing.T) {
 	)...)
 }
 
+// A guest has no account, and so no phone that could ring.
+func TestRingAgainNotGuests(t *testing.T) {
+	b, _, _ := addTestSetup(t)
+	call := linkTestCall(model.CallStateActive, func(c *model.Call) {
+		c.Group.People = []model.CallPerson{
+			{ID: "a@s.whatsapp.net", JID: "a@s.whatsapp.net", Name: "Ada", State: model.CallPersonLeft},
+			{ID: "g@lid", Name: "Elin", Guest: true, State: model.CallPersonLeft},
+			{ID: "g2@lid", Guest: true, State: model.CallPersonJoined},
+		}
+	})
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		camDo("call", func(u *ui) { b.emit(call) }),
+		uiStep{"card", func(u *ui) bool { return callTestOverlay(u).people.root.Visible() }},
+		camDo("list", func(u *ui) { callTestOverlay(u).people.setOpen(true) }),
+		camWaitFor("offered", func(u *ui) string {
+			var out []string
+			for _, r := range callTestOverlay(u).people.rows {
+				out = append(out, fmt.Sprint(r.name.Text(), " ", r.again.btn.Visible()))
+			}
+			slices.Sort(out)
+			return strings.Join(out, ", ")
+		}, "Ada true, Elin (guest) false, Guest false"),
+	)...)
+}
+
 func TestAddPeopleUnsupported(t *testing.T) {
 	b, _, _ := groupTestSetup(t, 3) // no model.CallPeopleService, no gestures
 	runUISteps(t, b, Options{}, steps(
