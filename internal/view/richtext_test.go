@@ -219,6 +219,12 @@ func TestRichText(t *testing.T) {
 			want: []AttrSpan{{Start: 4, End: 9, Mono: true}}},
 		{name: "block before a newline drops both", in: "a ```x``` b\n```\ny\n```\nz", text: "a x b\ny\nz",
 			want: []AttrSpan{{Start: 2, End: 3, Mono: true}, {Start: 6, End: 7, Mono: true}}},
+		{name: "bullet list renders bullet dot", in: "- one\n* two", text: "• one\n• two",
+			want: []AttrSpan{{Start: 0, End: len("• one"), Bullet: true}, {Start: len("• one\n"), End: len("• one\n• two"), Bullet: true}}},
+		{name: "bullet list shifts nested bold span", in: "- *bold*", text: "• bold",
+			want: []AttrSpan{{Start: 0, End: len("• "), Bullet: true}, {Start: len("• "), End: len("• bold"), Bold: true, Bullet: true}}},
+		{name: "numbered list preserved", in: "1. first\n2. second", text: "1. first\n2. second",
+			want: []AttrSpan{{Start: 0, End: 8, Numbered: true}, {Start: 9, End: 18, Numbered: true}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

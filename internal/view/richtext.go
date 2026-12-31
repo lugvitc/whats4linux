@@ -225,8 +225,12 @@ func RichText(text string, ents []model.Entity) (string, []AttrSpan) {
 // at that old offset (after dropping it). It returns the new string plus a
 // function mapping an old offset to its new offset.
 func rewriteBytes(s string, drop map[int]bool, repl map[int]string) (string, func(int) int) {
+	extra := 0
+	for _, r := range repl {
+		extra += len(r)
+	}
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(len(s) + extra)
 	newPos := make([]int, len(s)+1)
 	n := 0
 	for i := 0; i < len(s); i++ {
@@ -616,22 +620,10 @@ func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
 	return x + delta
 }
 
-// parsedMarkup returns m with WhatsApp markup parsed when it has no stored
-// entities. Normal messages already carry parsed plain text + entities from
-// the backend/store; this covers legacy or raw-text messages so bubbles still
-// render formatting.
-func parsedMarkup(m model.Message) model.Message {
-	if len(m.Entities) > 0 || m.Text == "" {
-		return m
-	}
-	m.Text, m.Entities = textfmt.Parse(m.Text, nil)
-	return m
-}
-
 // BubbleRichWithNames is BubbleRich with mentions resolved through name (see
 // RichTextWithNames).
 func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan, phLen int) {
-	m = parsedMarkup(asDisplayed(m))
+	m = asDisplayed(m)
 	body, spans := RichTextWithNames(m.Text, messageEntities(m), name)
 	if m.Kind == model.KindText || m.Kind == model.KindCall || m.Kind == model.KindGroupNotice {
 		return body, spans, 0
@@ -649,7 +641,7 @@ func BubbleRichWithNames(m model.Message, name NameFunc) (text string, spans []A
 // it. It is "" for a message without caption and for a deleted message
 // (the bubble shows the deleted placeholder instead).
 func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []AttrSpan) {
-	m = parsedMarkup(asDisplayed(m))
+	m = asDisplayed(m)
 	return RichTextWithNames(m.Text, messageEntities(m), name)
 }
 
