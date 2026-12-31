@@ -287,7 +287,7 @@ func (ctl *callCtl) updateGuests() {
 
 func (ctl *callCtl) tellGuests(title, names string) {
 	if callWindowActive(ctl.h) {
-		if ctl.overlay == nil || pageCovers(ctl.h, ctl.overlay.root) {
+		if ctl.covered() {
 			ctl.h.Toast(title)
 		}
 		return

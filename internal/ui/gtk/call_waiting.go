@@ -68,10 +68,16 @@ func (ctl *callCtl) noteFresh(c model.Call) {
 	}
 	if s, ok := callSecond(c); ok && s.ID != ctl.secondID {
 		ctl.secondID, ctl.secondAt = s.ID, callNow()
-		if ctl.overlay != nil && pageCovers(ctl.h, ctl.overlay.root) {
+		if ctl.overlay != nil && ctl.covered() {
 			ctl.h.Toast(i18n.Tf("%s is calling", callDisplayName(s, callChatName(ctl.h, s))))
 		}
 	}
+}
+
+// covered reports whether something lies over the card: a page, or a dialog that
+// dims it and takes the first click.
+func (ctl *callCtl) covered() bool {
+	return ctl.overlay == nil || pollStateOf(ctl.h).modal != nil || pageCovers(ctl.h, ctl.overlay.root)
 }
 
 // callTakesOver is the label of the button that answers another call during c.
