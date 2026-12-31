@@ -41,9 +41,10 @@ type voiceRecording struct {
 	stopTimer    func()
 	finishing    bool
 	paused       atomic.Bool
-	previewPath  string
-	previewMu    sync.Mutex
-	preview      *mediaStream
+	previewPath    string
+	previewMu      sync.Mutex
+	preview        *mediaStream
+	previewLoading bool
 	level        atomic.Uint32
 	samples      atomic.Uint64
 	switchDevice chan string
@@ -210,8 +211,22 @@ func captureVoice(ctx context.Context, finish <-chan struct{}, frames <-chan []b
 func captureVoiceWithPreview(ctx context.Context, finish <-chan struct{}, frames <-chan []byte, r *voiceRecording, input ...string) (stagedItem, error) {
 	var preview *os.File
 	if r != nil {
-		var err error
-		preview, err = os.OpenFile(r.previewPath, os.O_WRONLY|os.O_TRUNC, 0600)
+		previewPath, err := writeOutbox(nil, ".wav")
+		if err != nil {
+			return stagedItem{}, err
+		}
+		r.previewMu.Lock()
+		r.previewPath = previewPath
+		r.previewMu.Unlock()
+		defer func() {
+			r.previewMu.Lock()
+			if r.previewPath == previewPath {
+				r.previewPath = ""
+			}
+			r.previewMu.Unlock()
+			removeOutboxFile(previewPath)
+		}()
+		preview, err = os.OpenFile(previewPath, os.O_WRONLY|os.O_TRUNC, 0600)
 		if err != nil {
 			return stagedItem{}, err
 		}
@@ -355,13 +370,7 @@ func (k *composer) startRecording() {
 	}
 	r.bar.AddCSSClass("voice-recording-bar")
 	r.bar.SetHExpand(true)
-	var err error
-	r.previewPath, err = writeOutbox(nil, ".wav")
-	if err != nil {
-		cancel()
-		h.Toast(i18n.T("Could not record voice message"))
-		return
-	}
+	post := hostPost(h)
 	k.recorder = r
 	k.typing.stop()
 	discard := composerAction(iconSidePanelClose, i18n.T("Discard recording"), func() { k.cancelRecording(); k.focus() })
@@ -399,23 +408,41 @@ func (k *composer) startRecording() {
 			r.preview.Release()
 			r.preview = nil
 		}
-		r.previewMu.Lock()
-		err := updateVoiceWAV(r.previewPath)
-		r.previewMu.Unlock()
-		if err != nil {
-			h.Toast(i18n.T("Could not preview recording"))
+		if r.previewLoading {
 			return
 		}
-		s := newMediaStream(r.previewPath, false, false)
-		r.preview = s
-		s.OnChange(func() {
-			if r.preview == s {
-				setPreviewPlaying(s.Playing())
+		r.previewLoading = true
+		go func() {
+			r.previewMu.Lock()
+			path := r.previewPath
+			var err error
+			if path == "" {
+				err = os.ErrNotExist
+			} else {
+				err = updateVoiceWAV(path)
 			}
-		})
-		claimPlayback(s)
-		s.Play()
-		setPreviewPlaying(true)
+			r.previewMu.Unlock()
+			post(func() {
+				r.previewLoading = false
+				if k.recorder != r || !r.paused.Load() || r.preview != nil {
+					return
+				}
+				if err != nil {
+					h.Toast(i18n.T("Could not preview recording"))
+					return
+				}
+				s := newMediaStream(path, false, false)
+				r.preview = s
+				s.OnChange(func() {
+					if r.preview == s {
+						setPreviewPlaying(s.Playing())
+					}
+				})
+				claimPlayback(s)
+				s.Play()
+				setPreviewPlaying(true)
+			})
+		}()
 	})
 	play.SetSensitive(false)
 	r.bar.Append(play)
@@ -469,7 +496,6 @@ func (k *composer) startRecording() {
 		r.stopTimer = afterMain(100*time.Millisecond, tick)
 	}
 	tick()
-	post := hostPost(h)
 	deviceID, svc := k.micDevice, ctl.service()
 	go func() {
 		item, err := recordVoice(ctx, r.finish, deviceID, r)
@@ -521,7 +547,13 @@ func (k *composer) cancelRecording() {
 		r.preview.Release()
 		r.preview = nil
 	}
-	os.Remove(r.previewPath)
+	r.previewMu.Lock()
+	previewPath := r.previewPath
+	r.previewPath = ""
+	r.previewMu.Unlock()
+	if previewPath != "" {
+		removeOutboxFile(previewPath)
+	}
 	r.stopTimer()
 	r.bar.Remove(k.micPicker)
 	k.row.Remove(r.bar)
