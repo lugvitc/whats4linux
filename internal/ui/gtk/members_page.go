@@ -19,18 +19,18 @@ import (
 // virtualised list (only the visible rows exist, so 1024 members cost a
 // screenful of widgets). Main thread only.
 type membersPage struct {
-	owner    *chatInfoPanel
-	h        *Host
-	avatars  *Context
-	root     *gtk.Box
-	entry    *gtk.Text
-	editor   *adminPicker
-	ids      *gtk.StringList // indices into shown
-	list     *gtk.ListView
-	empty    *gtk.Label
-	all      []model.Member
-	shown    []model.Member
-	self     string
+	owner          *chatInfoPanel
+	h              *Host
+	avatars        *Context
+	root           *gtk.Box
+	entry          *gtk.Text
+	editor         *adminPicker
+	ids            *gtk.StringList // indices into shown
+	list           *gtk.ListView
+	empty          *gtk.Label
+	all            []model.Member
+	shown          []model.Member
+	self           string
 	rows           map[uintptr]*memberRow
 	rowItems       map[uintptr]int // bound row → index into shown
 	searchDebounce searchDebouncer[[]model.Member]
