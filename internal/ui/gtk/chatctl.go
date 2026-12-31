@@ -66,6 +66,12 @@ type chatSurface interface {
 	setDetached(detached bool)
 }
 
+// chatPatchSurface is an optional extension of chatSurface that applies a
+// precomputed timelineDiff without re-diffing the full row list.
+type chatPatchSurface interface {
+	applyDiff(rows []view.Row, d timelineDiff, upd rowUpdate)
+}
+
 // afterFunc runs f on the main thread after d unless stop is called first.
 type afterFunc func(d time.Duration, f func()) (stop func())
 
@@ -83,7 +89,15 @@ type chatController struct {
 	uploads      []*uploadJob          // local, never used for paging, read receipts or storage
 	sentUploads  map[string]sentUpload // files sent in this session, by message ID
 	msgs         []model.Message
-	loaded       bool // first page arrived (ok or error)
+	rows         []view.Row     // last published rows (aligned with the surface)
+	rowIdx       map[string]int // msgID -> index in rows (non-album message rows)
+	msgIdx       map[string]int // msgID -> index in msgs
+	hasAlbums    bool           // true when any published row groups multiple messages
+	rowsValid    bool           // true when rows matches msgs and unread (see unreadChanged)
+	rowsBuilt    time.Time      // when rows was last built in full: its day labels are of that day
+	unreadKey    string         // key of inserted unread separator row, or ""
+	unreadIdx    int            // index of inserted unread separator row in rows
+	loaded       bool           // first page arrived (ok or error)
 	loadingOlder bool
 	hasMore      bool
 	olderBlocked time.Time
@@ -175,6 +189,7 @@ func (k *chatController) close() {
 	k.session.Add(1)
 	k.chat, k.isOpen = model.Chat{}, false
 	k.msgs, k.early = nil, nil
+	k.invalidateRows()
 	k.loaded, k.hasMore = false, false
 	k.refreshing, k.refreshAgain = false, false
 	k.resetRead()
@@ -229,6 +244,7 @@ func (k *chatController) open(chat model.Chat) {
 	k.restart()
 	k.chat, k.isOpen = chat, true
 	k.msgs, k.early = nil, nil
+	k.invalidateRows()
 	k.loaded, k.hasMore = false, false
 	k.refreshing, k.refreshAgain = false, false
 	k.resetRead()
@@ -370,7 +386,7 @@ func (k *chatController) apply(ev model.Event) {
 		if k.loaded && k.hasMore && len(k.msgs) > 0 && model.CursorOf(m).Before(model.CursorOf(k.msgs[0])) {
 			return // older than the loaded window: paging brings it in order
 		}
-		known := k.has(m.ID)
+		known := k.hasMsg(m.ID)
 		if k.hasNewer && !known && k.afterWindow(m) {
 			if m.FromMe && m.Status == model.StatusPending && !uploaded {
 				// The echo of a send (any composer path): show it with
@@ -381,7 +397,16 @@ func (k *chatController) apply(ev model.Event) {
 				return
 			}
 		}
-		k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
+		ownEcho := m.FromMe && m.Status == model.StatusPending // before an early receipt changes it
+		m = k.withEarly([]model.Message{m})[0]
+		appended := false
+		if !known && k.canPatchIncremental() && len(k.msgs) > 0 &&
+			!model.CursorOf(m).Before(model.CursorOf(k.msgs[len(k.msgs)-1])) {
+			k.msgs = append(k.msgs, m)
+			appended = true
+		} else {
+			k.msgs = view.AppendNew(k.msgs, m)
+		}
 		k.learnNames([]model.Message{m})
 		if !m.FromMe && !m.Kind.IsNotice() {
 			if !known {
@@ -395,10 +420,14 @@ func (k *chatController) apply(ev model.Event) {
 		switch {
 		case uploaded:
 			upd = updInPlace // its row was there already
-		case m.FromMe && m.Status == model.StatusPending:
+		case ownEcho:
 			upd = updSent // the backend's echo of our own send
 		}
-		k.publishIfLoaded(k.liveUpdate(upd))
+		if appended {
+			k.publishAppend(m, k.liveUpdate(upd))
+		} else {
+			k.publishIfLoaded(k.liveUpdate(upd))
+		}
 	case model.EventMessageStatus:
 		if ev.ChatID != k.chat.ID || len(ev.MessageIDs) == 0 {
 			return
@@ -415,8 +444,15 @@ func (k *chatController) apply(ev model.Event) {
 			for _, id := range ev.MessageIDs {
 				delete(k.early, id)
 			}
+			k.rememberEarly(ev.MessageIDs, ev.NewStatus)
+			k.msgs = view.UpdateStatus(k.msgs, ev.MessageIDs, ev.NewStatus)
+			k.publishIfLoaded(updInPlace)
+			return
 		}
 		k.rememberEarly(ev.MessageIDs, ev.NewStatus)
+		if k.tryPublishStatus(ev.MessageIDs, ev.NewStatus) {
+			return
+		}
 		prev := k.msgs
 		k.msgs = view.UpdateStatus(prev, ev.MessageIDs, ev.NewStatus)
 		if changed || len(k.msgs) != len(prev) || (len(k.msgs) > 0 && &k.msgs[0] != &prev[0]) {
@@ -428,7 +464,10 @@ func (k *chatController) apply(ev model.Event) {
 		if ev.Message == nil || ev.Message.ChatID != k.chat.ID {
 			return
 		}
-		old, _ := k.message(k.chat.ID, ev.Message.ID)
+		old, found := k.messageFast(ev.Message.ID)
+		if found && k.tryPublishMessageUpdate(old, *ev.Message) {
+			return
+		}
 		if msgs, ok := view.ReplaceMessage(k.msgs, *ev.Message); ok {
 			k.msgs = msgs
 			upd := updInPlace
@@ -439,6 +478,9 @@ func (k *chatController) apply(ev model.Event) {
 		}
 	case model.EventMessageDeleted:
 		if ev.ChatID != k.chat.ID {
+			return
+		}
+		if k.tryPublishDeleted(ev.MessageIDs) {
 			return
 		}
 		if msgs, ok := view.MarkDeleted(k.msgs, ev.MessageIDs); ok {
@@ -475,6 +517,7 @@ func (k *chatController) liveWhileDetached(m model.Message) {
 		return
 	}
 	k.markUnread(m.ID)
+	k.unreadChanged()
 	if k.typing.Stop(m.SenderID) {
 		k.typingChanged()
 	}
@@ -642,6 +685,7 @@ func (k *chatController) returnToLatest() {
 	k.flushRead()
 	k.restart()
 	k.msgs, k.loaded, k.hasMore = nil, false, false
+	k.invalidateRows()
 	// The newest page fetched now is what a deferred refresh would fetch.
 	k.refreshAgain = false
 	k.s.setLoading(true)
@@ -861,6 +905,11 @@ func (k *chatController) markUnread(id string) {
 	k.unread[id] = struct{}{}
 }
 
+// unreadChanged makes the next publish a full one: unread changed other than
+// by the message being appended, so the unread separator may have to move,
+// go or count anew. Nothing is redrawn until then.
+func (k *chatController) unreadChanged() { k.rowsValid = false }
+
 // markVisible acknowledges the unread incoming messages among ids (those on
 // screen) while the window is focused: they go out in one MarkRead call
 // readDelay after the first of them was seen.
@@ -873,6 +922,7 @@ func (k *chatController) markVisible(ids []string, focused bool) {
 			continue
 		}
 		delete(k.unread, id)
+		k.unreadChanged()
 		if k.pendingRead == nil {
 			k.pendingRead = make(map[string]struct{})
 		}
@@ -944,6 +994,7 @@ func (k *chatController) readFailed(ids []string, retry bool) {
 			delete(k.acked, id)
 			k.markUnread(id)
 		}
+		k.unreadChanged()
 		return
 	}
 	// Still acked meanwhile, so scrolling does not queue them twice.
@@ -1159,7 +1210,14 @@ func (k *chatController) sent(gen int, chatID, text string, m model.Message, err
 		k.liveWhileDetached(m)
 		return
 	}
-	k.msgs = view.AppendNew(k.msgs, k.withEarly([]model.Message{m})[0])
+	m = k.withEarly([]model.Message{m})[0]
+	if k.canPatchIncremental() && len(k.msgs) > 0 && !k.hasMsg(m.ID) &&
+		!model.CursorOf(m).Before(model.CursorOf(k.msgs[len(k.msgs)-1])) {
+		k.msgs = append(k.msgs, m)
+		k.publishAppend(m, k.liveUpdate(updSent))
+		return
+	}
+	k.msgs = view.AppendNew(k.msgs, m)
 	k.publishIfLoaded(k.liveUpdate(updSent))
 }
 
@@ -1301,12 +1359,20 @@ func (k *chatController) endJump(found bool) {
 // status replaces a remembered one only if it advances it (view.StatusAdvances:
 // Failed only replaces Pending).
 func (k *chatController) rememberEarly(ids []string, st model.MessageStatus) {
-	have := make(map[string]struct{}, len(k.msgs))
-	for _, m := range k.msgs {
-		have[m.ID] = struct{}{}
+	var have map[string]struct{}
+	useMsgIdx := k.rowsValid && len(k.msgIdx) == len(k.msgs)
+	if !useMsgIdx {
+		have = make(map[string]struct{}, len(k.msgs))
+		for _, m := range k.msgs {
+			have[m.ID] = struct{}{}
+		}
 	}
 	for _, mid := range ids {
-		if _, ok := have[mid]; ok {
+		if useMsgIdx {
+			if _, ok := k.msgIdx[mid]; ok {
+				continue
+			}
+		} else if _, ok := have[mid]; ok {
 			continue
 		}
 		if prev, ok := k.early[mid]; ok {
@@ -1343,6 +1409,323 @@ func (k *chatController) withEarly(msgs []model.Message) []model.Message {
 	return out
 }
 
+func (k *chatController) invalidateRows() {
+	k.rows = nil
+	k.rowIdx = nil
+	k.msgIdx = nil
+	k.hasAlbums = false
+	k.rowsValid = false
+	k.unreadKey = ""
+	k.unreadIdx = -1
+}
+
+// canPatchIncremental reports whether the published rows can be changed in
+// place. On a new day they cannot: every day separator needs its new label.
+func (k *chatController) canPatchIncremental() bool {
+	return k.loaded && k.rowsValid && len(k.rows) > 0 && !(len(k.uploads) > 0 && !k.hasNewer) &&
+		view.SameDay(k.rowsBuilt, k.now())
+}
+
+func (k *chatController) hasMsg(id string) bool {
+	if k.rowsValid && len(k.msgIdx) == len(k.msgs) {
+		_, ok := k.msgIdx[id]
+		return ok
+	}
+	return k.has(id)
+}
+
+func (k *chatController) messageFast(id string) (model.Message, bool) {
+	if k.rowsValid && len(k.msgIdx) == len(k.msgs) {
+		if i, ok := k.msgIdx[id]; ok {
+			return k.msgs[i], true
+		}
+		return model.Message{}, false
+	}
+	return k.message(k.chat.ID, id)
+}
+
+func (k *chatController) setCachedRows(rows []view.Row, unreadKey string, unreadIdx int) {
+	k.rows = rows
+	k.rowsValid = true
+	k.rowsBuilt = k.now()
+	k.unreadKey = unreadKey
+	k.unreadIdx = unreadIdx
+	k.hasAlbums = false
+	k.rowIdx = make(map[string]int, len(rows))
+	k.msgIdx = make(map[string]int, len(k.msgs))
+	for i := range rows {
+		r := &rows[i]
+		if len(r.Album) > 0 {
+			k.hasAlbums = true
+			continue
+		}
+		if r.Kind == view.RowMessage && r.Msg != nil {
+			k.rowIdx[r.Msg.ID] = i
+		}
+	}
+	for i := range k.msgs {
+		k.msgIdx[k.msgs[i].ID] = i
+	}
+}
+
+func (k *chatController) commitDiff(d timelineDiff, upd rowUpdate) {
+	if ps, ok := k.s.(chatPatchSurface); ok {
+		ps.applyDiff(k.rows, d, upd)
+		return
+	}
+	k.s.setRows(k.rows, upd)
+}
+
+func unreadSeparatorLabel(n int) string {
+	return fmt.Sprintf(i18n.N("%d unread message", "%d unread messages", n), n)
+}
+
+// publishAppend appends m (already appended to k.msgs) in O(1) when possible,
+// falling back to a full publish for albums, uploads, or inconsistent state.
+func (k *chatController) publishAppend(m model.Message, upd rowUpdate) {
+	if !k.tryPublishAppend(m, upd) {
+		k.publish(upd)
+	}
+}
+
+func (k *chatController) tryPublishAppend(m model.Message, upd rowUpdate) bool {
+	if !k.canPatchIncremental() || len(k.msgs) < 2 {
+		return false
+	}
+	if _, isSentUpload := k.sentUploads[m.ID]; isSentUpload {
+		return false
+	}
+	lastIdx := len(k.rows) - 1
+	lastRow := k.rows[lastIdx]
+	prev := k.msgs[len(k.msgs)-2]
+	if lastRow.Kind != view.RowMessage || lastRow.Msg == nil || lastRow.Msg.ID != prev.ID {
+		return false
+	}
+	if len(lastRow.Album) > 0 || view.IsAlbumItem(lastRow) {
+		return false
+	}
+	albumID := ""
+	if m.Media != nil {
+		albumID = m.Media.AlbumID
+	}
+	msgCopy := m
+	newRow := view.Row{
+		Kind:        view.RowMessage,
+		Key:         "m_" + m.ID,
+		Msg:         &msgCopy,
+		AlbumID:     albumID,
+		LastInGroup: true,
+	}
+	if view.IsAlbumItem(newRow) {
+		return false
+	}
+
+	d := timelineDiff{pos: len(k.rows)}
+	sameDay := view.SameDay(prev.At, m.At)
+	if !sameDay {
+		sep := view.DaySeparator(m.At, k.now())
+		k.rows = append(k.rows, sep)
+		d.added = append(d.added, sep.Key)
+	}
+
+	insertedUnreadSep := false
+	if len(k.unread) > 0 {
+		label := unreadSeparatorLabel(len(k.unread))
+		if k.unreadKey != "" && k.unreadIdx >= 0 && k.unreadIdx < len(k.rows) && k.rows[k.unreadIdx].Key == k.unreadKey {
+			if k.rows[k.unreadIdx].Label != label {
+				k.rows[k.unreadIdx].Label = label
+				d.changed = append(d.changed, k.unreadKey)
+				d.changedIdx = append(d.changedIdx, k.unreadIdx)
+			}
+		} else if _, isUnread := k.unread[m.ID]; isUnread {
+			uKey := "u_" + m.ID
+			k.unreadKey = uKey
+			k.unreadIdx = len(k.rows)
+			k.rows = append(k.rows, view.Row{Kind: view.RowSeparator, Key: uKey, Label: label})
+			d.added = append(d.added, uKey)
+			insertedUnreadSep = true
+		}
+	}
+
+	_, isPrevSys := extensions.systemRowFor(lastRow.Msg)
+	_, isNewSys := extensions.systemRowFor(newRow.Msg)
+	if sameDay && !insertedUnreadSep && view.SameGroup(*lastRow.Msg, m) && !isPrevSys && !isNewSys {
+		newRow.FirstInGroup = false
+		if lastRow.LastInGroup {
+			k.rows[lastIdx].LastInGroup = false
+			d.changed = append(d.changed, lastRow.Key)
+			d.changedIdx = append(d.changedIdx, lastIdx)
+		}
+	} else {
+		newRow.FirstInGroup = true
+	}
+
+	newRowIdx := len(k.rows)
+	k.rows = append(k.rows, newRow)
+	d.added = append(d.added, newRow.Key)
+	if k.rowIdx == nil {
+		k.rowIdx = make(map[string]int)
+	}
+	if k.msgIdx == nil {
+		k.msgIdx = make(map[string]int)
+	}
+	k.rowIdx[m.ID] = newRowIdx
+	k.msgIdx[m.ID] = len(k.msgs) - 1
+	k.commitDiff(d, upd)
+	return true
+}
+
+func (k *chatController) tryPublishStatus(ids []string, st model.MessageStatus) bool {
+	if !k.canPatchIncremental() || len(ids) > 8 {
+		return false
+	}
+	for _, id := range ids {
+		if _, isSentUpload := k.sentUploads[id]; isSentUpload {
+			return false
+		}
+		if _, ok := k.rowIdx[id]; !ok {
+			if k.hasAlbums {
+				return false
+			}
+			continue
+		}
+		mi, ok := k.msgIdx[id]
+		if !ok {
+			return false
+		}
+		m := k.msgs[mi]
+		if m.Media != nil && (m.Kind == model.KindImage || m.Kind == model.KindVideo) &&
+			(st == model.StatusFailed || m.Status == model.StatusFailed ||
+				st == model.StatusPending || m.Status == model.StatusPending ||
+				st == model.StatusUnconfirmed || m.Status == model.StatusUnconfirmed) {
+			return false
+		}
+	}
+
+	var d timelineDiff
+	for _, id := range ids {
+		ri, ok := k.rowIdx[id]
+		if !ok {
+			continue
+		}
+		mi := k.msgIdx[id]
+		if !view.StatusAdvances(k.msgs[mi].Status, st) {
+			continue
+		}
+		k.msgs[mi].Status = st
+		msgCopy := k.msgs[mi]
+		k.rows[ri].Msg = &msgCopy
+		d.changed = append(d.changed, k.rows[ri].Key)
+		d.changedIdx = append(d.changedIdx, ri)
+	}
+	if len(d.changed) > 0 {
+		k.commitDiff(d, updInPlace)
+	}
+	return true
+}
+
+func (k *chatController) tryPublishMessageUpdate(old, m model.Message) bool {
+	if !k.canPatchIncremental() || view.IsRetime(old.At, m.At) {
+		return false
+	}
+	if _, isSentUpload := k.sentUploads[m.ID]; isSentUpload {
+		return false
+	}
+	ri, ok := k.rowIdx[m.ID]
+	if !ok {
+		return false
+	}
+	mi, ok := k.msgIdx[m.ID]
+	if !ok {
+		return false
+	}
+	if old.SenderID != m.SenderID && m.SenderID != "" || old.FromMe != m.FromMe {
+		return false
+	}
+	if old.Kind != m.Kind || old.Deleted != m.Deleted {
+		return false
+	}
+	oldAlbum := ""
+	if old.Media != nil {
+		oldAlbum = old.Media.AlbumID
+	}
+	newAlbum := ""
+	if m.Media != nil {
+		newAlbum = m.Media.AlbumID
+	}
+	if oldAlbum != newAlbum && (old.Media != nil || m.Media != nil) {
+		return false
+	}
+	// Apply view.ReplaceMessage via a 1-element slice to reuse mergeUpdate semantics.
+	merged, ok := view.ReplaceMessage([]model.Message{old}, m)
+	if !ok {
+		return false
+	}
+	updated := merged[0]
+	oldRow := k.rows[ri]
+	msgCopy := updated
+	newRow := oldRow
+	newRow.Msg = &msgCopy
+	if view.IsAlbumItem(oldRow) != view.IsAlbumItem(newRow) || ownGroup(old) != ownGroup(updated) {
+		return false
+	}
+	k.msgs[mi] = updated
+	k.rows[ri] = newRow
+	d := timelineDiff{changedIdx: []int{ri}}
+	if !timelineRowEqual(oldRow, newRow) {
+		// A rebind closes the row's menu and drops its text selection.
+		d.changed = []string{newRow.Key}
+	}
+	k.commitDiff(d, updInPlace)
+	return true
+}
+
+// ownGroup reports whether m never joins a sender group (view.SameGroup).
+func ownGroup(m model.Message) bool { return m.Event != nil && m.Event.PrimaryOnly() }
+
+func (k *chatController) tryPublishDeleted(ids []string) bool {
+	if !k.canPatchIncremental() || len(ids) > 8 {
+		return false
+	}
+	for _, id := range ids {
+		if _, isSentUpload := k.sentUploads[id]; isSentUpload {
+			return false
+		}
+		if _, ok := k.rowIdx[id]; !ok {
+			if k.hasAlbums {
+				return false
+			}
+			continue
+		}
+		if _, ok := k.msgIdx[id]; !ok {
+			return false
+		}
+		if _, isSys := extensions.systemRowFor(k.rows[k.rowIdx[id]].Msg); isSys {
+			return false // revoked, it joins the sender groups next to it
+		}
+	}
+	var d timelineDiff
+	for _, id := range ids {
+		ri, ok := k.rowIdx[id]
+		if !ok {
+			continue
+		}
+		mi := k.msgIdx[id]
+		if k.msgs[mi].Deleted {
+			continue
+		}
+		k.msgs[mi].Deleted = true
+		msgCopy := k.msgs[mi]
+		k.rows[ri].Msg = &msgCopy
+		d.changed = append(d.changed, k.rows[ri].Key)
+		d.changedIdx = append(d.changedIdx, ri)
+	}
+	if len(d.changed) > 0 {
+		k.commitDiff(d, updInPlace)
+	}
+	return true
+}
+
 func (k *chatController) publishIfLoaded(upd rowUpdate) {
 	if k.loaded {
 		k.publish(upd)
@@ -1351,15 +1734,22 @@ func (k *chatController) publishIfLoaded(upd rowUpdate) {
 
 func (k *chatController) publish(upd rowUpdate) {
 	rows := k.timelineRows()
-	rows = insertUnreadSeparator(rows, k.unread)
-	k.s.setRows(breakSystemGroups(rows, extensions), upd)
+	rows, uKey, uIdx := insertUnreadSeparatorPos(rows, k.unread)
+	rows = breakSystemGroups(rows, extensions)
+	k.setCachedRows(rows, uKey, uIdx)
+	k.s.setRows(rows, upd)
 }
 
 // The separator belongs above the entire album even if only a later child
 // is unread. Close the sender run on both sides of the inserted row.
 func insertUnreadSeparator(rows []view.Row, unread map[string]struct{}) []view.Row {
+	rows, _, _ = insertUnreadSeparatorPos(rows, unread)
+	return rows
+}
+
+func insertUnreadSeparatorPos(rows []view.Row, unread map[string]struct{}) ([]view.Row, string, int) {
 	if len(unread) == 0 {
-		return rows
+		return rows, "", -1
 	}
 	for i, row := range rows {
 		if row.Msg == nil {
@@ -1376,11 +1766,11 @@ func insertUnreadSeparator(rows []view.Row, unread map[string]struct{}) []view.R
 			rows[i-1].LastInGroup = true
 		}
 		rows[i].FirstInGroup = true
-		n := len(unread)
-		label := fmt.Sprintf(i18n.N("%d unread message", "%d unread messages", n), n)
-		return slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: "u_" + row.Msg.ID, Label: label})
+		key := "u_" + row.Msg.ID
+		label := unreadSeparatorLabel(len(unread))
+		return slices.Insert(rows, i, view.Row{Kind: view.RowSeparator, Key: key, Label: label}), key, i
 	}
-	return rows
+	return rows, "", -1
 }
 
 // breakSystemGroups ends sender runs at system rows (registerSystemRow):
@@ -1429,6 +1819,8 @@ type timelineDiff struct {
 	pos, removed int
 	added        []string
 	changed      []string
+	changedIdx   []int // where the changed rows are now, and rows changed in ways that are not drawn
+	rebuilt      bool  // every row is new: rows outside the splice may have changed in ways that are not drawn
 }
 
 // diffTimeline compares two timelines by key: common prefix and suffix stay,
@@ -1449,12 +1841,15 @@ func diffTimeline(old, cur []view.Row) timelineDiff {
 	for i := 0; i < pre; i++ {
 		if !timelineRowEqual(old[i], cur[i]) {
 			d.changed = append(d.changed, cur[i].Key)
+			d.changedIdx = append(d.changedIdx, i)
 		}
 	}
 	for j := 0; j < suf; j++ {
-		o, n := old[len(old)-1-j], cur[len(cur)-1-j]
+		ci := len(cur) - 1 - j
+		o, n := old[len(old)-1-j], cur[ci]
 		if !timelineRowEqual(o, n) {
 			d.changed = append(d.changed, n.Key)
+			d.changedIdx = append(d.changedIdx, ci)
 		}
 	}
 	return d

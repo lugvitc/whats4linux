@@ -27,6 +27,11 @@ type Row struct {
 	FirstInGroup, LastInGroup bool
 }
 
+// SameGroup reports whether consecutive messages a and b share a sender group.
+func SameGroup(a, b model.Message) bool {
+	return sameGroup(a, b)
+}
+
 func sameGroup(a, b model.Message) bool {
 	// Each invitation has its own sender and menu, even back-to-back.
 	if a.Event != nil && a.Event.PrimaryOnly() || b.Event != nil && b.Event.PrimaryOnly() {
@@ -40,6 +45,11 @@ func sameSender(a, b model.Message) bool {
 	return a.FromMe == b.FromMe && (a.FromMe || a.SenderID == b.SenderID)
 }
 
+// DaySeparator is the row above the first message of at's local day.
+func DaySeparator(at, now time.Time) Row {
+	return Row{Kind: RowSeparator, Key: "d_" + at.Format("2006-01-02"), Label: DaySeparatorLabel(at, now)}
+}
+
 // BuildRows inserts a separator before the first message of each local day;
 // a group is consecutive messages of one sender on the same day.
 func BuildRows(msgs []model.Message, now time.Time) []Row {
@@ -50,11 +60,7 @@ func BuildRows(msgs []model.Message, now time.Time) []Row {
 	for i := range msgs {
 		m := msgs[i] // copy: rows must not alias the caller's slice
 		if i == 0 || !SameDay(msgs[i-1].At, m.At) {
-			rows = append(rows, Row{
-				Kind:  RowSeparator,
-				Key:   "d_" + m.At.Format("2006-01-02"),
-				Label: DaySeparatorLabel(m.At, now),
-			})
+			rows = append(rows, DaySeparator(m.At, now))
 		}
 		album := ""
 		if m.Media != nil {
