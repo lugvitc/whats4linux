@@ -139,6 +139,24 @@ func TestVoiceChatHistory(t *testing.T) {
 	}
 }
 
+// The voice chat that we left goes on, however long it has run: that is never
+// late, and it has no beginning if it is our own.
+func TestVoiceChatWeLeftNotice(t *testing.T) {
+	b := groupCallBackend(t)
+	for _, at := range []time.Time{{}, t0, t0.Add(-3 * time.Hour)} {
+		b.now = func() time.Time { return t0.Add(time.Minute) }
+		drain(b)
+		b.emitCallNotice(voip.Notice{CallID: "v", GroupJID: group, At: at, VoiceChat: true, Left: true})
+		evs := ofType(drain(b), model.EventCallNotice)
+		if len(evs) != 1 {
+			t.Fatalf("%v: %+v", at, evs)
+		}
+		if n := evs[0].CallNotice; !n.Left || n.Late || n.Over || !n.VoiceChat || !n.Group || n.ChatJID != group || n.CallID != "v" || n.Caller != "" {
+			t.Errorf("%v: %+v", at, n)
+		}
+	}
+}
+
 // A voice chat goes on after its announcement: who connects later can still
 // join it.
 func TestLateVoiceChatNotice(t *testing.T) {

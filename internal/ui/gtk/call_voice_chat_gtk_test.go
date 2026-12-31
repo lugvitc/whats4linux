@@ -393,18 +393,31 @@ func TestVoiceChatWithFakeBackend(t *testing.T) {
 	}
 	t.Cleanup(func() { fb.Close() })
 	press := camDo("press", func(u *ui) { groupTestHeader(u, headerVoiceChat).Emit("clicked") })
-	runUISteps(t, fb, Options{}, steps(
-		patient(stepLoaded, 3),
-		stepOpenSlow(fake.GroupChatID),
+	id := ""
+	in := steps(
 		press,
 		uiStep{"they join", func(u *ui) bool {
 			o := callTestOverlay(u)
 			return o.call.State == model.CallStateActive && o.call.Group.Joined() > 1 && slices.Equal(callTestButtons(o), []string{"Leave"})
 		}},
-		camDo("leave", func(u *ui) { callTestOverlay(u).hangUp.Emit("clicked") }),
-		uiStep{"over", func(u *ui) bool {
+		camDo("leave", func(u *ui) {
+			if c := callCtlOf(u.c.host()).call; id != "" && c.ID != id {
+				failf("another voice chat: %s, not %s", c.ID, id)
+			} else {
+				id = c.ID
+			}
+			callTestOverlay(u).hangUp.Emit("clicked")
+		}),
+		uiStep{"out of it", func(u *ui) bool {
 			return fb.CurrentCall().State == model.CallStateIdle && !callInProgress(callCtlOf(u.c.host()).call)
 		}},
+	)
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.GroupChatID),
+		in, joinTestBarIs(leftTestBar), in, joinTestBarIs(leftTestBar), // it goes on without us
+		camDo("all leave", func(*ui) { fb.SimulateVoiceChat(fake.GroupChatID, "", true) }),
+		joinTestBarIs(""),
 		camDo("refused", func(u *ui) { fb.SimulateVoiceChatRefusal(model.CallEndGroupTooLarge) }),
 		press,
 		uiStep{"why", func(u *ui) bool {

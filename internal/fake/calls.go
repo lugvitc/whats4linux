@@ -212,6 +212,7 @@ func (b *Backend) HangUp() error {
 	if !b.callBusyLocked() {
 		return nil
 	}
+	b.leaveVoiceChatLocked()
 	b.setCallLocked(model.CallStateEnded)
 	b.walkCallLocked(b.call.ID, model.CallStateIdle)
 	return nil

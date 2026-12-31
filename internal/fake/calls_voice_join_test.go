@@ -48,6 +48,72 @@ func TestJoinVoiceChat(t *testing.T) {
 	}
 }
 
+// Our own voice chat also goes on without us once others are in it.
+func TestLeaveVoiceChat(t *testing.T) {
+	left := func(b *Backend, id string) {
+		t.Helper()
+		if err := b.HangUp(); err != nil {
+			t.Fatal(err)
+		}
+		if n := waitFor(t, b, isType(model.EventCallNotice)).CallNotice; !n.Left || n.Over || !n.VoiceChat || !n.Group || n.CallID != id || n.ChatJID != GroupChatID {
+			t.Fatalf("%+v", n)
+		}
+	}
+	b := newMB(t, "m6")
+	if err := b.StartVoiceChat(t.Context(), GroupChatID); err != nil {
+		t.Fatal(err)
+	}
+	id := callUntil(t, b, func(c model.Call) bool { return c.State == model.CallStateActive && c.Group.Joined() > 0 }).ID
+	for range 2 {
+		left(b, id)
+		callUntil(t, b, inState(model.CallStateIdle))
+		if err := b.JoinVoiceChat(t.Context(), GroupChatID, id); err != nil {
+			t.Fatal(err)
+		}
+		c := callUntil(t, b, func(c model.Call) bool { return c.State == model.CallStateActive && c.Group.Joined() > 1 })
+		if c.ID != id || c.Direction != model.CallOutgoing || c.ChatJID != GroupChatID || !c.Group.VoiceChat || c.Group.Caller != "" {
+			t.Fatalf("%+v %+v", c, c.Group)
+		}
+		for _, p := range c.Group.People {
+			if p.ID == selfJID || p.ID == GroupChatID {
+				t.Fatalf("%+v", c.Group.People)
+			}
+		}
+	}
+
+	left(b, id)
+	b.SimulateVoiceChat(GroupChatID, "", true)
+	if n := waitFor(t, b, isType(model.EventCallNotice)).CallNotice; !n.Over || n.CallID != id {
+		t.Fatalf("%+v", n)
+	}
+	if err := b.JoinVoiceChat(t.Context(), GroupChatID, id); !errors.Is(err, model.ErrVoiceChatOver) {
+		t.Fatal(err)
+	}
+
+	// Somebody else's: the notice still says whose it is.
+	b = newMB(t, "m6")
+	id = voiceChatOfOthers(t, b, GroupChatID)
+	if err := b.JoinVoiceChat(t.Context(), GroupChatID, id); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateActive))
+	left(b, id)
+
+	// Nobody has come yet: nothing goes on.
+	b = newMB(t, "m6")
+	if err := b.StartVoiceChat(t.Context(), GroupChatID); err != nil {
+		t.Fatal(err)
+	}
+	id = callUntil(t, b, inState(model.CallStateCalling)).ID
+	if err := b.HangUp(); err != nil {
+		t.Fatal(err)
+	}
+	callUntil(t, b, inState(model.CallStateIdle))
+	if err := b.JoinVoiceChat(t.Context(), GroupChatID, id); !errors.Is(err, model.ErrVoiceChatOver) {
+		t.Fatal(err)
+	}
+}
+
 func TestJoinVoiceChatThatRings(t *testing.T) {
 	b := newMB(t, "m6")
 	id := voiceChatOfOthers(t, b, GroupChatID)

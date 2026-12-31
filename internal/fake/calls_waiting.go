@@ -65,6 +65,7 @@ func (b *Backend) AnswerSecondCall(id string) error {
 	if err := b.secondLocked(id); err != nil {
 		return err
 	}
+	b.leaveVoiceChatLocked()
 	b.setCallLocked(model.CallStateEnded) // rings the second one
 	if b.call.Video {
 		b.wantCameraLocked()

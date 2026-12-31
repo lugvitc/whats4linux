@@ -166,14 +166,15 @@ func (b *Backend) callGroup(info voip.Info) *model.CallGroup {
 // emitCallNotice publishes a group call that cannot be answered here. It
 // writes no row into the chat: the phone, which rings, knows how the call goes
 // and sends its own (callLogNotice). News of calls from before we connected is
-// dropped: their ringing is over. A voice chat may still go on.
+// dropped: their ringing is over. A voice chat may still go on, and one that we
+// have just left does.
 func (b *Backend) emitCallNotice(n voip.Notice) {
 	age := b.serverNow().Sub(n.At)
-	late := !n.Over && age > callNoticeMaxAge
+	late := !n.Over && !n.Left && age > callNoticeMaxAge
 	if late && (!n.VoiceChat || age > voiceChatNoticeMaxAge) {
 		return
 	}
-	out := model.CallNotice{CallID: n.CallID, Video: n.Video, VoiceChat: n.VoiceChat, At: n.At, Over: n.Over, Late: late}
+	out := model.CallNotice{CallID: n.CallID, Video: n.Video, VoiceChat: n.VoiceChat, At: n.At, Over: n.Over, Late: late, Left: n.Left}
 	out.ChatJID, out.Caller = b.callPerson(n.Caller, "")
 	out.Name = out.Caller
 	if n.GroupJID != "" {

@@ -417,7 +417,7 @@ func (ctl *callCtl) reset() {
 	ctl.secondAt, ctl.freshAt = time.Time{}, time.Time{}
 	ctl.clearPending()
 	ctl.cam = callCamera{}
-	ctl.voice.open, ctl.voice.asking = nil, ""
+	ctl.forgetVoiceChats()
 	ctl.resetScreen()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call

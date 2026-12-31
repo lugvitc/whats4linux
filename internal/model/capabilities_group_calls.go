@@ -98,6 +98,9 @@ type CallNotice struct {
 	VoiceChat bool
 	// Late: a voice chat that began a while ago, when we were not connected.
 	Late bool
+	// Left: a voice chat that we were in goes on without us, and can be joined
+	// again. Not news to the user. That it is over may never be told.
+	Left bool
 }
 
 // CallGroupService is the optional group half of the call capability. A group

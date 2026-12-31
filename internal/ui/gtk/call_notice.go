@@ -14,7 +14,7 @@ func (ctl *callCtl) notice(n model.CallNotice) {
 		ctl.dropNotice(n.CallID)
 		return
 	}
-	if ctl.down || n.Late || n.CallID == "" || ctl.notices[n.CallID] != nil || n.CallID == ctl.call.ID || soundsMuted(ctl.h) {
+	if ctl.down || n.Late || n.Left || n.CallID == "" || ctl.notices[n.CallID] != nil || n.CallID == ctl.call.ID || soundsMuted(ctl.h) {
 		return
 	}
 	if n.VoiceChat && callChatMuted(ctl.h, n.ChatJID) {

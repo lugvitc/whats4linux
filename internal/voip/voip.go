@@ -743,7 +743,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 			jid = chatJID
 		}
 		m.group = m.newGroupCall(st, jid, voiceChat)
-		m.group.answered = direction == "incoming"
+		m.group.answered = direction == "incoming" || m.joined == call
 		if direction == "outgoing" {
 			peer = chatJID // the library names one of the people we call
 		}
@@ -1059,6 +1059,7 @@ func (m *Manager) endCall(call *meowcaller.Call) History {
 	hist := m.history
 	var old *callMedia
 	if m.call == call {
+		m.leftVoiceChatLocked()
 		old = m.clearLocked()
 	}
 	m.mu.Unlock()

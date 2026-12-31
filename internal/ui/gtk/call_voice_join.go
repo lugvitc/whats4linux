@@ -1,8 +1,8 @@
 package gtkui
 
-// Joining the voice chats that others started: with the button on their
-// announcement, from the bar in the group's chat (call_voice_bar.go), or with
-// the group's voice chat button, which starts no second one.
+// Joining the voice chats that others started, or that we left: with the button
+// on their announcement, from the bar in the group's chat (call_voice_bar.go), or
+// with the group's voice chat button, which starts no second one.
 
 import (
 	"context"
@@ -22,7 +22,8 @@ const actionCallJoin = "call-join" // app.call-join(s callID)
 
 // callVoiceJoin is callCtl's part of this. Main thread only.
 type callVoiceJoin struct {
-	open   map[string]model.CallNotice // the running voice chats of others, by group
+	open   map[string]model.CallNotice // the running voice chats that we may join, by group
+	limits map[string]func()           // what ends those that we left after a while
 	asking string                      // the one we ask to be let into
 	toast  string                      // the one whose announcement is on screen
 	bars   []*voiceChatBar
@@ -43,20 +44,44 @@ func (ctl *callCtl) noteVoiceChat(n model.CallNotice) {
 	if ctl.down || !n.VoiceChat || !n.Group || n.CallID == "" || callVoiceJoinService(ctl.h) == nil {
 		return
 	}
-	if known, ok := ctl.voice.open[n.ChatJID]; ok && known.At.After(n.At) {
+	if known, ok := ctl.voice.open[n.ChatJID]; ok && !n.Left && known.At.After(n.At) {
 		return // late news of an earlier one
 	}
 	if ctl.voice.open == nil {
-		ctl.voice.open = map[string]model.CallNotice{}
+		ctl.voice.open, ctl.voice.limits = map[string]model.CallNotice{}, map[string]func(){}
 	}
+	ctl.unlimitVoiceChat(n.ChatJID)
 	ctl.voice.open[n.ChatJID] = n
+	if n.Left {
+		// We may never hear that it is over. Joining it tells, but the bar must
+		// not stand there for good.
+		ctl.voice.limits[n.ChatJID] = callAfter(callVoiceChatMax, func() { ctl.forgetVoiceChat(n.CallID) })
+	}
 	ctl.renderVoice()
+}
+
+// unlimitVoiceChat stops the time for the voice chat of a group.
+func (ctl *callCtl) unlimitVoiceChat(group string) {
+	if stop := ctl.voice.limits[group]; stop != nil {
+		stop()
+		delete(ctl.voice.limits, group)
+	}
 }
 
 // forgetVoiceChat: nobody can join the voice chat id any more.
 func (ctl *callCtl) forgetVoiceChat(id string) {
-	delete(ctl.voice.open, ctl.voiceChatGroup(id))
+	group := ctl.voiceChatGroup(id)
+	ctl.unlimitVoiceChat(group)
+	delete(ctl.voice.open, group)
 	ctl.renderVoice()
+}
+
+// forgetVoiceChats is forgetVoiceChat for all of them (logout).
+func (ctl *callCtl) forgetVoiceChats() {
+	for group := range ctl.voice.limits {
+		ctl.unlimitVoiceChat(group)
+	}
+	ctl.voice.open, ctl.voice.asking = nil, ""
 }
 
 // voiceChatGroup is the group of the running voice chat id, "" without one.
