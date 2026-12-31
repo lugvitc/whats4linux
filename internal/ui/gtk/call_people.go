@@ -151,11 +151,14 @@ func (p *callPeople) fill() {
 	}
 	for len(p.rows) < len(people) {
 		r := newCallPersonRow(p.avatars)
+		r.again = newCallRingButton(p.h)
+		r.root.Append(r.again.btn)
 		p.rows = append(p.rows, r)
 		p.list.Append(r.root)
 	}
 	for i, r := range p.rows {
 		r.bind(people[i])
+		r.again.bind(people[i])
 	}
 }
 
@@ -251,6 +254,7 @@ type callPersonRow struct {
 	name, state *gtk.Label
 	jid         string
 	jobs        *avatarJobs
+	again       *callRingButton
 }
 
 func newCallPersonRow(avatars *Context) *callPersonRow {

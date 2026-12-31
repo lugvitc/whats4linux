@@ -42,6 +42,7 @@ type groupCallDialog struct {
 	video bool
 	gen   uint64 // callCtl.gen when it opened: the account
 	modal *pollModal
+	add   *callAdd // it adds people to a running call (call_add_people.go; nil: it places one)
 
 	search      *gtk.Text
 	hint        *gtk.Label
@@ -75,6 +76,8 @@ type groupCallRow struct {
 	check     *gtk.CheckButton
 	avatar    *Avatar
 	name, sub *gtk.Label
+	col       *gtk.Box   // these two
+	head      *gtk.Label // a heading, instead of a person
 	jid       string
 	pos       int // index in shown
 }
@@ -91,13 +94,30 @@ func openGroupCallDialog(h *Host, chat model.Chat, video bool) *groupCallDialog 
 		h.Toast(i18n.T("A call is already in progress"))
 		return nil
 	}
-	st := groupCallStateOf(h)
+	d := &groupCallDialog{h: h, chat: chat, video: video}
+	ctx := d.open()
+	if ctx == nil {
+		return nil
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, membersTimeout)
+		defer cancel()
+		list, err := gm.GroupMembers(ctx, chat.ID)
+		hostPost(h)(func() { d.setMembers(list, err) })
+	}()
+	return d
+}
+
+// open shows the dialog, which waits for its people (setMembers), and returns
+// the context of its life; nil when another dialog is open.
+func (d *groupCallDialog) open() context.Context {
+	h, st := d.h, groupCallStateOf(d.h)
 	if st.dialog != nil {
 		return nil
 	}
 	ctx, stop := context.WithCancel(callCtx(h))
-	d := &groupCallDialog{h: h, chat: chat, video: video, gen: callCtlOf(h).gen, rows: map[uintptr]*groupCallRow{}, picked: map[string]bool{},
-		avatars: limitedAvatarContext(h.Context(), ctx), stopAvatars: stop}
+	d.gen, d.rows, d.picked = callCtlOf(h).gen, map[uintptr]*groupCallRow{}, map[string]bool{}
+	d.avatars, d.stopAvatars = limitedAvatarContext(h.Context(), ctx), stop
 	d.modal = pollShowModal(h, "contact-share-scrim", d.build(), func() {
 		d.closed = true
 		stop()
@@ -115,21 +135,34 @@ func openGroupCallDialog(h *Host, chat model.Chat, video bool) *groupCallDialog 
 	st.dialog = d
 	d.render()
 	d.search.GrabFocus()
-	go func() {
-		ctx, cancel := context.WithTimeout(ctx, membersTimeout)
-		defer cancel()
-		list, err := gm.GroupMembers(ctx, chat.ID)
-		hostPost(h)(func() { d.setMembers(list, err) })
-	}()
-	return d
+	return ctx
+}
+
+// least and most are how many people can be picked.
+func (d *groupCallDialog) least() int {
+	if d.add != nil {
+		return 1
+	}
+	return model.MinGroupCall
+}
+
+func (d *groupCallDialog) most() int {
+	if d.add != nil {
+		return d.add.room()
+	}
+	return model.MaxGroupCall
 }
 
 func (d *groupCallDialog) build() gtk.Widgetter {
 	title := i18n.Tf("Call %s", callDisplayName(model.Call{Name: d.chat.Name, Group: &model.CallGroup{JID: d.chat.ID}}, ""))
+	searchHint := i18n.T("Search members")
+	if d.add != nil {
+		title, searchHint = i18n.T("Add people"), i18n.T("Search name or number")
+	}
 
 	d.search = newSearchText()
 	d.search.AddCSSClass("contact-share-search")
-	setSearchHint(d.search, i18n.T("Search members"))
+	setSearchHint(d.search, searchHint)
 	d.search.ConnectChanged(d.filter)
 
 	d.hint = gtk.NewLabel("")
@@ -245,17 +278,21 @@ func (d *groupCallDialog) setupRow(obj *coreglib.Object) {
 	r.sub.AddCSSClass("contact-share-phone")
 	r.sub.SetXAlign(0)
 	r.sub.SetEllipsize(pango.EllipsizeEnd)
-	col := gtk.NewBox(gtk.OrientationVertical, 2)
-	col.SetHExpand(true)
-	col.SetVAlign(gtk.AlignCenter)
-	col.Append(r.name)
-	col.Append(r.sub)
+	r.col = gtk.NewBox(gtk.OrientationVertical, 2)
+	r.col.SetHExpand(true)
+	r.col.SetVAlign(gtk.AlignCenter)
+	r.col.Append(r.name)
+	r.col.Append(r.sub)
+	r.head = gtk.NewLabel("")
+	r.head.AddCSSClass("call-add-heading")
+	r.head.SetXAlign(0)
 	r.box = gtk.NewBox(gtk.OrientationHorizontal, 12)
 	r.box.AddCSSClass("contact-share-row")
 	r.box.Append(r.check)
 	r.avatar = NewAvatar(d.avatars, "", "", 40)
 	r.box.Append(r.avatar.Root)
-	r.box.Append(col)
+	r.box.Append(r.col)
+	r.box.Append(r.head)
 	r.item.SetChild(r.box)
 	d.rows[obj.Native()] = r
 }
@@ -276,6 +313,13 @@ func (d *groupCallDialog) bindRow(obj *coreglib.Object) {
 	jobs.remove(r.jid)
 	jobs.add(m.JID)
 	r.jid, r.pos = m.JID, i
+	heading := m.JID == ""
+	for _, w := range []gtk.Widgetter{r.check, r.avatar.Root, r.col} {
+		gtk.BaseWidget(w).SetVisible(!heading)
+	}
+	r.head.SetText(name)
+	r.head.SetVisible(heading)
+	r.item.SetActivatable(!heading)
 	r.avatar.Update(m.JID, name)
 	r.name.SetText(name)
 	r.sub.SetText(sub)
@@ -289,7 +333,10 @@ func (d *groupCallDialog) bindRow(obj *coreglib.Object) {
 func (d *groupCallDialog) syncRow(r *groupCallRow) {
 	on := d.picked[r.jid]
 	r.check.SetActive(on)
-	r.check.SetSensitive(on || len(d.picked) < model.MaxGroupCall)
+	r.check.SetSensitive(on || len(d.picked) < d.most())
+	if d.add != nil {
+		d.syncPresence(r)
+	}
 }
 
 func (d *groupCallDialog) setMembers(list []model.Member, err error) {
@@ -298,12 +345,15 @@ func (d *groupCallDialog) setMembers(list []model.Member, err error) {
 	}
 	d.loaded, d.loadErr = true, err
 	self := d.h.SelfJID()
-	for _, m := range view.SortMembers(list, self) {
+	if d.add == nil {
+		list = view.SortMembers(list, self)
+	}
+	for _, m := range list {
 		if m.JID != "" && !callSameUser(m.JID, self) {
 			d.all = append(d.all, m)
 		}
 	}
-	if len(d.all) <= model.MaxGroupCall {
+	if d.add == nil && len(d.all) <= model.MaxGroupCall {
 		for _, m := range d.all {
 			d.picked[m.JID] = true
 		}
@@ -315,7 +365,11 @@ func (d *groupCallDialog) setMembers(list []model.Member, err error) {
 }
 
 func (d *groupCallDialog) filter() {
-	d.shown = view.FilterMembers(d.all, d.search.Text())
+	if d.add != nil {
+		d.shown = d.add.find(d.all, d.search.Text())
+	} else {
+		d.shown = view.FilterMembers(d.all, d.search.Text())
+	}
 	keys := make([]string, len(d.shown))
 	for i := range keys {
 		keys[i] = strconv.Itoa(i)
@@ -343,9 +397,11 @@ func (d *groupCallDialog) toggle(i int) {
 		return
 	}
 	switch jid := d.shown[i].JID; {
+	case d.add != nil && (jid == "" || d.add.presence(jid) != ""): // a heading, or there already
+		return
 	case d.picked[jid]:
 		delete(d.picked, jid)
-	case len(d.picked) < model.MaxGroupCall:
+	case len(d.picked) < d.most():
 		d.picked[jid] = true
 	}
 	d.render()
@@ -378,13 +434,17 @@ func (d *groupCallDialog) render() {
 	if d.loaded {
 		d.spinner.Stop()
 	}
-	few := len(d.all) < model.MinGroupCall
+	few := len(d.all) < d.least()
 	page, text := "empty", ""
 	switch {
 	case !d.loaded:
 		page = "loading"
 	case isOffline(d.loadErr):
 		text = i18n.T("You're offline")
+	case d.add != nil && d.loadErr != nil:
+		text = i18n.T("Failed to load contacts")
+	case d.add != nil && len(d.shown) == 0:
+		text = i18n.T("No contacts found")
 	case d.loadErr != nil:
 		text = i18n.T("Couldn't load the group's members")
 	case few:
@@ -401,9 +461,9 @@ func (d *groupCallDialog) render() {
 	hint := ""
 	switch {
 	case !ready:
-	case n < model.MinGroupCall:
+	case n < d.least() && d.add == nil:
 		hint = i18n.Tf("Choose at least %d people", model.MinGroupCall)
-	case n == model.MaxGroupCall && len(d.all) > n:
+	case n >= d.most() && len(d.all) > n:
 		hint = i18n.Tf("A group call can have up to %d other people", model.MaxGroupCall)
 	}
 	d.hint.SetText(hint)
@@ -413,7 +473,7 @@ func (d *groupCallDialog) render() {
 	} else {
 		d.everybody.SetLabel(i18n.T("Select all"))
 	}
-	d.everybody.SetVisible(page == "list" && n+missing <= model.MaxGroupCall)
+	d.everybody.SetVisible(d.add == nil && page == "list" && n+missing <= model.MaxGroupCall)
 	d.everybody.SetSensitive(!placing)
 
 	d.summary.SetText("")
@@ -424,12 +484,14 @@ func (d *groupCallDialog) render() {
 		switch {
 		case placing && d.placing == video:
 			btn.SetLabel(i18n.T("Calling…"))
+		case d.add != nil:
+			btn.SetLabel(i18n.T("Add"))
 		case video:
 			btn.SetLabel(i18n.T("Video call"))
 		default:
 			btn.SetLabel(i18n.T("Voice call"))
 		}
-		btn.SetSensitive(ready && n >= model.MinGroupCall && !placing)
+		btn.SetSensitive(ready && n >= d.least() && n <= d.most() && !placing)
 	}
 	d.list.SetSensitive(!placing)
 	d.search.SetSensitive(!placing)
@@ -441,7 +503,11 @@ func (d *groupCallDialog) render() {
 // submit calls who is picked, off the main thread. Closing the dialog calls it
 // off as long as nobody rings.
 func (d *groupCallDialog) submit(video bool) {
-	if d.cancel != nil || d.closed || len(d.picked) < model.MinGroupCall {
+	if d.cancel != nil || d.closed || len(d.picked) < d.least() || len(d.picked) > d.most() {
+		return
+	}
+	if d.add != nil {
+		d.addPicked()
 		return
 	}
 	ctl, gs := callCtlOf(d.h), callGroupService(d.h)
@@ -449,12 +515,7 @@ func (d *groupCallDialog) submit(video bool) {
 		d.fail(i18n.T("A call is already in progress"))
 		return
 	}
-	var who []string
-	for _, m := range d.all {
-		if d.picked[m.JID] {
-			who = append(who, m.JID)
-		}
-	}
+	who, _ := d.chosen()
 	ctx, cancel := context.WithTimeout(callCtx(d.h), groupCallTimeout)
 	d.cancel, d.placing, ctl.placing = cancel, video, true
 	d.errLabel.SetVisible(false)
@@ -470,6 +531,16 @@ func (d *groupCallDialog) submit(video bool) {
 			d.placed(err)
 		})
 	}()
+}
+
+// chosen lists the JIDs and names of who is picked.
+func (d *groupCallDialog) chosen() (who, names []string) {
+	for _, m := range d.all {
+		if d.picked[m.JID] {
+			who, names = append(who, m.JID), append(names, view.MemberTitle(m, ""))
+		}
+	}
+	return who, names
 }
 
 func (d *groupCallDialog) placed(err error) {

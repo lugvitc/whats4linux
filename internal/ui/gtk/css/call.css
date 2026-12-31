@@ -463,3 +463,54 @@ button.call-device.active {
 button.call-device.active .call-device-check {
   opacity: 1;
 }
+
+/* ---------- the people in a call (call_add_people.go) ---------- */
+
+/* The theme's own colour of an empty box can be white on white. */
+.forward-dialog .forward-check check:not(:checked) {
+  color: @primary;
+}
+
+.dark .forward-dialog .forward-check check:not(:checked) {
+  color: @dark_text;
+}
+
+.contact-share-row.in-call {
+  opacity: 0.6;
+}
+
+.call-add-heading {
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: @secondary;
+}
+
+.dark .call-add-heading {
+  color: @secondary_dark;
+}
+
+button.call-ring-again {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: none;
+  background-color: rgba(11, 20, 26, 0.06);
+  box-shadow: none;
+  color: @action;
+}
+
+button.call-ring-again:hover {
+  background-color: rgba(11, 20, 26, 0.12);
+}
+
+.dark button.call-ring-again {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: var(--accent);
+}
+
+.dark button.call-ring-again:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
