@@ -27,27 +27,35 @@ func attachmentBatchOf(h *Host) *attachmentBatchSlot {
 	return hostExt(h, attachmentBatchPageID, func() *attachmentBatchSlot { return &attachmentBatchSlot{} })
 }
 
+type batchTile struct {
+	wrap   *gtk.Overlay
+	button *gtk.Button
+	cancel func()
+}
+
 type attachmentBatch struct {
-	ctl      *attachCtl
-	reply    *quoteView
-	chatID   string
-	files    []batchFile
-	selected int
-	closed   bool
-	asking   bool
-	root     *gtk.Box
-	preview  *gtk.Box
-	strip    *gtk.Box
-	input    *composer
-	caption  *gtk.Box
-	draft    string // restored on discard or if its file isn't sent with a caption
-	sticker  *gtk.CheckButton
-	send     *gtk.Button
-	sendWrap *gtk.Overlay
-	count    *gtk.Label
-	cancel   []func()
-	keys     *gtk.EventControllerKey
-	keyOwner *gtk.Widget
+	ctl           *attachCtl
+	reply         *quoteView
+	chatID        string
+	files         []batchFile
+	tiles         []*batchTile
+	selected      int
+	closed        bool
+	asking        bool
+	root          *gtk.Box
+	preview       *gtk.Box
+	strip         *gtk.Box
+	addBtn        *gtk.Button
+	input         *composer
+	caption       *gtk.Box
+	draft         string // restored on discard or if its file isn't sent with a caption
+	sticker       *gtk.CheckButton
+	send          *gtk.Button
+	sendWrap      *gtk.Overlay
+	count         *gtk.Label
+	previewCancel func()
+	keys          *gtk.EventControllerKey
+	keyOwner      *gtk.Widget
 }
 
 func openAttachmentBatch(c *attachCtl, chatID string, items []stagedItem) {
@@ -90,6 +98,7 @@ func (b *attachmentBatch) addFiles(items []stagedItem) {
 	if len(b.files) > 0 {
 		b.saveCaption()
 	}
+	prev := b.selected
 	seed := b.draft != ""
 	for _, f := range b.files {
 		if f.fromDraft {
@@ -98,6 +107,7 @@ func (b *attachmentBatch) addFiles(items []stagedItem) {
 		}
 	}
 	b.selected = len(b.files)
+	b.ensureAddButton()
 	for _, it := range items {
 		f := batchFile{item: it}
 		// Seed just one caption, even if the user pastes more files later.
@@ -107,8 +117,16 @@ func (b *attachmentBatch) addFiles(items []stagedItem) {
 			seed = false
 		}
 		b.files = append(b.files, f)
+		tile := b.newTile(f)
+		var after gtk.Widgetter
+		if len(b.tiles) > 0 {
+			after = b.tiles[len(b.tiles)-1].wrap
+		}
+		b.strip.InsertChildAfter(tile.wrap, after)
+		b.tiles = append(b.tiles, tile)
 	}
-	b.render()
+	b.updateTileSelection(prev, b.selected)
+	b.renderPreview()
 }
 
 // Read the outgoing markup after any mention pick has finished applying its
@@ -118,9 +136,35 @@ func (b *attachmentBatch) saveCaption() {
 }
 
 func (b *attachmentBatch) selectFile(index int) {
+	if b.closed || index < 0 || index >= len(b.files) {
+		return
+	}
 	b.saveCaption()
+	prev := b.selected
 	b.selected = index
-	b.render()
+	if prev == index {
+		return
+	}
+	b.updateTileSelection(prev, index)
+	b.renderPreview()
+}
+
+func (b *attachmentBatch) updateTileSelection(prev, cur int) {
+	if prev >= 0 && prev < len(b.tiles) && prev != cur {
+		b.tiles[prev].button.RemoveCSSClass("selected")
+	}
+	if cur >= 0 && cur < len(b.tiles) {
+		b.tiles[cur].button.AddCSSClass("selected")
+	}
+}
+
+func (b *attachmentBatch) tileIndex(t *batchTile) int {
+	for i, cur := range b.tiles {
+		if cur == t {
+			return i
+		}
+	}
+	return -1
 }
 
 func (b *attachmentBatch) build() {
@@ -234,21 +278,98 @@ func (b *attachmentBatch) key(keyval uint, state gdk.ModifierType) bool {
 	return false
 }
 
-func (b *attachmentBatch) clearPictures() {
-	for _, cancel := range b.cancel {
-		cancel()
+func (b *attachmentBatch) clearPreview() {
+	if b.previewCancel != nil {
+		b.previewCancel()
+		b.previewCancel = nil
 	}
-	b.cancel = nil
 	for child := b.preview.FirstChild(); child != nil; child = b.preview.FirstChild() {
 		b.preview.Remove(child)
 	}
+}
+
+func (b *attachmentBatch) clearPictures() {
+	b.clearPreview()
+	for _, tile := range b.tiles {
+		if tile.cancel != nil {
+			tile.cancel()
+		}
+	}
+	b.tiles = nil
+	b.addBtn = nil
 	for child := b.strip.FirstChild(); child != nil; child = b.strip.FirstChild() {
 		b.strip.Remove(child)
 	}
 }
 
-func (b *attachmentBatch) render() {
-	b.clearPictures()
+func (b *attachmentBatch) ensureAddButton() {
+	if b.addBtn != nil {
+		return
+	}
+	add := gtk.NewButton()
+	add.SetChild(newIcon(iconEmojiMore, 24, "")) // the plain plus
+	add.AddCSSClass("attach-batch-tile")
+	add.AddCSSClass("attach-batch-add")
+	add.SetTooltipText(i18n.T("Add files"))
+	setAccessibleLabel(add, i18n.T("Add files"))
+	add.ConnectClicked(func() {
+		attachChooseFile(b.ctl.h, true, func(files []*gio.File) {
+			if len(files) > 0 && !b.closed {
+				b.ctl.StageResolved(b.chatID, func() []string { return gfilePaths(files) }, false)
+			}
+		})
+	})
+	b.addBtn = add
+	b.strip.Append(add)
+}
+
+func (b *attachmentBatch) newTile(file batchFile) *batchTile {
+	tile := &batchTile{}
+	wrap := gtk.NewOverlay()
+	wrap.AddCSSClass("attach-batch-tile-wrap")
+	button := gtk.NewButton()
+	button.AddCSSClass("attach-batch-tile")
+	button.SetTooltipText(file.item.Name)
+	button.ConnectClicked(func() {
+		if i := b.tileIndex(tile); i >= 0 {
+			b.selectFile(i)
+		}
+	})
+	if pictureKind(file.item.Att.Kind) {
+		pic := gtk.NewPicture()
+		pic.SetSizeRequest(52, 52)
+		pic.SetContentFit(gtk.ContentFitCover)
+		button.SetChild(pic)
+		tile.cancel = mediaLoaderFor(b.ctl.h).Load(imageRequest{Path: file.item.Att.Path, W: 52, H: 52, Scale: max(b.root.ScaleFactor(), 1), Fit: fitCover}, func(t cachedTexture, err error) {
+			if !b.closed && err == nil && t.Tex != nil {
+				pic.SetPaintable(texPaintable(t.Tex))
+			}
+		})
+	} else {
+		button.SetChild(newIcon(mediaIconDef(file.item.Att.Kind), 22, ""))
+		setAccessibleLabel(button, file.item.Name)
+	}
+	wrap.SetChild(button)
+	remove := gtk.NewButton()
+	remove.SetChild(newIcon(iconSidePanelClose, 14, ""))
+	remove.AddCSSClass("attach-batch-tile-remove")
+	remove.SetHAlign(gtk.AlignEnd)
+	remove.SetVAlign(gtk.AlignStart)
+	remove.SetTooltipText(i18n.T("Remove file"))
+	setAccessibleLabel(remove, i18n.T("Remove file"))
+	remove.ConnectClicked(func() {
+		if i := b.tileIndex(tile); i >= 0 {
+			b.removeAt(i)
+		}
+	})
+	wrap.AddOverlay(remove)
+	tile.wrap = wrap
+	tile.button = button
+	return tile
+}
+
+func (b *attachmentBatch) renderPreview() {
+	b.clearPreview()
 	if len(b.files) == 0 {
 		return
 	}
@@ -265,11 +386,11 @@ func (b *attachmentBatch) render() {
 		picture.SetAlternativeText(it.Name)
 		b.preview.Append(picture)
 		path := it.Att.Path
-		b.cancel = append(b.cancel, mediaLoaderFor(b.ctl.h).Load(imageRequest{Path: path, W: 900, H: 600, Scale: max(b.root.ScaleFactor(), 1), Fit: fitContain}, func(t cachedTexture, err error) {
+		b.previewCancel = mediaLoaderFor(b.ctl.h).Load(imageRequest{Path: path, W: 900, H: 600, Scale: max(b.root.ScaleFactor(), 1), Fit: fitContain}, func(t cachedTexture, err error) {
 			if !b.closed && err == nil && t.Tex != nil {
 				picture.SetPaintable(texPaintable(t.Tex))
 			}
-		}))
+		})
 	} else {
 		file := gtk.NewBox(gtk.OrientationVertical, 10)
 		file.SetVAlign(gtk.AlignCenter)
@@ -288,57 +409,6 @@ func (b *attachmentBatch) render() {
 	b.caption.SetVisible(!captionless(it.Att.Kind))
 	b.send.SetSensitive(true)
 	b.count.SetText(fmt.Sprintf("%d", len(b.files)))
-	for i, file := range b.files {
-		index := i
-		wrap := gtk.NewOverlay()
-		wrap.AddCSSClass("attach-batch-tile-wrap")
-		button := gtk.NewButton()
-		button.AddCSSClass("attach-batch-tile")
-		if i == b.selected {
-			button.AddCSSClass("selected")
-		}
-		button.SetTooltipText(file.item.Name)
-		button.ConnectClicked(func() { b.selectFile(index) })
-		if pictureKind(file.item.Att.Kind) {
-			pic := gtk.NewPicture()
-			pic.SetSizeRequest(52, 52)
-			pic.SetContentFit(gtk.ContentFitCover)
-			button.SetChild(pic)
-			b.cancel = append(b.cancel, mediaLoaderFor(b.ctl.h).Load(imageRequest{Path: file.item.Att.Path, W: 52, H: 52, Scale: max(b.root.ScaleFactor(), 1), Fit: fitCover}, func(t cachedTexture, err error) {
-				if !b.closed && err == nil && t.Tex != nil {
-					pic.SetPaintable(texPaintable(t.Tex))
-				}
-			}))
-		} else {
-			button.SetChild(newIcon(mediaIconDef(file.item.Att.Kind), 22, ""))
-			setAccessibleLabel(button, file.item.Name)
-		}
-		wrap.SetChild(button)
-		remove := gtk.NewButton()
-		remove.SetChild(newIcon(iconSidePanelClose, 14, ""))
-		remove.AddCSSClass("attach-batch-tile-remove")
-		remove.SetHAlign(gtk.AlignEnd)
-		remove.SetVAlign(gtk.AlignStart)
-		remove.SetTooltipText(i18n.T("Remove file"))
-		setAccessibleLabel(remove, i18n.T("Remove file"))
-		remove.ConnectClicked(func() { b.removeAt(index) })
-		wrap.AddOverlay(remove)
-		b.strip.Append(wrap)
-	}
-	add := gtk.NewButton()
-	add.SetChild(newIcon(iconEmojiMore, 24, "")) // the plain plus
-	add.AddCSSClass("attach-batch-tile")
-	add.AddCSSClass("attach-batch-add")
-	add.SetTooltipText(i18n.T("Add files"))
-	setAccessibleLabel(add, i18n.T("Add files"))
-	add.ConnectClicked(func() {
-		attachChooseFile(b.ctl.h, true, func(files []*gio.File) {
-			if len(files) > 0 && !b.closed {
-				b.ctl.StageResolved(b.chatID, func() []string { return gfilePaths(files) }, false)
-			}
-		})
-	})
-	b.strip.Append(add)
 }
 
 func (b *attachmentBatch) removeAt(index int) {
@@ -351,14 +421,23 @@ func (b *attachmentBatch) removeAt(index int) {
 	b.saveCaption()
 	b.ctl.dropItem(b.files[index].item)
 	b.files = append(b.files[:index], b.files[index+1:]...)
+	tile := b.tiles[index]
+	if tile.cancel != nil {
+		tile.cancel()
+	}
+	b.strip.Remove(tile.wrap)
+	b.tiles = append(b.tiles[:index], b.tiles[index+1:]...)
 	if len(b.files) == 0 {
 		b.close()
 		return
 	}
 	if index < b.selected {
 		b.selected--
+	} else if b.selected >= len(b.files) {
+		b.selected = len(b.files) - 1
 	}
-	b.render()
+	b.updateTileSelection(-1, b.selected)
+	b.renderPreview()
 }
 
 func (b *attachmentBatch) sendAll() {
