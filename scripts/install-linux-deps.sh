@@ -4,7 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-    ca-certificates curl git build-essential pkg-config squashfs-tools \
+    ca-certificates curl git build-essential pkg-config squashfs-tools zsync \
     libgtk-4-dev libgtk-3-dev libgirepository1.0-dev libjpeg-dev \
     libayatana-appindicator3-dev libgstreamer1.0-dev \
     glib-networking gsettings-desktop-schemas shared-mime-info xkb-data \

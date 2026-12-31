@@ -78,7 +78,40 @@ cp /etc/ssl/certs/ca-certificates.crt "$usr/share/"
 out=build/bin/Whats4Linux-Linux-x86_64.AppImage
 curl --retry 4 -fsSL https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$stage/runtime"
 echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $stage/runtime" | sha256sum --check
+
+# Only modify the staged desktop entry. Other packages share the source file.
+repo=${GITHUB_REPOSITORY:-lugvitc/whats4linux}
+homepage="https://github.com/$repo"
+filename=${out##*/}
+cat >> "$app/net.lugvitc.whats4linux.desktop" <<EOF
+X-AppImage-Homepage=$homepage
+X-AppImage-Name=Whats4Linux
+X-AppImage-Version=${BUILD_VERSION:-0.0.0}
+X-AppImage-Arch=x86_64
+X-AppImage-UpdateURL=$homepage
+EOF
+
+# Keep nightly users on the rolling tag. GitHub's latest release excludes it.
+if [[ ${BUILD_TYPE:-} == nightly ]]; then
+    download="$homepage/releases/download/nightly/$filename"
+    update="zsync|$download.zsync"
+else
+    # A downloaded sidecar must still identify its own image after a new release.
+    if [[ ${BUILD_TYPE:-} == release ]]; then
+        download="$homepage/releases/download/v${BUILD_VERSION:?}/$filename"
+    else
+        download="$homepage/releases/latest/download/$filename"
+    fi
+    update="gh-releases-zsync|${repo%/*}|${repo#*/}|latest|$filename.zsync"
+fi
+
+# Write into the reserved ELF section without moving the SquashFS offset.
+read -r size offset < <(objdump -h "$stage/runtime" | awk '$2 == ".upd_info" {print $3, $6}')
+(( ${#update} < 16#$size ))
+printf '%s\0' "$update" | dd of="$stage/runtime" bs=1 seek="$((16#$offset))" conv=notrunc status=none
+
 mksquashfs "$app" "$stage/root.squashfs" -noappend -no-progress -all-root -comp zstd -b 1M
 cat "$stage/runtime" "$stage/root.squashfs" > "$stage/image"
 chmod +x "$stage/image"
 mv "$stage/image" "$out"
+(cd build/bin && zsyncmake -u "$download" -o "$filename.zsync" "$filename")
