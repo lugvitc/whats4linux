@@ -98,6 +98,7 @@ func (m *Manager) letWait(call *meowcaller.Call) {
 		return
 	}
 	m.waiting = append(slices.Clone(m.waiting), w)
+	m.limitRingLocked(call)
 	hist := m.history
 	m.mu.Unlock()
 	m.watchWaiting(w)
@@ -227,6 +228,10 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 	}
 	return nil
 }
+
+// ringAgain is how soon limitRingLocked looks at a call once more. (A variable
+// for the tests.)
+var ringAgain = time.Second
 
 // ringSettle is how long nothing can be done to a call that waited as to the
 // current one: what the user clicked just then was meant for the call before.

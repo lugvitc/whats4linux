@@ -291,3 +291,104 @@ func TestNoCallsAfterLeave(t *testing.T) {
 	w.want("ops", w.did(), nil)
 	w.want("history", w.history(), nil)
 }
+
+// If nobody tells us that a call is over, it stops ringing and waiting by
+// itself, without a word to the caller. How long is counted from the first ring.
+func TestCallsRingOnlySoLong(t *testing.T) {
+	soon := func(w *waitingTest, current string) {
+		w.t.Helper()
+		voipTestWait(w.t, "nobody to wait, and "+current+" to be the call", func() bool {
+			i := w.Info()
+			return i.ID == current && i.Second == nil
+		})
+	}
+	limit := func(t *testing.T, d time.Duration) {
+		prev := groupRingMax
+		t.Cleanup(func() { groupRingMax = prev })
+		groupRingMax = d
+	}
+	t.Run("waiting", func(t *testing.T) {
+		w := newWaitingTest(t)
+		w.talk("A")
+		limit(t, 20*time.Millisecond)
+		b := w.ring("B")
+		soon(w, "A")
+		w.wantHistory(2, "end B missed timeout")
+		w.want("missed", w.missedIDs(), []string{"B"})
+		w.want("ops", w.did(), nil)
+		waitingTestEnd(b, "remote hangup") // told after all
+		w.want("missed", w.missedIDs(), []string{"B"})
+		w.wantHistory(2, "end B missed timeout")
+	})
+	t.Run("the current one", func(t *testing.T) {
+		w := newWaitingTest(t)
+		limit(t, 20*time.Millisecond)
+		a := w.ring("A")
+		soon(w, "")
+		waitingTestEnd(a, "remote hangup")
+		w.wantHistory(1, "end A missed timeout")
+		if m := w.states.missed(); len(m) != 1 || m[0].ID != "A" {
+			t.Errorf("told as missed: %+v", m)
+		}
+		w.want("ops", w.did(), nil)
+	})
+	t.Run("the next one rings", func(t *testing.T) {
+		w := newWaitingTest(t)
+		limit(t, 20*time.Millisecond)
+		w.ring("A")
+		groupRingMax = time.Hour
+		w.ring("B")
+		soon(w, "B")
+	})
+	t.Run("counted from the first ring", func(t *testing.T) {
+		w := newWaitingTest(t)
+		a := w.talk("A")
+		limit(t, 500*time.Millisecond)
+		w.ring("B")
+		groupRingMax = time.Hour
+		waitingTestEnd(a, "remote hangup")
+		if i := w.Info(); i.ID != "B" || i.State != "ringing" {
+			t.Fatalf("%+v", i)
+		}
+		soon(w, "")
+	})
+	t.Run("not once it is answered", func(t *testing.T) {
+		w := newWaitingTest(t)
+		limit(t, 300*time.Millisecond)
+		w.talk("A")
+		time.Sleep(350 * time.Millisecond)
+		w.wantCalls("A", "")
+		w.want("ops", w.did(), nil)
+	})
+	t.Run("nor a call that we place", func(t *testing.T) {
+		w := newWaitingTest(t)
+		limit(t, 10*time.Millisecond)
+		if err := w.adopt(missedTestCall("O"), "outgoing", "somebody"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(40 * time.Millisecond)
+		w.wantCalls("O", "")
+	})
+	t.Run("an answer that fails takes as long as it takes", func(t *testing.T) {
+		pAgain := ringAgain
+		t.Cleanup(func() { ringAgain = pAgain })
+		ringAgain = 5 * time.Millisecond
+		w := newWaitingTest(t)
+		w.talk("A")
+		limit(t, 200*time.Millisecond)
+		w.ring("B")
+		w.answerErr = errors.New("offline")
+		answer := answerFn
+		answerFn = func(c *meowcaller.Call) error {
+			time.Sleep(250 * time.Millisecond)
+			if i := w.Info(); i.ID != "B" {
+				t.Errorf("dropped while it is being answered: %+v", i)
+			}
+			return answer(c)
+		}
+		if err := w.AnswerSecond("B"); err == nil {
+			t.Error("no error")
+		}
+		soon(w, "")
+	})
+}

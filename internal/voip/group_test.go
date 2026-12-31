@@ -751,19 +751,19 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 	}
 }
 
-// A call between two that rings becomes a group call.
+// A call between two that becomes a group call while it rings stops by itself
+// like any other.
 func TestCallThatBecomesAGroupCallRingsOnlySoLong(t *testing.T) {
 	groupTestInstall(t)
-	groupRingMax = 10 * time.Millisecond
+	groupRingMax = 50 * time.Millisecond
 	m := groupTestManager()
 	call := &meowcaller.Call{}
 	m.onIncoming(call)
 	voipTestEnd(t, m, call)
-	time.Sleep(3 * groupRingMax)
-	if groupTestCurrent(m) != call {
-		t.Fatal("a call between two is not timed here")
-	}
 	m.onGroupState(call, groupTestState(1, groupTestAna, "connected", groupTestBen, "receipt"))
+	if i := m.Info(); i.Group == nil {
+		t.Fatalf("%+v", i)
+	}
 	voipTestWait(t, "the ringing to stop", func() bool { return groupTestCurrent(m) == nil })
 }
 

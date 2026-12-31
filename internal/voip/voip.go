@@ -695,7 +695,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	m.missed = func(reason string) {
 		m.finish(call, record.started, func(h History) { record.end(h, call.ID(), "missed", reason, 0, time.Now().Unix()) })
 	}
-	if group {
+	if direction == "incoming" && waited == nil {
 		m.limitRingLocked(call)
 	}
 	hist := m.history
