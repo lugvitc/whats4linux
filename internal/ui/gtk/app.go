@@ -888,7 +888,21 @@ func (u *ui) startEvents() {
 				if !ok {
 					return
 				}
-				u.poster.post(func() { u.handle(ev) })
+				// Coalesce the events already queued behind this one into a
+				// single idle so a burst schedules one refresh pass, not one
+				// idle per event (issue #167).
+				batch, open := coalesceEvents(events, []model.Event{ev})
+				u.poster.post(func() {
+					for _, e := range batch {
+						if u.poster.isDown() {
+							return
+						}
+						u.handle(e)
+					}
+				})
+				if !open {
+					return
+				}
 			}
 		}
 	}()
