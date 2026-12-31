@@ -9,8 +9,9 @@ import (
 // The pictures of a group call: every person has a stream, and so a decoder, of
 // their own.
 
-// groupPictures is how many people's pictures are decoded at once. Each takes
-// an ffmpeg process, and the call card has no room for more.
+// groupPictures is how many people's pictures are decoded at once, unless
+// SetPictures says otherwise. Each takes an ffmpeg process, and the call card
+// has no room for more.
 const groupPictures = 4
 
 // personQuiet is how long the pictures of a person may stop before their camera
@@ -24,6 +25,7 @@ type personVideo struct {
 	last   time.Time // when their newest picture arrived
 	frame  VideoFrame
 	seq    uint64
+	place  uint64 // higher than that of everybody who got theirs before
 	failed bool
 }
 
@@ -55,21 +57,24 @@ func (m *Manager) onPersonVideo(call *meowcaller.Call, f meowcaller.ParticipantV
 	}
 	id := g.personLocked(f.Sender.ToNonAD().String())
 	v, news := g.video[id], false
+	full := len(g.video) >= m.placesLocked()
 	var gone *videoReceiver
-	if v == nil && len(g.video) >= groupPictures && !g.more[id].failed {
+	if v == nil && full && !g.more[id].failed {
 		gone = g.makeRoomLocked()
+		full = gone == nil
 	}
 	switch {
 	case v != nil:
 		v.last = now
-	case len(g.video) >= groupPictures:
+	case full:
 		w, known := g.more[id]
 		w.last = now
 		g.more[id] = w
 		news = !known
 	default:
 		delete(g.more, id)
-		v = &personVideo{last: now}
+		g.places++
+		v = &personVideo{last: now, place: g.places}
 		v.rx = newVideoReceiver(func(f VideoFrame) { m.setPersonFrame(g, v, f) }, func() { m.personVideoTrouble(g, v) })
 		g.video[id] = v
 		news = true
@@ -101,9 +106,7 @@ func (m *Manager) onPersonVideo(call *meowcaller.Call, f meowcaller.ParticipantV
 func (g *groupCall) makeRoomLocked() *videoReceiver {
 	for id, v := range g.video {
 		if v.failed {
-			delete(g.video, id)
-			g.more[id] = waitingVideo{last: v.last, failed: true}
-			return v.rx
+			return g.takePlaceLocked(id)
 		}
 	}
 	return nil

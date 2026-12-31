@@ -92,9 +92,11 @@ type groupCall struct {
 	ring      *time.Timer
 
 	video map[string]*personVideo // whose pictures are decoded, by Person.JID
-	more  map[string]waitingVideo // cameras beyond groupPictures
+	more  map[string]waitingVideo // cameras beyond placesLocked
 	seq   uint64                  // numbers the pictures of all people
 	sweep *time.Timer
+
+	places uint64 // how many were given away in this call
 }
 
 // close stops everything that belongs to an ended group call.
