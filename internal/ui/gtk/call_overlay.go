@@ -158,7 +158,7 @@ func (o *callOverlay) build() {
 	o.root.Append(lines)
 	o.extras = newCallExtras(o.h)
 	o.root.Append(o.extras.lines)
-	o.root.Append(o.extras.actions)
+	o.root.Append(newCallGiveWay(o.extras.actions))
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
