@@ -35,6 +35,7 @@ func (b *Backend) setCallLocked(st string) {
 	case st == model.CallStateEnded:
 		b.call.VideoActive, b.call.VideoError = false, false
 		b.closeCameraLocked(errCallOver)
+		b.screenOverLocked()
 	}
 	cp := b.call
 	b.emitLocked(model.Event{Type: model.EventCall, Call: &cp})
