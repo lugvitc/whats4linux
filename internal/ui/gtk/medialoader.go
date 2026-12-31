@@ -166,6 +166,7 @@ type mediaLoader struct {
 
 	workers, maxPending int
 	decode              func(context.Context, textureKey) (decodeResult, error) // worker goroutine
+	prepare             func(*decodeResult)                                     // worker goroutine, optional (copies pixels into GBytes)
 	wrap                func(decodeResult) cachedTexture                        // main thread
 	post                func(func())
 
@@ -213,6 +214,7 @@ func newMediaLoaderCtx(post func(func()), decode func(context.Context, textureKe
 func mediaLoaderFor(h *Host) *mediaLoader {
 	return hostExt(h, "m4.media.loader", func() *mediaLoader {
 		l := newMediaLoaderCtx(hostPost(h), decodeRequestCtx, wrapTextures)
+		l.prepare = prepareDecodeBytes
 		l.stat = os.Stat
 		return l
 	})
@@ -366,6 +368,9 @@ func (l *mediaLoader) kickLocked() {
 func (l *mediaLoader) work(ctx context.Context, j *loadJob) {
 	res, err := l.decodeRemembered(ctx, j.key)
 	j.stop()
+	if err == nil && l.prepare != nil {
+		l.prepare(&res)
+	}
 	l.mu.Lock()
 	l.running--
 	l.posted++
@@ -456,15 +461,35 @@ func wrapTextures(d decodeResult) cachedTexture {
 	return cachedTexture{Tex: memoryTexture(d.Img), W: d.Img.W, H: d.Img.H, Cost: d.Img.Bytes()}
 }
 
-// memoryTexture makes a texture of premultiplied RGBA pixels, copied into
-// C memory (g_bytes_new): the Go buffer is garbage right away, so the
-// pictures GTK holds (shown, cached) stay out of the Go heap, whose GC
-// target is twice the live heap. A box-sized copy costs microseconds; the
-// viewer's largest (zoomed, 4096 px) a few milliseconds.
+// prepareDecodeBytes copies decoded pixels into C memory (GBytes) on a
+// worker goroutine so wrapTextures on the main thread does no memcpy.
+func prepareDecodeBytes(d *decodeResult) {
+	if len(d.Frames) > 0 {
+		for i := range d.Frames {
+			d.Frames[i].Img.prepareBytes()
+		}
+		d.Img = d.Frames[0].Img
+		return
+	}
+	d.Img.prepareBytes()
+}
+
+// memoryTexture makes a texture of premultiplied RGBA pixels. When a
+// worker already copied the pixels into C memory via prepareBytes, this
+// wraps the ready GBytes with no copy on the main thread; otherwise it
+// copies into C memory (g_bytes_new) so the Go buffer is garbage right
+// away and the pictures GTK holds stay out of the Go heap.
 func memoryTexture(img decodedImage) gdk.Texturer {
-	if img.W <= 0 || img.H <= 0 || len(img.Pix) < img.Stride*img.H || len(img.Pix) == 0 {
+	if img.W <= 0 || img.H <= 0 || img.Stride <= 0 {
 		return nil
 	}
+	b := img.bytes
+	if b == nil {
+		if len(img.Pix) < img.Stride*img.H || len(img.Pix) == 0 {
+			return nil
+		}
+		b = glibv2.NewBytes(img.Pix)
+	}
 	return gdk.NewMemoryTexture(img.W, img.H, gdk.MemoryR8G8B8A8Premultiplied,
-		glibv2.NewBytes(img.Pix), uint(img.Stride))
+		b, uint(img.Stride))
 }

@@ -18,15 +18,18 @@ func TestAvatarEntryDropsGoPixelsForTexture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(e.img.Pix) == 0 {
-		t.Fatal("no pixels decoded")
+	if e.img.bytes == nil || e.img.Bytes() == 0 {
+		t.Fatal("no prepared bytes decoded")
+	}
+	if e.img.Pix != nil {
+		t.Error("the entry kept Go pixels instead of copying to GBytes off the main thread")
 	}
 	tex := e.texture()
 	if tex == nil {
 		t.Fatal("no texture")
 	}
-	if e.img.Pix != nil {
-		t.Error("the entry keeps its Go pixels next to the texture")
+	if e.img.Pix != nil || e.img.bytes != nil {
+		t.Error("the entry keeps its buffers next to the texture")
 	}
 	if e.texture() != tex {
 		t.Error("the texture is not shared")

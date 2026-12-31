@@ -13,6 +13,7 @@ import (
 	"os"
 	"syscall"
 
+	glibv2 "github.com/diamondburned/gotk4/pkg/glib/v2"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 
@@ -51,13 +52,36 @@ var defaultLimits = decodeLimits{MaxFileBytes: 64 << 20, MaxSourcePixels: 50_000
 const maxBoxSide = 8192
 
 // decodedImage is premultiplied RGBA ready for gdk.MemoryR8G8B8A8Premultiplied.
+// Workers may call prepareBytes to copy Pix into C memory (bytes) off the
+// main thread and release the Go slice immediately.
 type decodedImage struct {
 	W, H, Stride int
 	Pix          []byte
+	bytes        *glibv2.Bytes
+	byteLen      int64
 }
 
-// Bytes is the size of the pixel buffer.
-func (d decodedImage) Bytes() int64 { return int64(len(d.Pix)) }
+// Bytes is the size of the pixel buffer (whether still in Go memory or
+// already copied into GBytes).
+func (d decodedImage) Bytes() int64 {
+	if d.bytes != nil {
+		return d.byteLen
+	}
+	return int64(len(d.Pix))
+}
+
+// prepareBytes copies d.Pix into C memory (g_bytes_new) so the main thread
+// can wrap it into a GdkMemoryTexture without copying, and drops the Go
+// slice so the pixels leave the Go heap immediately. Idempotent and safe
+// from worker goroutines.
+func (d *decodedImage) prepareBytes() {
+	if d.bytes != nil || d.W <= 0 || d.H <= 0 || d.Stride <= 0 || len(d.Pix) < d.Stride*d.H || len(d.Pix) == 0 {
+		return
+	}
+	d.bytes = glibv2.NewBytes(d.Pix)
+	d.byteLen = int64(len(d.Pix))
+	d.Pix = nil
+}
 
 var (
 	ErrTooLarge         = errors.New("media: image too large")
