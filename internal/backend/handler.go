@@ -50,6 +50,7 @@ func (b *Backend) handleBuiltin(evt any) {
 	case *events.AppState:
 		b.stickerAction(v)
 		b.folderAction(v)
+		b.quickReplyAction(v)
 		b.callLogNotice(v)
 	case *events.LabelEdit, *events.LabelAssociationChat, *events.AppStateSyncComplete:
 		b.folderEvent(v)
