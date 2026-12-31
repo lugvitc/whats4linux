@@ -42,7 +42,9 @@ func registerChatInfoShots() {
 				return errors.New("members page did not open")
 			}
 			p.members.page.entry.SetText("a")
-			p.members.page.filter()
+			// SetText fires the debounced filter; apply it now so the
+			// screenshot does not capture the pre-search list.
+			p.members.page.filterNow()
 			return nil
 		}, done)
 	})

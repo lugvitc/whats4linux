@@ -200,6 +200,9 @@ func (s *Sidebar) showTab(id string, pill *gtk.Button) {
 	setSearchHint(s.search, i18n.T(next.spec.SearchPlaceholder))
 	s.searchBar.SetVisible(next.spec.SearchPlaceholder != "")
 	if next.tab != nil {
+		// Switching tabs leaves the chat list: a pending debounced
+		// filter must not land on the other tab's rows.
+		s.searchDebounce.cancel()
 		next.tab.Shown()
 		next.tab.Filter(s.search.Text())
 	} else {
@@ -295,10 +298,11 @@ func (s *Sidebar) searchChanged() {
 	s.updateNumberAction()
 	for _, t := range s.tabs {
 		if t.spec.ID == s.curTab && t.tab != nil {
+			s.searchDebounce.cancel()
 			t.tab.Filter(text)
 			return
 		}
 	}
 	s.list.setQuery(text)
-	s.refresh()
+	s.scheduleFilter()
 }

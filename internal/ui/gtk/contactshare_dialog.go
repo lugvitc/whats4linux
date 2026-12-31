@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -45,13 +46,14 @@ type contactShareDialog struct {
 	list     *gtk.ListView
 	rows     map[uintptr]*contactShareRow
 
-	all, shown []model.Contact
-	loaded     bool // ShareableContacts answered (ok or not)
-	loadErr    bool
-	sending    bool
-	sendingJID string
-	closed     bool
-	ready      func(*contactShareDialog) // runs once the contacts are shown (screenshots)
+	all, shown     []model.Contact
+	loaded         bool // ShareableContacts answered (ok or not)
+	loadErr        bool
+	sending        bool
+	sendingJID     string
+	closed         bool
+	ready          func(*contactShareDialog) // runs once the contacts are shown (screenshots)
+	searchDebounce searchDebouncer[[]model.Contact]
 }
 
 // contactShareRow is one list row.
@@ -78,6 +80,7 @@ func contactShareOpen(h *Host, chat model.Chat, ready func(*contactShareDialog))
 	card := d.build()
 	d.modal = pollShowModal(h, "contact-share-scrim", card, func() {
 		d.closed = true
+		d.searchDebounce.cancel()
 		if st := contactShareStateOf(h); st.dialog == d {
 			st.dialog = nil
 		}
@@ -243,7 +246,7 @@ func (d *contactShareDialog) loadedContacts(list []model.Contact, err error) {
 		return
 	}
 	d.loaded, d.loadErr, d.all = true, err != nil, list
-	d.filter()
+	d.filterNow()
 	if d.ready != nil {
 		ready := d.ready
 		d.ready = nil
@@ -251,13 +254,43 @@ func (d *contactShareDialog) loadedContacts(list []model.Contact, err error) {
 	}
 }
 
-// filter applies the search to the list.
+// filter debounces search filtering and folds contacts off the main thread.
 func (d *contactShareDialog) filter() {
+	if !d.loaded || d.loadErr {
+		d.searchDebounce.cancel()
+		d.render()
+		return
+	}
+	d.searchDebounce.schedule(
+		func() func() []model.Contact {
+			if d.closed || !d.loaded || d.loadErr {
+				return nil
+			}
+			all := slices.Clone(d.all)
+			query := d.search.Text()
+			return func() []model.Contact { return filterShareContacts(all, query) }
+		},
+		func(shown []model.Contact) {
+			if d.closed {
+				return
+			}
+			d.applyShown(shown)
+		},
+	)
+}
+
+// filterNow cancels any pending debounce and filters synchronously.
+func (d *contactShareDialog) filterNow() {
+	d.searchDebounce.cancel()
 	if !d.loaded || d.loadErr {
 		d.render()
 		return
 	}
-	d.shown = filterShareContacts(d.all, d.search.Text())
+	d.applyShown(filterShareContacts(d.all, d.search.Text()))
+}
+
+func (d *contactShareDialog) applyShown(shown []model.Contact) {
+	d.shown = shown
 	keys := make([]string, len(d.shown))
 	for i := range keys {
 		keys[i] = strconv.Itoa(i)

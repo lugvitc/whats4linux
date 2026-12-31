@@ -3,6 +3,7 @@ package gtkui
 import (
 	"context"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,9 +85,10 @@ type Sidebar struct {
 	muteTimer coreglib.SourceHandle // fires when the soonest timed mute ends
 	muteAt    time.Time             // what muteTimer is armed for
 
-	arrivalTimer coreglib.SourceHandle // redraws for the events held back (refreshSoon)
-	arrivalAt    time.Time             // when an event last redrew the list
-	drawnOn      string                // the day the rows' times were written for
+	arrivalTimer   coreglib.SourceHandle // redraws for the events held back (refreshSoon)
+	arrivalAt      time.Time             // when an event last redrew the list
+	drawnOn        string                // the day the rows' times were written for
+	searchDebounce searchDebouncer[[]string]
 
 	archivedEntry  *gtk.Button // main list: opens the archived list
 	archivedCount  *gtk.Label
@@ -191,6 +193,7 @@ func NewSidebar(c *Context) *Sidebar {
 	// Escape leaves the archived list (React ChatScreen.tsx); it only
 	// reaches the sidebar while focus is inside it.
 	root.AddController(newShortcuts("Escape", s.escape))
+	root.ConnectDestroy(s.searchDebounce.cancel)
 	s.Root = root
 	s.menu = newChatMenu(s, root)
 	s.updateArchived()
@@ -669,8 +672,33 @@ func (s *Sidebar) Reset() {
 	s.refresh()
 }
 
+// scheduleFilter debounces sidebar search filtering and computes matching
+// chat IDs off the main thread over a snapshot.
+func (s *Sidebar) scheduleFilter() {
+	s.searchDebounce.schedule(
+		func() func() []string {
+			chats := slices.Clone(s.list.chats)
+			query := s.list.query
+			archived := s.list.archived
+			filter := s.list.filter
+			folders := cloneChatFolders(s.list.folders)
+			return func() []string {
+				return visibleChatIDs(view.FilterChats(chats, query), query, archived, filter, folders)
+			}
+		},
+		func(ids []string) {
+			s.applyRefresh(ids, true)
+		},
+	)
+}
+
 // refresh pushes chatList changes into the GTK model.
 func (s *Sidebar) refresh() {
+	s.searchDebounce.cancel()
+	s.applyRefresh(nil, false)
+}
+
+func (s *Sidebar) applyRefresh(nextIDs []string, haveIDs bool) {
 	if s.arrivalTimer != 0 { // this redraw covers it
 		coreglib.SourceRemove(s.arrivalTimer)
 		s.arrivalTimer = 0
@@ -688,7 +716,7 @@ func (s *Sidebar) refresh() {
 	if s.Archived() && s.list.query == "" {
 		s.inbox.syncRows()
 	}
-	s.syncRows()
+	s.syncRowsWith(nextIDs, haveIDs)
 	// Rows that stay in place would say "22:14" for yesterday's messages.
 	if day := view.Date(s.now()); day != s.drawnOn {
 		s.drawnOn = day
@@ -748,10 +776,19 @@ func focusWithin(root, w gtk.Widgetter) bool {
 // syncRows applies only changes since this page was last displayed: rows
 // that moved, came or went, then the data of those that stayed.
 func (s *sidebarPage) syncRows() {
+	s.syncRowsWith(nil, false)
+}
+
+func (s *sidebarPage) syncRowsWith(nextIDs []string, haveIDs bool) {
 	// diff replaces the shown slices and map. Keep their old references to
 	// tell which rows changed.
 	before := *s.list
-	sp := s.list.diff()
+	var sp listSplice
+	if haveIDs {
+		sp = s.list.diffWith(nextIDs)
+	} else {
+		sp = s.list.diff()
+	}
 	if !sp.empty() {
 		atTop := s.view.VAdjustment().Value() < 1
 		placed := map[string]bool{} // bound with the new data already
