@@ -283,7 +283,11 @@ func (s *membersSection) Refresh() {
 		s.add.SetVisible(s.p.canManage(model.AddMembers))
 		s.invite.SetVisible(s.p.canManage(model.RestrictEditing))
 	}
-	s.sorted = view.SortMembers(g.Members, self)
+	if s.p.sortedMembers != nil && len(s.p.sortedMembers) == len(g.Members) {
+		s.sorted = s.p.sortedMembers
+	} else {
+		s.sorted = view.SortMembers(g.Members, self)
+	}
 	n := max(g.ParticipantCount, len(s.sorted))
 	s.count.SetText(view.MembersCountLabel(n))
 	shown, more := view.PreviewMembers(s.sorted, false)

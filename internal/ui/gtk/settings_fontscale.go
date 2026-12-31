@@ -426,9 +426,15 @@ func combineUIScale(percent, system int) int {
 	return (percent*system + 50) / 100
 }
 
+// fontScaleGen bumps on every applyFontScale so a worker result for a
+// superseded scale is cached without overwriting the current layer. Main
+// thread only.
+var fontScaleGen uint64
+
 // applyFontScale installs the UI-scale layer for percent (the Font size
 // setting, multiplied by the platform scale GDK did not apply) as the lowest
-// user layer. Main thread.
+// user layer. Uncached sheets are computed off the main thread and installed
+// when ready. Main thread.
 func applyFontScale(h *Host, percent int) {
 	percent = combineUIScale(percent, systemUIScalePercent(h))
 	uiScalePercent = percent
@@ -436,11 +442,50 @@ func applyFontScale(h *Host, percent int) {
 	if h != nil && h.u != nil && h.u.chatRelayout != nil {
 		h.u.chatRelayout()
 	}
-	css := fontScaleSheet(percent)
-	if css == "" {
-		css = fontScaleIdle
+	fontScaleGen++
+	gen := fontScaleGen
+	if percent == 100 || percent <= 0 {
+		if err := h.SetCSSLayerAt(fontScaleLayer, fontScaleIdle, fontScaleRank); err != nil {
+			log.Printf("font scale %d%%: %v", percent, err)
+		}
+		return
 	}
-	if err := h.SetCSSLayerAt(fontScaleLayer, css, fontScaleRank); err != nil {
-		log.Printf("font scale %d%%: %v", percent, err)
+	if css, ok := fontScaleCache[percent]; ok {
+		if css == "" {
+			css = fontScaleIdle
+		}
+		if err := h.SetCSSLayerAt(fontScaleLayer, css, fontScaleRank); err != nil {
+			log.Printf("font scale %d%%: %v", percent, err)
+		}
+		return
 	}
+	if h != nil && h.u != nil && h.u.css != nil {
+		if _, exists := h.u.css.layers[fontScaleLayer]; !exists {
+			if err := h.SetCSSLayerAt(fontScaleLayer, fontScaleIdle, fontScaleRank); err != nil {
+				log.Printf("font scale %d%%: %v", percent, err)
+			}
+		}
+	}
+	post := hostPost(h)
+	go func() {
+		app, err := embeddedCSS("")
+		if err != nil {
+			log.Printf("font scale: %v", err)
+			return
+		}
+		css := fontScaleCSS(app, percent)
+		post(func() {
+			fontScaleCache[percent] = css
+			if gen != fontScaleGen {
+				return
+			}
+			layer := css
+			if layer == "" {
+				layer = fontScaleIdle
+			}
+			if err := h.SetCSSLayerAt(fontScaleLayer, layer, fontScaleRank); err != nil {
+				log.Printf("font scale %d%%: %v", percent, err)
+			}
+		})
+	}()
 }

@@ -836,7 +836,8 @@ func TestFontScaleEnds(t *testing.T) {
 		}
 		return u.c.host().Prefs().FontScale
 	}
-	// applied: the layer of percent is the installed one.
+	// applied: the layer of percent is the installed one (waiting for the
+	// off-main-thread CSS build when needed).
 	applied := func(u *ui, percent int) bool {
 		layer := u.css.layers[fontScaleLayer]
 		if layer == nil || uiScalePercent != percent {
@@ -847,6 +848,10 @@ func TestFontScaleEnds(t *testing.T) {
 			return css == ""
 		}
 		return strings.Contains(css, fmt.Sprintf("font-size: %d%%", percent))
+	}
+	waitApplied := func(u *ui, percent int) bool {
+		pumpUntil(t, fmt.Sprintf("font scale %d%%", percent), func() bool { return applied(u, percent) })
+		return applied(u, percent)
 	}
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
@@ -881,7 +886,7 @@ func TestFontScaleEnds(t *testing.T) {
 		uiStep{"zoom in to the top", func(u *ui) bool {
 			dd := setTestDropdowns(setTestPage(u))[1]
 			for _, want := range []int{110, 120, 130, 140, 150, 150, 150} {
-				if got := zoom(u, "zoom-in"); got != want || !applied(u, want) {
+				if got := zoom(u, "zoom-in"); got != want || !waitApplied(u, want) {
 					failf("zoom in: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
 					return true
 				}
@@ -895,7 +900,7 @@ func TestFontScaleEnds(t *testing.T) {
 		uiStep{"zoom out to the bottom", func(u *ui) bool {
 			dd := setTestDropdowns(setTestPage(u))[1]
 			for _, want := range []int{140, 130, 120, 110, 100, 90, 80, 80, 80} {
-				if got := zoom(u, "zoom-out"); got != want || !applied(u, want) {
+				if got := zoom(u, "zoom-out"); got != want || !waitApplied(u, want) {
 					failf("zoom out: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
 					return true
 				}
@@ -909,7 +914,7 @@ func TestFontScaleEnds(t *testing.T) {
 		uiStep{"the last entry is 150%", func(u *ui) bool {
 			dd := setTestDropdowns(setTestPage(u))[1]
 			dd.SetSelected(uint(len(model.FontScales) - 1))
-			if got := u.c.host().Prefs().FontScale; got != 150 || !applied(u, 150) {
+			if got := u.c.host().Prefs().FontScale; got != 150 || !waitApplied(u, 150) {
 				failf("last entry: font scale %d, UI scale %d", got, uiScalePercent)
 			}
 			return true

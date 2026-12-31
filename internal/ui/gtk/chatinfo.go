@@ -128,8 +128,9 @@ type chatInfoPanel struct {
 	closed     bool
 	avatars    *Context // the panel's avatar loader context (≤ 4 workers, cancelled on close)
 
-	group   *model.GroupInfo   // infoGroup, once loaded
-	contact *model.ContactInfo // infoContact, once loaded
+	group         *model.GroupInfo   // infoGroup, once loaded
+	sortedMembers []model.Member     // pre-sorted off main thread when loaded
+	contact       *model.ContactInfo // infoContact, once loaded
 
 	nav      *infoNavStack
 	status   *gtk.Stack // "loading", "error", "info"
@@ -302,9 +303,15 @@ func (p *chatInfoPanel) load(silent bool) {
 	p.loadCancel = cancel
 	p.loading = true
 	post := p.h.c.Post
+	self := p.selfJID()
 	go func() {
 		defer cancel()
 		v, err := fetch(ctx)
+		if err == nil {
+			if g, ok := v.(model.GroupInfo); ok {
+				v = groupLoadResult{group: g, sorted: view.SortMembers(g.Members, self)}
+			}
+		}
 		post(func() { p.loadResult(gen, v, err) })
 	}()
 }
@@ -339,6 +346,13 @@ func (p *chatInfoPanel) fetcher() func(context.Context) (any, error) {
 // channelName is the result of a channel panel's name lookup ("": unknown).
 type channelName string
 
+// groupLoadResult carries group details with members already sorted off the
+// main thread.
+type groupLoadResult struct {
+	group  model.GroupInfo
+	sorted []model.Member
+}
+
 // loadResult applies a finished load (main thread).
 func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
 	if p.closed || gen != p.gen {
@@ -356,6 +370,9 @@ func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
 		return
 	}
 	switch info := v.(type) {
+	case groupLoadResult:
+		p.applyGroupSorted(info.group, info.sorted)
+		return
 	case model.GroupInfo:
 		p.applyGroup(info)
 		return
@@ -381,10 +398,17 @@ func (p *chatInfoPanel) loadResult(gen int, v any, err error) {
 
 // applyGroup shows new group details (a load or an EventGroupUpdate).
 func (p *chatInfoPanel) applyGroup(g model.GroupInfo) {
+	p.applyGroupSorted(g, nil)
+}
+
+// applyGroupSorted shows new group details, reusing sorted when already
+// ordered off the main thread.
+func (p *chatInfoPanel) applyGroupSorted(g model.GroupInfo, sorted []model.Member) {
 	if g.JID == "" {
 		g.JID = p.chat.ID
 	}
 	p.group = &g
+	p.sortedMembers = sorted
 	if infoStateOf(p.h).setLeft(p.chat.ID, !g.SelfIsMember) {
 		refreshBanners(p.h, p.chat.ID)
 	}
