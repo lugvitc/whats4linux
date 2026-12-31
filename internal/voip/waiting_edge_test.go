@@ -267,7 +267,7 @@ func TestCallStopsRingingAsItIsSetAside(t *testing.T) {
 func TestLeaveWhileASecondCallIsAnswered(t *testing.T) {
 	w := newWaitingTest(t)
 	w.talk("A")
-	w.ring("B")
+	b := w.ring("B")
 	w.ring("C")
 	w.onHangup = func() {
 		w.onHangup = nil
@@ -276,6 +276,10 @@ func TestLeaveWhileASecondCallIsAnswered(t *testing.T) {
 		}
 		// The stores may be closed as soon as Leave is done.
 		w.wantHistory(3, "end A ended hangup", "end B missed left", "end C missed left")
+		// The user declined B just before that. It is the phone's by now.
+		if err := w.decline(b); !errors.Is(err, ErrNoActiveCall) {
+			t.Errorf("declined after quitting: %v", err)
+		}
 	}
 	if err := w.AnswerSecond("B"); err == nil {
 		t.Error("answered after quitting")
