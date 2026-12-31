@@ -5,6 +5,7 @@ go 1.26.5
 require (
 	git.sr.ht/~jackmordaunt/go-toast v1.1.2
 	github.com/diamondburned/gotk4/pkg v0.4.1
+	github.com/dop251/goja v0.0.0-20261229123615-bc4beeab621b
 	github.com/gen2brain/malgo v0.11.28
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
@@ -29,7 +30,6 @@ require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
 	github.com/dlclark/regexp2/v2 v2.19.0 // indirect
-	github.com/dop251/goja v0.0.0-20261229123615-bc4beeab621b // indirect
 	github.com/elliotchance/orderedmap/v3 v3.2.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect

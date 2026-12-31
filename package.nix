@@ -38,7 +38,7 @@ let
       ./packaging/AppImage/AppDir
     ];
   };
-  appVendorHash = "sha256-Jo2UjK/lsd7o6/rcy2dWN00rq/WNWW5PwKqDhbeLE78=";
+  appVendorHash = "sha256-SQxDgDWjB3th3Ibyg+ZiBbXpsWNqc4no6CKKSuKRjUs=";
   trayVendorHash = "sha256-dA3fMYr9ydlcXDbqhOZE87NwBa6Kmw/ybVy2hYeQl2M=";
 
   tray = buildGoLatestModule {
