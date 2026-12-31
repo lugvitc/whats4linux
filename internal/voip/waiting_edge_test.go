@@ -189,3 +189,54 @@ func TestCallsWhileAnotherIsAnswered(t *testing.T) {
 	w.want("ops", w.did(), []string{"hangup A", "answer B"})
 	voipTestWait(t, "a notice of the group call", func() bool { return len(notices.all()) == 1 })
 }
+
+// The user declines somebody who waits just as the current call ends: that is
+// no missed call, whichever of the two the library tells first.
+func TestDeclinedAsItsTurnComes(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.talk("A")
+	w.ring("B")
+	rejectFn = func(c *meowcaller.Call) error {
+		waitingTestOver(c)
+		waitingTestEnd(a, "remote hangup")
+		waitingTestTell(c, "rejected")
+		return nil
+	}
+	if err := w.RejectSecond("B"); err != nil {
+		t.Error(err)
+	}
+	w.wantCalls("", "")
+	w.want("missed", w.missedIDs(), nil)
+	w.wantHistory(2, "end A ended remote hangup", "end B missed rejected")
+	if m := w.states.missed(); len(m) != 0 {
+		t.Errorf("told as missed: %+v", m)
+	}
+}
+
+// waitingTestTell has the library tell whoever listens to call that it is over.
+func waitingTestTell(call *meowcaller.Call, reason string) {
+	mu := missedTestField[sync.Mutex](call, "mu")
+	mu.Lock()
+	fn := *missedTestField[func(string)](call, "onEnd")
+	mu.Unlock()
+	fn(reason)
+}
+
+// The first call ends as it is set aside: the library may have looked up who
+// listens before that. Its end is still in the history once, and told once.
+func TestCallEndsAsItIsSetAside(t *testing.T) {
+	w := newWaitingTest(t)
+	a := w.ring("A")
+	w.ring("B")
+	listener := *missedTestField[func(string)](a, "onEnd")
+	waitingTestOver(a)
+	if err := w.AnswerSecond("B"); err != nil {
+		t.Fatal(err)
+	}
+	listener("remote hangup")
+	w.wantCalls("B", "")
+	w.want("history", w.history()[2:], []string{"end A missed ended"})
+	if n := len(w.missedIDs()) + len(w.states.missed()); n != 1 {
+		t.Errorf("told %d times", n)
+	}
+}

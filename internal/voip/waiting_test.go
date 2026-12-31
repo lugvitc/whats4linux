@@ -398,7 +398,7 @@ func TestSecondCallerGivesUpWhileAnswering(t *testing.T) {
 		t.Error("answered a call that is over")
 	}
 	voipTestWait(t, "both calls to be over", func() bool { return w.Info().State == "idle" })
-	w.wantHistory(2, "end A ended hangup", "end B missed ended")
+	w.wantHistory(2, "end A ended hangup", "end B missed remote hangup")
 	w.want("missed", w.missedIDs(), []string{"B"}) // with its way to call back
 }
 

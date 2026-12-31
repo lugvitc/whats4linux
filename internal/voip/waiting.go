@@ -1,9 +1,11 @@
 package voip
 
 import (
+	"cmp"
 	"errors"
 	"log"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	meowcaller "github.com/purpshell/meowcaller"
@@ -23,12 +25,30 @@ type Second struct {
 
 var errCallOver = errors.New("voip: the call is over")
 
+// callRecord is what the history has of a call. A call keeps it when it begins
+// or stops to wait.
+type callRecord struct {
+	started chan struct{} // closed once the history has the call
+	ended   atomic.Bool   // and its end
+}
+
+func newCallRecord() *callRecord { return &callRecord{started: make(chan struct{})} }
+
+// end writes how the call ended, once: the library also tells the end of a call
+// that we left to the phone, and may tell it to who listened before.
+func (r *callRecord) end(hist History, id, state, reason string, connectedAt, endedAt int64) {
+	if r.ended.CompareAndSwap(false, true) {
+		hist.CallEnded(id, state, reason, connectedAt, endedAt)
+	}
+}
+
 // waitingCall is an incoming call between two that waits.
 type waitingCall struct {
 	call      *meowcaller.Call
 	peer      string
 	video     bool
-	started   chan struct{} // closed once the history has it
+	record    *callRecord
+	over      string // why it ended, if that was told while it was being taken
 	endedAt   time.Time
 	elsewhere bool // as Manager.elsewhere
 	// earlyVideo is as Manager.earlyVideo: video says what the call was offered
@@ -71,7 +91,7 @@ func (m *Manager) waitingLocked(id string) *waitingCall {
 
 // letWait makes call wait for the current one to end.
 func (m *Manager) letWait(call *meowcaller.Call) {
-	w := &waitingCall{call: call, peer: call.Peer().String(), video: callIsVideoFn(call), started: make(chan struct{})}
+	w := &waitingCall{call: call, peer: call.Peer().String(), video: callIsVideoFn(call), record: newCallRecord()}
 	m.mu.Lock()
 	m.waiting = append(slices.Clone(m.waiting), w)
 	hist := m.history
@@ -80,7 +100,7 @@ func (m *Manager) letWait(call *meowcaller.Call) {
 	if hist != nil {
 		hist.CallStarted(call.ID(), w.peer, w.peer, "incoming", phaseName(meowcaller.CallPhaseRinging), time.Now().Unix(), w.video)
 	}
-	close(w.started)
+	close(w.record.started)
 	m.notify()
 	m.ringNext() // the current call may be over by now
 }
@@ -94,7 +114,7 @@ func (m *Manager) watchWaiting(w *waitingCall) {
 		}
 		m.mu.Unlock()
 		if current {
-			<-w.started
+			<-w.record.started
 			m.onVideoState(w.call, st)
 		}
 	})
@@ -109,6 +129,9 @@ func (m *Manager) waitingEnded(w *waitingCall, reason string) {
 	m.mu.Lock()
 	i := slices.Index(m.waiting, w)
 	if i < 0 {
+		if m.taking == w {
+			w.over = reason // for finishTaking
+		}
 		m.mu.Unlock()
 		return
 	}
@@ -122,12 +145,12 @@ func (m *Manager) waitingEnded(w *waitingCall, reason string) {
 	m.mu.Unlock()
 	log.Printf("voip: waiting call %s ended: %s", w.call.ID(), reason)
 	if hist != nil {
-		end := func() { hist.CallEnded(w.call.ID(), "missed", reason, 0, time.Now().Unix()) }
+		end := func() { w.record.end(hist, w.call.ID(), "missed", reason, 0, time.Now().Unix()) }
 		select {
-		case <-w.started:
+		case <-w.record.started:
 			end()
 		default: // letWait, which may be who calls us, has yet to write the start
-			go func() { <-w.started; end() }()
+			go func() { <-w.record.started; end() }()
 		}
 	}
 	if tell != nil {
@@ -167,13 +190,17 @@ func (m *Manager) finishTaking(w *waitingCall, err error) {
 	if err != nil {
 		m.waiting = slices.Insert(slices.Clone(m.waiting), 0, w)
 	}
+	over := w.overLocked()
 	m.mu.Unlock()
 	if err != nil && callEndedFn(w.call) {
-		m.waitingEnded(w, "ended") // while nobody listened
+		m.waitingEnded(w, over) // while nobody listened
 	}
 	m.notify()
 	m.ringNext() // w may be over by now, and whoever waits behind it has nobody else to ring them
 }
+
+// overLocked is why w ended, as far as anybody said.
+func (w *waitingCall) overLocked() string { return cmp.Or(w.over, "ended") }
 
 // ringWaiting makes w the current call, which rings.
 func (m *Manager) ringWaiting(w *waitingCall) error {
@@ -187,10 +214,11 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 		m.mu.Lock()
 		missed := m.missed
 		current := m.call == w.call
+		over := w.overLocked()
 		m.mu.Unlock()
 		if current && missed != nil {
-			m.noteMissed(w.call, "ended")
-			missed("ended")
+			m.noteMissed(w.call, over)
+			missed(over)
 		}
 	}
 	return nil
@@ -266,7 +294,7 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 		m.mu.Unlock()
 		return false
 	}
-	w := &waitingCall{call: call, peer: m.peer, video: m.video, started: m.started, endedAt: m.endedAt, elsewhere: m.elsewhere, earlyVideo: m.earlyVideo}
+	w := &waitingCall{call: call, peer: m.peer, video: m.video, record: m.record, endedAt: m.endedAt, elsewhere: m.elsewhere, earlyVideo: m.earlyVideo}
 	old := m.clearLocked()
 	m.waiting = slices.Insert(slices.Clone(m.waiting), 0, w)
 	m.mu.Unlock()
@@ -289,9 +317,16 @@ func (m *Manager) RejectSecond(id string) error {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}
-	call := m.waiting[i].call
+	w := m.waiting[i]
+	call := w.call
+	w.over = "rejected" // its turn may come meanwhile, when nobody listens
 	m.mu.Unlock()
 	if err := rejectFn(call); err != nil {
+		if !callEndedFn(call) {
+			m.mu.Lock()
+			w.over = ""
+			m.mu.Unlock()
+		}
 		return err
 	}
 	log.Printf("voip: rejected waiting call %s", call.ID())
