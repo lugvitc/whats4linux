@@ -66,3 +66,38 @@ func TestAppLockBackoffAndPersistence(t *testing.T) {
 		t.Fatalf("expected reset after unlock, got %+v", reloaded)
 	}
 }
+
+func TestAppLockAutoLockSettingsAndIdle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app_lock.json")
+	hash, err := hashPasscode("5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := appLockConfig{
+		Hash:             hash,
+		AutoLockMinutes:  5,
+		LockOnHide:       true,
+		LockOnScreenLock: true,
+	}
+	if err := saveAppLockConfigAt(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := loadAppLockConfigAt(path)
+	if got.AutoLockMinutes != 5 || !got.LockOnHide || !got.LockOnScreenLock {
+		t.Fatalf("round-trip mismatch: %+v", got)
+	}
+	if idx := appLockTimeoutIndex(5); appLockTimeoutChoices[idx] != 5 {
+		t.Fatalf("timeout index mismatch: idx=%d", idx)
+	}
+	now := time.Now()
+	if shouldAutoLockIdle(got, now.Add(-4*time.Minute), now) {
+		t.Fatal("should not lock before 5m")
+	}
+	if !shouldAutoLockIdle(got, now.Add(-5*time.Minute), now) {
+		t.Fatal("should lock at 5m")
+	}
+	got.AutoLockMinutes = 0
+	if shouldAutoLockIdle(got, now.Add(-24*time.Hour), now) {
+		t.Fatal("should never lock when AutoLockMinutes == 0")
+	}
+}
