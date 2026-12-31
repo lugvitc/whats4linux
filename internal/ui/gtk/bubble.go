@@ -752,6 +752,16 @@ func (w *timelineRow) rebindNames(r view.Row, isGroup bool) {
 				showText = text != ""
 			}
 		}
+		if phLen > 0 {
+			kind := m.Kind
+			if m.Deleted {
+				kind = model.KindDeleted
+			}
+			text, phLen = w.placeholderText(kind, text, phLen, spans)
+		} else if w.placeholder != nil {
+			w.placeholder.SetVisible(false)
+		}
+		w.text.SetVisible(showText)
 		if showText {
 			w.spans = spans
 			setRichText(w.text, text, spans, textStyle{

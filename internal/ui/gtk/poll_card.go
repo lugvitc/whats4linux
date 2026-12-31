@@ -281,6 +281,22 @@ func (p *pollPart) render() {
 		p.lastEndStatus == endStatus &&
 		p.lastErr == msg &&
 		p.lastResults == results {
+		// Cache hit: nothing visible changed, but the end timer must be
+		// re-armed or the expiry flip ("Poll ended", option sensitivity)
+		// would never fire after the first wake.
+		if !ended && !poll.EndTime.IsZero() {
+			if p.cancelEnd != nil {
+				p.cancelEnd()
+				p.cancelEnd = nil
+			}
+			if remaining := poll.EndTime.Sub(now); remaining > 0 {
+				wait := min(remaining, 24*time.Hour)
+				if remaining > time.Hour {
+					wait = min(remaining-time.Hour, 24*time.Hour)
+				}
+				p.cancelEnd = afterMain(wait, p.render)
+			}
+		}
 		return
 	}
 	p.rendered = true
@@ -353,7 +369,7 @@ func pollMetaSame(a, b model.Poll) bool {
 }
 
 func pollTallyEqual(a, b view.PollTally) bool {
-	if a.Total != b.Total || !slices.Equal(a.Counts, b.Counts) || !slices.Equal(a.Percent, b.Percent) || len(a.Voters) != len(b.Voters) {
+	if a.Total != b.Total || !slices.Equal(a.Counts, b.Counts) || !slices.Equal(a.Percent, b.Percent) || !slices.Equal(a.Winners, b.Winners) || len(a.Voters) != len(b.Voters) {
 		return false
 	}
 	for i := range a.Voters {
@@ -361,7 +377,10 @@ func pollTallyEqual(a, b view.PollTally) bool {
 			return false
 		}
 		for j := range a.Voters[i] {
-			if a.Voters[i][j].VoterID != b.Voters[i][j].VoterID || a.Voters[i][j].FromMe != b.Voters[i][j].FromMe {
+			// Options and At are part of the vote: a re-vote with the same
+			// voter/FromMe but a different selection or time must re-render
+			// (renderOption shows the avatars and the count from these).
+			if a.Voters[i][j].VoterID != b.Voters[i][j].VoterID || a.Voters[i][j].FromMe != b.Voters[i][j].FromMe || !slices.Equal(a.Voters[i][j].Options, b.Voters[i][j].Options) || !a.Voters[i][j].At.Equal(b.Voters[i][j].At) {
 				return false
 			}
 		}

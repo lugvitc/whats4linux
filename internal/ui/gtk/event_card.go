@@ -191,6 +191,10 @@ func (p *eventPart) editable() bool {
 	return ok && p.ev.FromMe && !p.ev.Canceled && !p.ev.PrimaryOnly() && !p.ev.Ended(time.Now())
 }
 func (p *eventPart) sameBinding(prev, next BubbleBinding) bool {
+	// Status IS compared: Bind derives the action's sensitivity from it
+	// (sent vs pending), so a status-only update must rebind even when
+	// the event pointer is unchanged. The cover reload on Unbind is
+	// acceptable versus leaving the action stale.
 	return prev.Host == next.Host &&
 		prev.Chat.ID == next.Chat.ID &&
 		prev.Chat.Name == next.Chat.Name &&

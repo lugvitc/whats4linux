@@ -149,10 +149,13 @@ button.poll-view-votes {
   color: var(--accent);
 }
 /* Switched off (nobody voted yet): the card's secondary text colour, not
-   dimmed further (at 65 % it was 2.7:1). */
-button.poll-view-votes:disabled { color: @secondary; opacity: 1; }
-.dark button.poll-view-votes:disabled { color: @secondary_dark; }
-.dark .out button.poll-view-votes:disabled { color: alpha(@dark_text, 0.7); }
+   dimmed further (at 65 % it was 2.7:1). The colour goes on the label,
+   not the button: GTK paints a disabled button's child with its own
+   disabled colour, ignoring the button's color. */
+button.poll-view-votes:disabled > label { color: @secondary; }
+button.poll-view-votes:disabled { opacity: 1; }
+.dark button.poll-view-votes:disabled > label { color: @secondary_dark; }
+.dark .out button.poll-view-votes:disabled > label { color: #adc4ba; }
 
 /* ---------- votes panel ---------- */
 

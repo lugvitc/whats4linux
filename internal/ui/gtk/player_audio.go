@@ -199,6 +199,10 @@ func (a *audioPart) sameBinding(prev, next BubbleBinding) bool {
 		prev.Msg.SenderID == next.Msg.SenderID &&
 		prev.Msg.FromMe == next.Msg.FromMe &&
 		prev.Msg.Kind == next.Msg.Kind &&
+		// SelfJID() resolves async (loadSelf): a voice note bound before
+		// it arrives shows the chat-ID fallback avatar; only a status
+		// change can rebind it, so status is a (cheap) rebind trigger.
+		prev.Msg.Status == next.Msg.Status &&
 		prev.Msg.Deleted == next.Msg.Deleted &&
 		prev.Msg.Media != nil && prev.Msg.Media == next.Msg.Media
 }
