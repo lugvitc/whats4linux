@@ -165,6 +165,9 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 		MicError: info.MicError, EndReason: info.EndReason}
 	if info.Group != nil {
 		c.Group = b.callGroup(info)
+		if info.Link != nil {
+			return b.linkCall(c, info.Link)
+		}
 		if info.Group.JID != "" {
 			c.Name = b.storedName(info.Group.JID)
 			return c
