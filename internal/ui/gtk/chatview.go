@@ -754,10 +754,14 @@ func (v *ChatView) Loaded() bool { return v.ctl.loaded && v.settled }
 // --- chatSurface ---
 
 func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
+	d := diffTimeline(v.rows, rows)
+	v.applyDiff(rows, d, upd)
+}
+
+func (v *ChatView) applyDiff(rows []view.Row, d timelineDiff, upd rowUpdate) {
 	atEnd := !v.detached && v.follows(v.geom())
 	follow := upd == updSent || upd == updReset || (upd == updNew && !v.isLeaving() && v.atBottom())
 
-	d := diffTimeline(v.rows, rows)
 	if upd == updReset {
 		v.arrivalGen++
 		clear(v.arriving)
@@ -765,12 +769,40 @@ func (v *ChatView) setRows(rows []view.Row, upd rowUpdate) {
 	if animateArrivals(upd, len(d.added), atEnd) {
 		v.markArriving(d.added)
 	}
+	old := v.rows
 	v.rows = rows
 	v.syncSelectedMessages()
 	v.syncChannelStart()
-	v.byKey = make(map[string]view.Row, len(rows))
-	for _, r := range rows {
-		v.byKey[r.Key] = r
+	if upd == updReset || upd == updWindow || len(rows) == 0 || v.byKey == nil {
+		v.byKey = make(map[string]view.Row, len(rows))
+		for _, r := range rows {
+			v.byKey[r.Key] = r
+		}
+	} else {
+		// Remove deleted keys first in case a key moved within the splice.
+		if len(d.removedKeys) > 0 {
+			for _, key := range d.removedKeys {
+				delete(v.byKey, key)
+			}
+		} else {
+			for i := d.pos; i < d.pos+d.removed; i++ {
+				delete(v.byKey, old[i].Key)
+			}
+		}
+		for i := d.pos; i < d.pos+len(d.added); i++ {
+			v.byKey[rows[i].Key] = rows[i]
+		}
+		if len(d.changedIdx) > 0 {
+			for _, idx := range d.changedIdx {
+				v.byKey[rows[idx].Key] = rows[idx]
+			}
+		} else {
+			for _, key := range d.changed {
+				if idx := slices.IndexFunc(rows, func(r view.Row) bool { return r.Key == key }); idx >= 0 {
+					v.byKey[key] = rows[idx]
+				}
+			}
+		}
 	}
 	if upd == updOlder && len(d.added) > 0 {
 		v.holdPlace()

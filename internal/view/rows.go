@@ -27,6 +27,11 @@ type Row struct {
 	FirstInGroup, LastInGroup bool
 }
 
+// SameGroup reports whether consecutive messages a and b share a sender group.
+func SameGroup(a, b model.Message) bool {
+	return sameGroup(a, b)
+}
+
 func sameGroup(a, b model.Message) bool {
 	// Each invitation has its own sender and menu, even back-to-back.
 	if a.Event != nil && a.Event.PrimaryOnly() || b.Event != nil && b.Event.PrimaryOnly() {
