@@ -321,6 +321,18 @@ func (m *Manager) liveLocked() (camera, screen bool) {
 	return m.cameraLive.share == nil, m.cameraLive.share != nil
 }
 
+// cameraStartsLocked reports whether the camera will be on in a moment, also
+// while the others are still told that the screen in its place is gone.
+func (m *Manager) cameraStartsLocked() bool {
+	switch {
+	case m.cameraLive != nil:
+		return false
+	case m.cameraWantedLocked():
+		return m.camera.share == nil
+	}
+	return m.cameraAfter && m.video // see giveBackCamera
+}
+
 // clearScreenLocked forgets all about shared screens and stops ours. The caller
 // waits for it without m.mu.
 func (m *Manager) clearScreenLocked() *screenShare {

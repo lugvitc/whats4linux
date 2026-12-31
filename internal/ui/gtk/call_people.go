@@ -148,6 +148,7 @@ func (p *callPeople) fill() {
 		last := p.rows[len(p.rows)-1]
 		last.release()
 		p.list.Remove(last.root)
+		releaseGoHandlers(last.root)
 		p.rows = p.rows[:len(p.rows)-1]
 	}
 	for len(p.rows) < len(people) {
@@ -172,6 +173,8 @@ func (p *callPeople) showTiles(ids []string) {
 			keep = append(keep, t)
 		} else {
 			p.tileBox.Remove(t.root)
+			t.pic.SetPaintable(nil)
+			releaseGoHandlers(t.root)
 		}
 	}
 	p.tiles = keep

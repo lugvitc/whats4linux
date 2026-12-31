@@ -20,7 +20,7 @@ type groupState struct {
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
 	pictures    int                      // SetCallPictures; 0: groupCallPictures
-	open        map[string]openVoiceChat // call ID -> voice chats of others
+	open        map[string]openVoiceChat // call ID -> voice chats to join
 	joinRefused bool                     // SimulateVoiceChatJoinRefused
 	speaking    []string                 // SimulateSpeaking
 	reactions   []string                 // SendCallReaction
@@ -384,7 +384,7 @@ func (b *Backend) SimulateCallNotice(group, caller string, video, over bool) {
 }
 
 // SimulateVoiceChat announces a voice chat that caller started in a group, or
-// (over) that the last one announced is over. JoinVoiceChat joins it.
+// (over) that the one that runs in the group is over. JoinVoiceChat joins it.
 func (b *Backend) SimulateVoiceChat(group, caller string, over bool) {
 	b.callNotice(model.CallNotice{VoiceChat: true, Over: over}, group, caller)
 }
@@ -396,6 +396,11 @@ func (b *Backend) callNotice(n model.CallNotice, group, caller string) {
 		b.group.notices++
 	}
 	n.CallID = fmt.Sprintf("fake-notice-%d", b.group.notices)
+	for id, v := range b.group.open {
+		if n.VoiceChat && n.Over && v.group == group {
+			n.CallID = id // our own has another ID
+		}
+	}
 	n.ChatJID, n.Name, n.Group = group, b.chats[group].Name, true
 	n.Caller, n.At = b.callPersonNameLocked(caller), b.opts.Now()
 	b.emitLocked(model.Event{Type: model.EventCallNotice, CallNotice: &n})

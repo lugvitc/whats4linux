@@ -2,7 +2,8 @@ package gtkui
 
 // call_camera.go: our camera in a call. It is on only because the user
 // asked for it: with the camera button, or by placing or answering a video
-// call (the backend then opens it by itself once the call connects). The
+// call (the backend then opens it by itself once the call connects). It also
+// comes back by itself after our screen was shared in its place. The
 // card always says what the camera does, before it opens, while it opens
 // and while it is on, and one click turns it off or calls off its start.
 //
@@ -86,7 +87,7 @@ func (cam callCamera) view(c model.Call) callCameraView {
 		return cameraStops
 	case c.CameraOn:
 		return cameraLive
-	case cam.auto || cam.run != 0:
+	case cam.auto || cam.run != 0 || c.CameraStarting:
 		if c.State == model.CallStateCalling || c.State == model.CallStateRinging || c.State == model.CallStateWaitingRoom {
 			return cameraWaits
 		}
@@ -241,6 +242,7 @@ func (ctl *callCtl) cameraOff() {
 			} else {
 				// It is off; the event that says so may still be on its way.
 				ctl.call.CameraOn, ctl.shown.CameraOn = false, false
+				ctl.call.CameraStarting, ctl.shown.CameraStarting = false, false
 				if again {
 					ctl.cameraOn()
 					return

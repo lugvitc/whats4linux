@@ -56,6 +56,9 @@ type Info struct {
 	// group call Person.Sharing says it.
 	Sharing     bool `json:"sharing"`
 	PeerSharing bool `json:"peer_sharing"`
+	// CameraStarting: the camera will be on in a moment, because the user asked
+	// for it or because our screen is not shared in its place any more.
+	CameraStarting bool `json:"camera_starting"`
 	// Group is set in a group call only. There VideoActive says that at least
 	// one camera is on, and VideoError nothing: see Person.
 	Group *Group `json:"group"`
@@ -793,7 +796,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 			jid = chatJID
 		}
 		m.group = m.newGroupCall(st, jid, voiceChat)
-		m.group.answered = direction == "incoming"
+		m.group.answered = direction == "incoming" || m.joined == call
 		if direction == "outgoing" {
 			peer = chatJID // the library names one of the people we call
 		}
@@ -1090,6 +1093,7 @@ func (m *Manager) endCall(call *meowcaller.Call) History {
 	hist := m.history
 	var old *callMedia
 	if m.call == call {
+		m.leftVoiceChatLocked()
 		old = m.clearLocked()
 	}
 	m.mu.Unlock()
@@ -1182,6 +1186,8 @@ func (m *Manager) infoLocked(call *meowcaller.Call) Info {
 		Group:       group,
 		Link:        m.link.infoLocked(),
 		Second:      m.secondLocked(),
+
+		CameraStarting: m.cameraStartsLocked(),
 	})
 	m.addStatusLocked(&info)
 	return info

@@ -179,7 +179,7 @@ func TestCallWindowOfTwo(t *testing.T) {
 		uiStep{"a picture", func(u *ui) bool { return windowTestSays(u) == "["+name+"]" }},
 		camDo("broken", func(u *ui) { b.emit(video(func(c *model.Call) { c.VideoError = true })) }),
 		uiStep{"it says that", func(u *ui) bool { return windowTestSays(u) == "("+name+" · Can't show their video)" }},
-		camDo("works", func(u *ui) { b.emit(video(nil)) }),
+		camDo("works", func(u *ui) { b.setFrame(callSheetFrame(48, 64)); b.emit(video(nil)) }),
 		uiStep{"again", func(u *ui) bool { return windowTestSays(u) == "["+name+"]" }},
 		camDo("shut", func(u *ui) { windowTestOf(u).win.Close() }),
 		uiStep{"back on the card", func(u *ui) bool { return windowTestSays(u) == "shut" && callTestOverlay(u).videoPic.Visible() }},
@@ -245,6 +245,8 @@ func TestCallWindowOfGroup(t *testing.T) {
 		camDo("one turns it on, one off", func(u *ui) { b.emit(windowTestCall("a-", "b", "c", "d!")) }),
 		windowTestWait(s, "nobody moves", "(Person a) [Person c] [Person b] (Person d · Can't show their video)"),
 		camDo("a crowd", func(u *ui) {
+			b.show("a", callSheetFrame(64, 48))
+			b.show("d", callSheetFrame(64, 48))
 			b.emit(windowTestCall("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"))
 		}),
 		windowTestWait(s, "nine and three", "[Person a] [Person c] [Person b] [Person d] [Person e] [Person f] [Person g] [Person h] [Person i] +3"),

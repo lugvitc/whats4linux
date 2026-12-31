@@ -128,6 +128,7 @@ func (g *callGuests) keep(people []model.CallPerson) {
 		g.leaveFocus(r)
 		jobsOf(g.avatars).remove(r.jid)
 		g.list.Remove(r.root)
+		releaseGoHandlers(r.root)
 		return true
 	})
 }
@@ -287,7 +288,7 @@ func (ctl *callCtl) updateGuests() {
 
 func (ctl *callCtl) tellGuests(title, names string) {
 	if callWindowActive(ctl.h) {
-		if ctl.overlay == nil || pageCovers(ctl.h, ctl.overlay.root) {
+		if ctl.covered() {
 			ctl.h.Toast(title)
 		}
 		return

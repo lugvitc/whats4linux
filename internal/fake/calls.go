@@ -37,6 +37,7 @@ func (b *Backend) setCallLocked(st string) {
 		b.closeCameraLocked(errCallOver)
 		b.screenOverLocked()
 	}
+	b.call.CameraStarting = b.camera != nil
 	next := b.call.Second
 	if st == model.CallStateEnded {
 		b.call.Second = nil
@@ -194,6 +195,7 @@ func (b *Backend) AnswerCall(id string) error {
 		return err
 	}
 	if second {
+		b.leaveVoiceChatLocked()
 		b.setCallLocked(model.CallStateEnded) // rings the second one
 	}
 	if b.call.Video {
@@ -235,6 +237,7 @@ func (b *Backend) HangUp(id string) error {
 		}
 		return errCallOver
 	}
+	b.leaveVoiceChatLocked()
 	b.setCallLocked(model.CallStateEnded)
 	b.walkCallLocked(b.call.ID, model.CallStateIdle)
 	return nil

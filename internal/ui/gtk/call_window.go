@@ -67,10 +67,11 @@ func (ctl *callCtl) closeWindow() {
 	if ctl.win == nil {
 		return
 	}
+	seq := ctl.win.oldPicture()
 	ctl.win.close()
 	ctl.win = nil
 	if ctl.overlay != nil {
-		ctl.overlay.frameSeq = 0 // the newest picture is news to the card
+		ctl.overlay.frameSeq = seq
 	}
 	ctl.render()
 }
@@ -265,10 +266,10 @@ func (w *callWindow) showControls(c model.Call) {
 	w.mute.btn.SetSensitive(free)
 	view := w.ctl.cameraView()
 	w.camera.btn.SetVisible(c.Group == nil || c.Video)
-	w.camera.btn.SetSensitive(free || view.wanted()) // off works at any time
+	w.camera.btn.SetSensitive((free || view.wanted()) && !c.Sharing) // off works at any time
 	w.camera.set(view.wanted(), view.button())
 	setClass(&w.camera.btn.Widget, "on", view.wanted())
-	if callVoiceChat(c) {
+	if callVoiceChat(c) || callByLink(c) { // the others go on
 		w.hangUp.SetLabel(i18n.T("Leave"))
 	} else {
 		w.hangUp.SetLabel(i18n.T("Hang up"))
@@ -281,7 +282,8 @@ func (w *callWindow) showControls(c model.Call) {
 	case c.Muted:
 		mic = i18n.T("You're muted")
 	}
-	own := joinNonEmpty(" · ", mic, view.text())
+	screen, _ := callScreenText(w.h, c)
+	own := joinNonEmpty(" · ", mic, screen, view.text())
 	w.own.SetText(own)
 	w.own.SetVisible(own != "")
 	w.showStatus()
@@ -325,6 +327,17 @@ func (w *callWindow) run() {
 	keep(&w.tick, seen && w.active(), time.Second, w.showStatus)
 	live := slices.ContainsFunc(w.tiles, func(t *callWindowTile) bool { return t.live })
 	keep(&w.videoTick, seen && live, callVideoPoll, w.poll)
+	if o := w.ctl.overlay; o != nil {
+		o.voices.update()
+	}
+}
+
+// markSpeaking rings those of ids who are shown. Of a call between two it only
+// matters that somebody speaks: we are not among them.
+func (w *callWindow) markSpeaking(ids []string) {
+	for _, t := range w.tiles {
+		t.voice.speaks(slices.Contains(ids, t.id) || t.peer && len(ids) > 0)
+	}
 }
 
 // poll shows the newest pictures.
@@ -359,7 +372,8 @@ func (w *callWindow) frame(id string) (model.VideoFrame, uint64) {
 func callWindowPeople(prev []string, c model.Call, name string) ([]model.CallPerson, int) {
 	if c.Group == nil {
 		jid := cmp.Or(c.PeerJID, c.ChatJID)
-		return []model.CallPerson{{ID: jid, JID: jid, Name: name, Video: c.VideoActive, VideoError: c.VideoError}}, 0
+		return []model.CallPerson{{ID: jid, JID: jid, Name: name, State: model.CallPersonJoined, Muted: c.PeerMuted,
+			Video: c.VideoActive, VideoError: c.VideoError}}, 0
 	}
 	var in []model.CallPerson
 	for _, p := range callPeopleSorted(c.Group) {
@@ -402,11 +416,22 @@ func callWindowPeople(prev []string, c model.Call, name string) ([]model.CallPer
 // callPersonLive reports whether p's pictures can be shown.
 func callPersonLive(p model.CallPerson) bool { return p.Video && !p.VideoError && !p.VideoWaits }
 
+// oldPicture is the number of a picture of the other side in a call between two
+// that must not be shown any more, 0 for none: their camera was off since.
+func (w *callWindow) oldPicture() uint64 {
+	if len(w.tiles) == 1 && w.tiles[0].peer && !w.tiles[0].pic.Visible() {
+		return w.tiles[0].seq
+	}
+	return 0
+}
+
 // showPeople has a tile for each of people, in this order: those that stay
 // come first, in the order they have.
 func (w *callWindow) showPeople(people []model.CallPerson) {
+	peer := w.call.Group == nil
 	w.tiles = slices.DeleteFunc(w.tiles, func(t *callWindowTile) bool {
-		gone := !slices.ContainsFunc(people, func(p model.CallPerson) bool { return p.ID == t.id })
+		// The pictures of a group are counted anew.
+		gone := t.peer != peer || !slices.ContainsFunc(people, func(p model.CallPerson) bool { return p.ID == t.id })
 		if gone {
 			w.grid.Remove(t.root)
 			w.grid.Remove(t.under)
@@ -418,7 +443,10 @@ func (w *callWindow) showPeople(people []model.CallPerson) {
 	for i, p := range people {
 		if i == len(w.tiles) {
 			t := newCallWindowTile(w.h, p.ID)
-			t.peer = w.call.Group == nil
+			t.peer = peer
+			if o := w.ctl.overlay; peer && o != nil && o.call.ID == w.call.ID && !o.hasFrame {
+				t.seq = o.frameSeq // the card knows which is old
+			}
 			w.tiles = append(w.tiles, t)
 			w.grid.Append(t.root)
 			w.grid.Append(t.under)
@@ -455,8 +483,9 @@ func (t *callWindowTile) bind(p model.CallPerson) {
 		t.since = callNow()
 	}
 	if !live {
-		// The last picture must not stand there like a live one.
-		t.seq, t.late = 0, false
+		// The last picture must not stand there like a live one, nor come back
+		// (its number is kept).
+		t.late = false
 		t.pic.SetVisible(false)
 		t.pic.SetPaintable(nil)
 		setCallGridShape(t.root, 0, 0)

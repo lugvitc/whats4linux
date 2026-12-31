@@ -1349,6 +1349,7 @@ func init() {
 		"You pinned a message":                                                             "Du har fäst ett meddelande",
 		"You weren't let into the call":                                                    "Du blev inte insläppt i samtalet",
 		"You're not in any communities yet.":                                               "Du är inte med i några gemenskaper ännu.",
+		"You're muted":                                                                    "Din mikrofon är avstängd",
 		"You're offline":                                                                   "Du är offline",
 		"You're offline — try again when connected":                                        "Du är offline – försök igen när du är ansluten",
 		"Your camera is off. You can turn it on.":                                          "Din kamera är avstängd. Du kan slå på den.",

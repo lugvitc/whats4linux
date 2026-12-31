@@ -91,6 +91,9 @@ func (d *newCallLinkDialog) build() gtk.Widgetter {
 		d.h.Toast(i18n.T("Link copied"))
 	}))
 	made.Append(communityShortcut(i18n.T("Join call"), iconChatPhone, false, func() {
+		if !callCanStart(d.h) {
+			return // the link is only here
+		}
 		d.modal.close()
 		openCallLink(d.h, d.link.Text())
 	}))

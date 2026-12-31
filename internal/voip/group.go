@@ -477,6 +477,7 @@ type Notice struct {
 	VoiceChat bool
 	At        time.Time // when it began, by the server's clock
 	Over      bool      // a call that was reported before is over
+	Left      bool      // a voice chat that goes on, but without us from now on
 }
 
 // heardCall is a group call that this device was told about.

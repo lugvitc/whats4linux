@@ -48,7 +48,7 @@ func TestNextCallerRingsWhenOneGivesUp(t *testing.T) {
 		w.ring("A")
 		b := w.ring("B")
 		// Setting A aside takes as long as closing its camera.
-		cam := &cameraRun{released: make(chan struct{}), stop: func(error) {}}
+		cam := &cameraRun{ctx: t.Context(), released: make(chan struct{}), stop: func(error) {}}
 		w.Manager.mu.Lock()
 		w.camera = cam
 		w.Manager.mu.Unlock()

@@ -159,7 +159,7 @@ func (b *callTestBackend) SetCallCamera(id string, on bool) error {
 	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
-		b.cur.CameraOn, b.cur.CameraError = on, false
+		b.cur.CameraOn, b.cur.CameraError, b.cur.CameraStarting = on, false, false
 		c := b.cur
 		b.cmu.Unlock()
 		b.events <- model.Event{Type: model.EventCall, Call: &c}

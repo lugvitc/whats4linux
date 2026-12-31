@@ -339,6 +339,10 @@ type Call struct {
 	MicError    bool   // no microphone could be opened: nobody hears us
 	EndReason   string // CallEnd...: why the call is over, if there is more to say than that
 
+	// CameraStarting: our camera will be on in a moment. After our screen was
+	// shared in its place it comes on again by itself.
+	CameraStarting bool
+
 	Quality      string       // CallQuality...: how well we receive the others
 	PeerMuted    bool         // in a call between two; else CallPerson.Muted
 	PeerOnHold   bool         // in a call between two: they put it on hold

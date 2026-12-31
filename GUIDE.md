@@ -360,19 +360,24 @@ heard. When the headset you chose is unplugged, the call goes on with the
 system's microphone and speaker. Choose the headset again once it is back.
 
 The card also says when the connection is weak, when no sound arrives, and who
-is muted or has put the call on hold. If you miss a call, a notification offers
-to call back.
+is muted or has put the call on hold. If you miss a call, a notification tells
+you. One from a single person offers to call back.
 
-When somebody calls during a call, they are shown above it and hear it ring as
-usual. **End call & answer** takes their call, **Decline** turns it down.
-Otherwise it keeps ringing, here and on your phone.
+When somebody calls you during a call, they are shown above it and hear it ring
+as usual. **End call & answer** takes their call, **Decline** turns it down.
+Otherwise it keeps ringing, here and on your phone. In a group call the button
+says **Leave & answer**, because the others go on without you. If the first call
+only rings too, it says **Answer**, and the first call keeps ringing.
+
+A group call that comes in during a call does not ring here. A notification
+says **Answer on your phone**.
 
 Whats4Linux takes the sound of your speakers out of what the microphone hears.
 Start it with `W4L_ECHO_CANCEL=0` if your sound server does that already.
 
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
-picks another camera.
+picks another camera. It is then the only one: the card has no list of cameras.
 
 ### Sharing your screen
 
@@ -398,6 +403,11 @@ Press **Voice chat** in the header of a group to start one. Nobody's phone
 rings: the members see it in the group and join when they like. The card says
 how many are in it. It stays open for an hour while you are alone.
 
+When you leave and others are still in it, it goes on. The bar in the group's
+chat brings you back, and so does **Voice chat** in the header. The bar goes
+away when the voice chat is over. WhatsApp does not always tell: then it goes
+away after an hour, or when you press **Join**.
+
 When somebody else starts a voice chat, you get a notification without a
 ringtone, or none in a muted group, and a bar in the group's chat. Press
 **Join** on either of them. If WhatsApp does not let you in from here, the app
@@ -413,8 +423,8 @@ who is calling.
 
 During the call the card shows up to four people's pictures. The line below
 them says who is in the call; click it to see everybody and who is still being
-rung. If nobody else is left in a call you placed or joined, it ends after a
-minute.
+rung. If nobody else is left in a group call you placed or joined, it ends after
+a minute. A voice chat and a call with a link stay open for an hour.
 
 WhatsApp may let only your phone answer a group call. The app then says
 **Answer on your phone** and does not ring. Otherwise your phone rings along

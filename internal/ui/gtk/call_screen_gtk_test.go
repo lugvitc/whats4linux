@@ -137,6 +137,56 @@ func TestCallScreenButton(t *testing.T) {
 	)...)
 }
 
+// The camera that our screen took the place of comes on again by itself. The
+// card says so before it is on, and one click calls it off.
+func TestCallCameraAfterScreen(t *testing.T) {
+	b, said, _ := screenSetup(t)
+	video := func(mod func(*model.Call)) model.Call {
+		return screenCall(func(c *model.Call) {
+			c.Video = true
+			if mod != nil {
+				mod(c)
+			}
+		})
+	}
+	back := video(func(c *model.Call) { c.CameraStarting = true })
+	click := func(u *ui) {
+		callCtlOf(u.c.host()).cam.clicked = time.Time{}
+		callTestOverlay(u).camera.btn.Emit("clicked")
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		camDo("camera on", func(u *ui) { b.emit(video(func(c *model.Call) { c.CameraOn = true })) }),
+		camWait("on", camLiveCard),
+		camDo("share", func(u *ui) { b.emit(video(sharing)) }),
+		screenWait("shared", screenShared),
+		camDo("over", func(u *ui) { b.emit(back) }),
+		camWait("it comes back", camStarting),
+		camDo("marked and read out", func(u *ui) {
+			if !callTestOverlay(u).cameraLine.root.HasCSSClass("live") || !slices.Contains(*said, "Turning your camera on…") {
+				failf("said %q", *said)
+			}
+			if ops := camOps(b.callTestBackend); len(ops) != 0 {
+				failf("the UI turned it on: %q", ops)
+			}
+			b.emit(video(func(c *model.Call) { c.CameraOn = true }))
+		}),
+		camWait("on again", camLiveCard),
+		camDo("once more", func(u *ui) { b.emit(back) }),
+		camWait("it comes back again", camStarting),
+		camDo("no, thanks", click),
+		camWait("called off", camOffCard),
+		camDo("asked once", func(u *ui) {
+			if ops := camOps(b.callTestBackend); !slices.Equal(ops, []string{"camera:false"}) {
+				failf("requests %q", ops)
+			}
+			b.emit(video(nil))
+		}),
+		sbStepPainted(3),
+		camWait("off", camOffCard),
+	)...)
+}
+
 func TestCallScreenOffered(t *testing.T) {
 	group := func(video bool) func(*model.Call) {
 		return func(c *model.Call) { c.Video, c.Group = video, &model.CallGroup{JID: "1@g.us"} }

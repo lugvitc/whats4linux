@@ -1,7 +1,8 @@
 package gtkui
 
 // How the call is going, on the call card: a line when we receive the others
-// badly, an icon beside whoever is muted, and a ring around whoever speaks.
+// badly, an icon beside whoever is muted, and a ring around whoever speaks, also
+// in the call's own window.
 
 import (
 	"slices"
@@ -100,8 +101,8 @@ func (p *callPeople) markSpeaking(ids []string) {
 	}
 }
 
-// callVoices follows who speaks for one card, while it can be seen. Main thread
-// only.
+// callVoices follows who speaks for one card and the window of its call, while
+// either can be seen. Main thread only.
 type callVoices struct {
 	o        *callOverlay
 	card     *callVoice // the card's own avatar and name: the other side, or a group
@@ -133,11 +134,20 @@ func (s *callVoices) apply() {
 	s.update()
 }
 
+// seen reports whether the user can see who speaks: on the card or in the
+// call's own window.
+func (s *callVoices) seen() bool {
+	o := s.o
+	if w := o.ctl.win; w != nil && w.seen() {
+		return true
+	}
+	return o.root.Mapped() && !pageCovers(o.h, o.root) && !windowSuspended(o.h)
+}
+
 // update asks who speaks while that shows.
 func (s *callVoices) update() {
 	o := s.o
-	if o.call.State != model.CallStateActive || callSpeakerOf(o.h) == nil || !o.root.Mapped() ||
-		pageCovers(o.h, o.root) || windowSuspended(o.h) {
+	if o.call.State != model.CallStateActive || callSpeakerOf(o.h) == nil || !s.seen() {
 		s.stop()
 		return
 	}
@@ -156,6 +166,9 @@ func (s *callVoices) show(ids []string) {
 	s.speaking = ids
 	s.card.speaks(len(ids) > 0)
 	s.o.people.markSpeaking(ids)
+	if w := s.o.ctl.win; w != nil {
+		w.markSpeaking(ids)
+	}
 }
 
 func (s *callVoices) stop() {

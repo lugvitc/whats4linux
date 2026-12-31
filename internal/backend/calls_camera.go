@@ -54,7 +54,8 @@ func (b *Backend) CallCamera() string {
 
 // SetCallCameraDevice chooses the camera (an ID from ListCameras, or "" for
 // the first one; anything else matches model.ErrInvalid) for this call and all
-// later ones, and saves the choice. A camera that is on is switched; if the new
+// later ones, and saves the choice. While W4L_CAMERA_DEVICE names the camera
+// nothing can be chosen (model.ErrNotAllowed). A camera that is on is switched; if the new
 // one does not work, Call.CameraError says so. Works before login. Performs
 // disk and device I/O; never call it on the GTK main thread.
 func (b *Backend) SetCallCameraDevice(id string) error {
@@ -63,6 +64,9 @@ func (b *Backend) SetCallCameraDevice(id string) error {
 		return opErr
 	}
 	defer done()
+	if voip.CameraFixed() {
+		return fmt.Errorf("backend: W4L_CAMERA_DEVICE names the camera: %w", model.ErrNotAllowed)
+	}
 	if id != "" {
 		list, err := listCameras(ctx)
 		if err != nil {

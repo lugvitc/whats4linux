@@ -266,6 +266,67 @@ func TestCatalogLint(t *testing.T) {
 	t.Logf("%d literal msgids in %v; languages: %d", len(msgids), lintDirs, len(catalogs)+1)
 }
 
+// untranslated lists the msgids of f that the catalog lacks (those of i18n.N as
+// "one / other").
+func (s lintSource) untranslated(f *ast.File, catalog map[string]string) []string {
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		_, nids := i18nCall(call)
+		if nids == 0 || len(call.Args) < nids {
+			return true
+		}
+		var ids []string
+		for _, a := range call.Args[:nids] {
+			id, ok := s.constString(a)
+			if !ok {
+				return true
+			}
+			ids = append(ids, id)
+		}
+		if catalog[strings.Join(ids, pluralSep)] == "" {
+			out = append(out, strings.Join(ids, " / "))
+		}
+		return true
+	})
+	return out
+}
+
+// Everything that the calls say is translated. Other parts of the UI may have
+// texts that nobody has translated yet: TestCatalogLint counts those.
+func TestCallTextsAreTranslated(t *testing.T) {
+	src := parseLintDir(t, "../ui/gtk")
+	mu.Lock()
+	catalogs := map[string]map[string]string{}
+	for tag, l := range langs {
+		if l != english {
+			catalogs[tag] = l.catalog
+		}
+	}
+	mu.Unlock()
+	if len(catalogs) == 0 {
+		t.Fatal("no languages")
+	}
+	files := 0
+	for p, f := range src.files {
+		if !strings.HasPrefix(filepath.Base(p), "call") {
+			continue
+		}
+		files++
+		for tag, cat := range catalogs {
+			for _, id := range src.untranslated(f, cat) {
+				t.Errorf("%s: no %q text for %q", filepath.Base(p), tag, id)
+			}
+		}
+	}
+	if files == 0 {
+		t.Fatal("no call files")
+	}
+}
+
 // TestCatalogLintRules checks the lint itself on synthetic source.
 func TestCatalogLintRules(t *testing.T) {
 	dir := t.TempDir()
@@ -317,6 +378,14 @@ func f(it item, s string, err error) {
 	}
 	if s.consts["b"] != "A B" {
 		t.Fatalf("consts %v", s.consts)
+	}
+
+	some := map[string]string{"ok": "x", "A": "", "p": "y", "one\x00many": "z"}
+	if got := s.untranslated(s.files[filepath.Join(dir, "app.go")], some); !slices.Equal(got, []string{"A", "A B!", "%d x"}) {
+		t.Fatalf("untranslated %q", got)
+	}
+	if got := s.untranslated(s.files[filepath.Join(dir, "app.go")], nil); !slices.Contains(got, "one / many") {
+		t.Fatalf("untranslated %q", got)
 	}
 
 	used := map[string]bool{}

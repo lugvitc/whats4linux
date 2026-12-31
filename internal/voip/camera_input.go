@@ -16,6 +16,12 @@ import (
 // input elsewhere.
 const cameraDeviceEnv = "W4L_CAMERA_DEVICE"
 
+func cameraFromEnv() string { return strings.TrimSpace(os.Getenv(cameraDeviceEnv)) }
+
+// CameraFixed reports whether that variable names the camera, so that there is
+// none to choose.
+func CameraFixed() bool { return cameraFromEnv() != "" }
+
 // cameraInput builds the ffmpeg input arguments that read the camera with id,
 // the first one if that is not there. It does not open the camera.
 func cameraInput(ctx context.Context, id string) ([]string, error) {
@@ -23,7 +29,7 @@ func cameraInput(ctx context.Context, id string) ([]string, error) {
 }
 
 func cameraInputOn(ctx context.Context, goos, id string) ([]string, error) {
-	device := strings.TrimSpace(os.Getenv(cameraDeviceEnv))
+	device := cameraFromEnv()
 	if device == "" {
 		list, err := listCameras(ctx, goos)
 		if err != nil {

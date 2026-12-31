@@ -67,6 +67,40 @@ func (m *Manager) rememberVoiceChat(call *meowcaller.Call, group string) {
 	m.addHeardLocked(&heardCall{id: call.ID(), group: group, engaged: true, Notice: Notice{CallID: call.ID(), GroupJID: group, VoiceChat: true}})
 }
 
+// leftVoiceChatLocked: the current call is over for us. If it is a group's voice
+// chat with others in it, it goes on, and the user is told that they can go
+// back. The server does not say any more who is in it, and not every time that
+// it is over: JoinVoiceChat finds out. With nobody left in it, it is over.
+func (m *Manager) leftVoiceChatLocked() {
+	g := m.group
+	if g == nil || !g.voiceChat || g.jid == "" || m.media != m.call {
+		return
+	}
+	c := m.heardLocked(m.call.ID())
+	switch {
+	case c == nil || c.ended:
+		return
+	case g.aloneLocked():
+		if len(g.people) > 0 { // else we do not know who is in it
+			go m.noteEnd(c.id, c.At)
+		}
+		return
+	}
+	c.told = true // noteEnd tells of the end
+	n := c.Notice
+	n.Left = true
+	go func() {
+		m.noticeMu.Lock()
+		defer m.noticeMu.Unlock()
+		m.mu.Lock()
+		fn, over := m.onNotice, c.ended
+		m.mu.Unlock()
+		if fn != nil && !over {
+			fn(n)
+		}
+	}()
+}
+
 // noteEndReason keeps why call ended for the user, if there is more to say than
 // that it did.
 func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {

@@ -44,8 +44,11 @@ func TestFakeScreenTakesTheCamerasPlace(t *testing.T) {
 		t.Errorf("camera: %v", err)
 	}
 	b.SimulateScreenEnded()
-	if c := callUntil(t, b, func(c model.Call) bool { return !c.Sharing }); !c.CameraOn {
-		t.Error("the camera did not come back")
+	if c := callUntil(t, b, func(c model.Call) bool { return !c.Sharing }); c.CameraOn || !c.CameraStarting {
+		t.Errorf("not shared any more: on %v, starting %v", c.CameraOn, c.CameraStarting)
+	}
+	if c := callUntil(t, b, func(c model.Call) bool { return c.CameraOn }); c.CameraStarting {
+		t.Error("the camera is on and starting")
 	}
 	b.SimulateScreenEnded() // nothing to end
 
