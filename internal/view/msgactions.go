@@ -115,7 +115,11 @@ func PinNoticeText(m model.Message, self bool, name string) string {
 	if n == "" {
 		return "Someone pinned a message"
 	}
-	n = isolateName(n)
+	// Isolation strips bidi controls; a name made only of them collapses to
+	// empty and must fall back to the generic label.
+	if n = isolateName(n); n == "" {
+		return "Someone pinned a message"
+	}
 	return n + " pinned a message"
 }
 
