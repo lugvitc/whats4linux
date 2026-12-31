@@ -213,7 +213,8 @@ func (m *Manager) AnswerSecond(id string) error {
 
 // setAside ends the ringing of call here without a word to the caller, whom the
 // user can still answer on the phone. It reports false when call does more than
-// ring, and so has to be hung up.
+// ring, and so has to be hung up. One that we forgot meanwhile is not: it may
+// still ring on the phone.
 func (m *Manager) setAside(call *meowcaller.Call) bool {
 	m.mu.Lock()
 	if m.group != nil || m.left { // only a call between two waits, and none after Leave
@@ -221,8 +222,8 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 		return m.leaveRinging(call)
 	}
 	if !m.ringsLocked(call) {
-		m.mu.Unlock()
-		return false
+		defer m.mu.Unlock()
+		return m.call != call
 	}
 	w := &waitingCall{call: call, record: m.record, peer: m.peer, video: m.video,
 		muted: m.muted, cameraChosen: m.cameraChosen, videoActive: m.videoActive}
