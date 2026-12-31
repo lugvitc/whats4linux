@@ -253,19 +253,23 @@ func (t *bizToolsTab) selectItem(it bizToolEntry) {
 	showBizPage(t.h, it.pageID)
 }
 
-// newBizIconBox returns a box with its icon centered both horizontally and
-// vertically (GTK4 boxes align a single non-expanding child to start).
+// newBizIconBox returns a fixed-size box with its icon dead-centered without
+// propagating hexpand/vexpand to parent rows or columns.
 func newBizIconBox(boxClass string, icon iconDef, size int, iconClass string) *gtk.Box {
 	wrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	wrap.AddCSSClass(boxClass)
 	wrap.SetHAlign(gtk.AlignCenter)
 	wrap.SetVAlign(gtk.AlignCenter)
+	wrap.SetHExpand(false)
+	wrap.SetVExpand(false)
+	cb := gtk.NewCenterBox()
+	cb.SetHExpand(true)
+	cb.SetVExpand(true)
 	ic := newIcon(icon, size, iconClass)
 	ic.SetHAlign(gtk.AlignCenter)
 	ic.SetVAlign(gtk.AlignCenter)
-	ic.SetHExpand(true)
-	ic.SetVExpand(true)
-	wrap.Append(ic)
+	cb.SetCenterWidget(ic)
+	wrap.Append(cb)
 	return wrap
 }
 
