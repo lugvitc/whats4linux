@@ -350,9 +350,25 @@ and your camera stays off until you turn it on. While it is on, the card says
 **Your camera is on**, also above Settings and other full pages.
 **Turn camera off** or hanging up releases the camera.
 
+The list under the card's arrow also has your cameras if there is more than
+one. **Open in window** shows the pictures of a video call in a window of their
+own, which can fill the screen.
+
 If no microphone works, the call goes on: you hear the others, and the card
 says that they can't hear you. Plug one in and choose it from the list to be
-heard.
+heard. When the headset you chose is unplugged, the call goes on with the
+system's microphone and speaker. Choose the headset again once it is back.
+
+The card also says when the connection is weak, when no sound arrives, and who
+is muted or has put the call on hold. If you miss a call, a notification offers
+to call back.
+
+When somebody calls during a call, they are shown above it and hear it ring as
+usual. **End call & answer** takes their call, **Decline** turns it down.
+Otherwise it keeps ringing, here and on your phone.
+
+Whats4Linux takes the sound of your speakers out of what the microphone hears.
+Start it with `W4L_ECHO_CANCEL=0` if your sound server does that already.
 
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
@@ -383,12 +399,10 @@ rings: the members see it in the group and join when they like. The card says
 how many are in it. It stays open for an hour while you are alone.
 
 When somebody else starts a voice chat, you get a notification without a
-ringtone, or none in a muted group. Join it on your phone: as far as we know,
-WhatsApp lets linked devices like this app join only when somebody in the
-voice chat invites them. The card then shows a **Join** button.
-
-WhatsApp refuses to start a voice chat in a large group from here. The app
-says so. Start it on your phone, or call some of the members instead (below).
+ringtone, or none in a muted group, and a bar in the group's chat. Press
+**Join** on either of them. If WhatsApp does not let you in from here, the app
+says so: join on your phone then, or ask somebody in the voice chat to invite
+you.
 
 ### Group calls
 
@@ -406,7 +420,21 @@ WhatsApp may let only your phone answer a group call. The app then says
 **Answer on your phone** and does not ring. Otherwise your phone rings along
 until you answer or decline here.
 
-You cannot add people to a running call, or join one that you missed.
+**Add people** on the card brings more people into a running call, also into
+one between two. **Ring again** in the list of people calls somebody who did
+not come. In a group call you can raise your hand, and in every call send a
+reaction that the others see for a moment.
+
+### Call links
+
+Choose **Calls → New call link** for a link with which anybody can join a call.
+Send it in a chat or copy it. Click a call link in a message, or **Join call**,
+to see whose it is before you join. You choose whether your camera goes on.
+
+Somebody in the call may have to let you in first: the card says
+**Waiting to be let in**, and your microphone stays closed until then. If
+others ask to join your call, the card shows who they are with **Let in** and
+**Decline**.
 
 ### Reply to part of a message
 
