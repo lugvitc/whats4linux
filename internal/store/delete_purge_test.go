@@ -26,17 +26,8 @@ func TestMarkDeletedPurgesWAL(t *testing.T) {
 		t.Fatalf("MarkDeleted: %v", err)
 	}
 
-	// MarkDeleted already checkpoints; run one more TRUNCATE and require it
-	// to succeed without a busy condition.
-	var busy, logFrames, checkpointed int
-	if err := s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).
-		Scan(&busy, &logFrames, &checkpointed); err != nil {
-		t.Fatalf("checkpoint: %v", err)
-	}
-	if busy != 0 {
-		t.Fatalf("checkpoint busy=%d, want 0", busy)
-	}
-
+	// Verify MarkDeleted itself checkpointed and purged the WAL without
+	// running a second manual checkpoint here.
 	wal, err := os.ReadFile(dbPath + "-wal")
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatalf("read wal: %v", err)
