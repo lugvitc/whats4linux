@@ -99,3 +99,20 @@ func TestJoinVoiceChatRefusals(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A group has one voice chat at a time: a new one takes the place of the old.
+func TestJoinVoiceChatAfterAnother(t *testing.T) {
+	for range 8 { // it was up to the order of a map
+		b := newMB(t, "m6")
+		old, id := voiceChatOfOthers(t, b, GroupChatID), voiceChatOfOthers(t, b, GroupChatID)
+		if err := b.JoinVoiceChat(t.Context(), GroupChatID, old); !errors.Is(err, model.ErrVoiceChatOver) {
+			t.Fatalf("the old one: %v", err)
+		}
+		if err := b.JoinVoiceChat(t.Context(), GroupChatID, id); err != nil {
+			t.Fatal(err)
+		}
+		if c := b.CurrentCall(); c.ID != id {
+			t.Fatalf("in %s, not %s", c.ID, id)
+		}
+	}
+}

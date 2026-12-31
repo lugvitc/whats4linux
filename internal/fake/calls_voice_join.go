@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -74,13 +75,14 @@ func (b *Backend) voiceChatOfLocked(group, caller string) {
 	b.setPersonLocked(0, func(p *model.CallPerson) { p.State = model.CallPersonJoined })
 }
 
-// noteVoiceChatLocked keeps the voice chat n as one to join, or ends it, for us
-// too. Caller holds b.mu.
+// noteVoiceChatLocked keeps the voice chat n as the one to join in its group, or
+// ends it, for us too. Caller holds b.mu.
 func (b *Backend) noteVoiceChatLocked(n model.CallNotice, caller string) {
 	if !n.Over {
 		if b.group.open == nil {
 			b.group.open = map[string]openVoiceChat{}
 		}
+		maps.DeleteFunc(b.group.open, func(_ string, v openVoiceChat) bool { return v.group == n.ChatJID })
 		b.group.open[n.CallID] = openVoiceChat{group: n.ChatJID, caller: caller}
 		return
 	}
