@@ -27,7 +27,7 @@ const (
 )
 
 // deviceReleaseMax: some drivers hang when a device that is gone is closed.
-var deviceReleaseMax = 2 * time.Second
+const deviceReleaseMax = 2 * time.Second
 
 // heartbeat counts the callbacks of a device.
 type heartbeat struct {

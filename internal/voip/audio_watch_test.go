@@ -164,6 +164,11 @@ func soundTest(t *testing.T, f func(t *testing.T, s *soundTestServer, m *Manager
 		if i := m.Info(); i.InputID != "-usb" || i.OutputID != "-usb" || i.InputLost || i.OutputLost || i.SpeakerError || i.MicError {
 			t.Errorf("the next call would begin with %+v", i)
 		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.inputLost || m.outputLost || m.micFailed || m.speakerFailed || m.audioOver != nil {
+			t.Error("the state of the devices outlives the call")
+		}
 	})
 }
 
@@ -356,6 +361,17 @@ func TestDeviceNeverRuns(t *testing.T) {
 		soundTestWant(t, m, "it does not run either", "", false, true, "", false, true)
 		if s.inUse(t, true) != nil || s.inUse(t, false) != nil {
 			t.Error("open, although it gives nothing: the player waits for the microphone")
+		}
+		// Trying again and again must not look like success.
+		s.forget()
+		time.Sleep(30 * time.Second)
+		if n := len(s.ids(true)); n < 5 {
+			t.Errorf("tried %d microphones", n)
+		}
+		for _, i := range s.told() {
+			if !i.MicError || !i.SpeakerError {
+				t.Errorf("told %+v", i)
+			}
 		}
 		s.set(s.mute, "mic-usb", false)
 		s.set(s.mute, "spk", false)

@@ -103,6 +103,27 @@ func TestCallTakesOutTheEcho(t *testing.T) {
 	}
 }
 
+// Another device sounds different: what was learned about the one before would
+// add an echo instead of taking one out.
+func TestNewDeviceIsLearnedAnew(t *testing.T) {
+	m, call, _ := voipTestRinging(t)
+	d := echoTestNew()
+	m.cancelEcho(call, d.mic)
+	m.cancelEcho(call, d.speaker)
+	d.run(t, 60, 0)
+	lowered := func() float64 {
+		heard, sent := d.run(t, 3, 0)
+		return 10 * math.Log10(echoTestPower(heard)/echoTestPower(sent))
+	}
+	if db := lowered(); db < 25 {
+		t.Fatalf("the echo is lowered by %.1f dB", db)
+	}
+	m.cancelEcho(call, d.speaker)
+	if db := lowered(); db > 20 {
+		t.Errorf("the echo is lowered by %.1f dB at once: nothing was forgotten", db)
+	}
+}
+
 // The canceller holds the last 10 ms back: they were said while muted.
 func TestUnmuteSendsNothingFromBefore(t *testing.T) {
 	d := echoTestNew()
