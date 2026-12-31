@@ -335,6 +335,7 @@ type ui struct {
 	toastRise  func() // replays the toast's rise (css/base.css)
 	toastTimer coreglib.SourceHandle
 	focus      latest            // SetWindowFocused calls
+	visible    latest            // SetWindowVisible calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
 	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
 
@@ -420,6 +421,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.installActions(app)
 	u.installNotificationActions(app)
 	u.trackFocus()
+	u.trackVisible()
 	u.window.ConnectCloseRequest(u.closeRequested)
 
 	if opts.Screenshot != "" {
@@ -472,6 +474,7 @@ func (u *ui) applyPrefs(s model.Settings) {
 type windowHost interface {
 	SetWindowHandler(func(model.WindowCommand))
 	StartTray(env []string) error // env: the helper's environment (nil = ours)
+	SetWindowVisible(visible bool)
 }
 
 // startTray routes the tray's show/hide/quit to the window and starts the
@@ -547,6 +550,19 @@ func (u *ui) trackFocus() {
 		active := u.window.IsActive()
 		u.focus.run(func() { f.SetWindowFocused(active) })
 		u.focusChanged(active)
+	})
+}
+
+// trackVisible reports to the tray whether the window is shown, off the main
+// thread (newest wins): its menu offers Open or Hide.
+func (u *ui) trackVisible() {
+	h, ok := u.b.(windowHost)
+	if !ok {
+		return
+	}
+	u.window.NotifyProperty("visible", func() {
+		visible := u.window.Visible()
+		u.visible.run(func() { h.SetWindowVisible(visible) })
 	})
 }
 

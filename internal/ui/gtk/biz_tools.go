@@ -211,11 +211,7 @@ func (t *bizToolsTab) newToolRow(it bizToolEntry) *gtk.Button {
 	row := gtk.NewBox(gtk.OrientationHorizontal, 14)
 	row.AddCSSClass("biz-tools-row-inner")
 
-	iconWrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
-	iconWrap.AddCSSClass("biz-tools-row-icon")
-	iconWrap.SetHAlign(gtk.AlignCenter)
-	iconWrap.SetVAlign(gtk.AlignCenter)
-	iconWrap.Append(newIcon(it.icon, 22, ""))
+	iconWrap := newBizIconBox("biz-tools-row-icon", it.icon, 22, "")
 	row.Append(iconWrap)
 
 	text := gtk.NewBox(gtk.OrientationVertical, 2)
@@ -255,6 +251,26 @@ func (t *bizToolsTab) selectItem(it bizToolEntry) {
 		return
 	}
 	showBizPage(t.h, it.pageID)
+}
+
+// newBizIconBox returns a fixed-size box with its icon dead-centered without
+// propagating hexpand/vexpand to parent rows or columns.
+func newBizIconBox(boxClass string, icon iconDef, size int, iconClass string) *gtk.Box {
+	wrap := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	wrap.AddCSSClass(boxClass)
+	wrap.SetHAlign(gtk.AlignCenter)
+	wrap.SetVAlign(gtk.AlignCenter)
+	wrap.SetHExpand(false)
+	wrap.SetVExpand(false)
+	cb := gtk.NewCenterBox()
+	cb.SetHExpand(true)
+	cb.SetVExpand(true)
+	ic := newIcon(icon, size, iconClass)
+	ic.SetHAlign(gtk.AlignCenter)
+	ic.SetVAlign(gtk.AlignCenter)
+	cb.SetCenterWidget(ic)
+	wrap.Append(cb)
+	return wrap
 }
 
 func (t *bizToolsTab) highlight(id string) {

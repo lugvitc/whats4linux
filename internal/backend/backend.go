@@ -67,7 +67,11 @@ type Backend struct {
 	contacts   contactSource            // test override of the client's contact store
 	tray       traySocket
 	window     atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
-	notify     func(model.Event)                         // delivers EventNotify (publish; tests record)
+
+	windowVisible atomic.Bool // the main window is shown (SetWindowVisible)
+	windowStateMu sync.Mutex  // orders the window states sent to the tray
+
+	notify func(model.Event) // delivers EventNotify (publish; tests record)
 
 	handlerID uint32
 	hasClient bool

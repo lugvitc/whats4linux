@@ -152,7 +152,7 @@ func detailsHeight(items []reactorItem, maxH int) int {
 			return maxH
 		}
 	}
-	return min(maxH, max(h, detailsHeaderHeight+detailsListPadding+150))
+	return min(maxH, h)
 }
 
 // detailsPosition puts the list under the pill (React: anchor.bottom +
@@ -352,7 +352,6 @@ func newReactionDetails(h *Host, chat model.Chat, m model.Message) *reactionDeta
 	d.scroll = gtk.NewScrolledWindow()
 	d.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	d.scroll.SetPropagateNaturalHeight(true)
-	d.scroll.SetMinContentHeight(150)
 	d.scroll.SetChild(d.list)
 
 	d.root = gtk.NewBox(gtk.OrientationVertical, 0)
@@ -381,9 +380,8 @@ func (d *reactionDetails) place() {
 			pos, room = detailsPosition(int(b.Y()), int(b.Height()), winH, detailsHeight(d.items, maxH))
 		}
 	}
-	cap := detailsListCap(maxH, room)
-	d.scroll.SetMinContentHeight(min(150, cap))
-	d.scroll.SetMaxContentHeight(cap)
+	// No minimum: under one reactor it would show as a blank row.
+	d.scroll.SetMaxContentHeight(detailsListCap(maxH, room))
 	d.pop.SetPosition(pos)
 }
 

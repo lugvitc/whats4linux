@@ -107,7 +107,7 @@ button.biz-tools-row.selected .biz-tools-row-icon {
 }
 
 .dark button.biz-tools-row.selected .biz-tools-row-icon {
-  color: @action;
+  color: var(--accent);
 }
 
 .biz-tools-row-title {
