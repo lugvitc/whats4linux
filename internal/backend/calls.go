@@ -172,7 +172,7 @@ func (b *Backend) callFrom(info voip.Info) model.Call {
 	c := model.Call{ID: info.ID, PeerJID: info.Peer, ChatJID: info.ChatJID, Direction: info.Direction,
 		State: info.State, InputID: info.InputID, OutputID: info.OutputID,
 		Video: info.Video, VideoActive: info.VideoActive, Muted: info.Muted,
-		CameraOn: info.CameraOn, CameraError: info.CameraError, VideoError: info.VideoError,
+		CameraOn: info.CameraOn, CameraStarting: info.CameraStarting, CameraError: info.CameraError, VideoError: info.VideoError,
 		MicError: info.MicError, SpeakerError: info.SpeakerError, InputLost: info.InputLost, OutputLost: info.OutputLost,
 		EndReason: b.callEndReason(info), Quality: info.Quality, PeerMuted: info.PeerMuted, PeerOnHold: info.PeerOnHold, HandRaised: info.HandRaised}
 	if info.Second != nil {

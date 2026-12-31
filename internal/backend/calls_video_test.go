@@ -51,9 +51,9 @@ func TestCallFromVideoAndMute(t *testing.T) {
 	b, _ := newTestBackend(t)
 	c := b.callFrom(voip.Info{
 		ID: "c1", Peer: dm, ChatJID: dm, Direction: model.CallIncoming, State: model.CallStateRinging,
-		Video: true, VideoActive: true, Muted: true, CameraOn: true, CameraError: true, VideoError: true,
+		Video: true, VideoActive: true, Muted: true, CameraOn: true, CameraError: true, CameraStarting: true, VideoError: true,
 	})
-	if !c.Video || !c.VideoActive || !c.Muted || !c.CameraOn || !c.CameraError || !c.VideoError || c.ID != "c1" {
+	if !c.Video || !c.VideoActive || !c.Muted || !c.CameraOn || !c.CameraError || !c.CameraStarting || !c.VideoError || c.ID != "c1" {
 		t.Fatalf("call %+v", c)
 	}
 	// A video call logs a video-call row and a missed video-call message.

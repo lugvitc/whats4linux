@@ -10,7 +10,8 @@ import (
 
 // Shared screens in a simulated call, by the real backend's rules: the system's
 // dialog takes one StatusStep, our screen takes the camera's place and gives it
-// back, and a voice call becomes a video call only if the peer agrees.
+// back (it is on again a StatusStep later), and a voice call becomes a video call
+// only if the peer agrees.
 
 var (
 	_ model.CallScreenService      = (*Backend)(nil)
@@ -168,7 +169,11 @@ func (b *Backend) stopScreenLocked() {
 		return
 	}
 	b.call.Sharing = false
-	b.call.CameraOn = b.cameraAfter
+	if b.cameraAfter {
+		b.cameraAfter = false
+		b.wantCameraLocked()
+		b.openCameraLocked()
+	}
 	b.setCallLocked(b.call.State)
 }
 

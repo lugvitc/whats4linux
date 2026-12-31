@@ -37,6 +37,7 @@ func (b *Backend) setCallLocked(st string) {
 		b.closeCameraLocked(errCallOver)
 		b.screenOverLocked()
 	}
+	b.call.CameraStarting = b.camera != nil
 	next := b.call.Second
 	if st == model.CallStateEnded {
 		b.call.Second = nil

@@ -145,7 +145,7 @@ func (b *Backend) SetCallCamera(on bool) error {
 		return fmt.Errorf("fake: video in a group voice call: %w", model.ErrUnsupported)
 	}
 	run := b.wantCameraLocked()
-	if b.call.CameraError {
+	if b.call.CameraError || !b.call.CameraStarting {
 		b.call.CameraError = false
 		b.setCallLocked(b.call.State)
 	}
@@ -215,8 +215,8 @@ func (b *Backend) closeCameraLocked(err error) bool {
 		run.err = err
 		close(run.done)
 	}
-	changed := b.call.CameraOn || b.call.CameraError
-	b.call.CameraOn, b.call.CameraError = false, false
+	changed := b.call.CameraOn || b.call.CameraError || b.call.CameraStarting
+	b.call.CameraOn, b.call.CameraError, b.call.CameraStarting = false, false, false
 	return changed
 }
 
