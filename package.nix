@@ -40,7 +40,7 @@ let
     ];
   };
   appVendorHash = "sha256-Jo2UjK/lsd7o6/rcy2dWN00rq/WNWW5PwKqDhbeLE78=";
-  trayVendorHash = "sha256-dA3fMYr9ydlcXDbqhOZE87NwBa6Kmw/ybVy2hYeQl2M=";
+  trayVendorHash = "sha256-L7jaJuTVAiZshCuHXh7l9wqQqU6XhvWwtaBTkYimqOY=";
 
   tray = buildGoLatestModule {
     pname = "whats4linux-tray";

@@ -2,7 +2,7 @@
 # Maintainer: Archit Arora <arora.archit19@gmail.com>
 
 pkgname=whats4linux-git
-pkgver=r1541.e6aeb78
+pkgver=r1547.7ce2bd7
 pkgrel=1
 pkgdesc='Desktop messaging and calling client built with GTK 4'
 arch=('x86_64')
