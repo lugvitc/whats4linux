@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -248,12 +249,12 @@ func TestGroupNameCommunityFallbackLazy(t *testing.T) {
 	if err != nil || got != "Beta" {
 		t.Fatalf("second GroupName = %q, %v", got, err)
 	}
-	if g.count("GetSubGroups") != 3 {
-		t.Fatalf("second GetSubGroups calls = %d, want 3 total", g.count("GetSubGroups"))
+	if g.count("GetSubGroups") != 2 {
+		t.Fatalf("second GetSubGroups calls = %d, want 2 total (p-1 cached)", g.count("GetSubGroups"))
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(queried, []string{"p-1@g.us", "p-1@g.us", "p-2@g.us"}) {
+	if !slices.Equal(queried, []string{"p-1@g.us", "p-2@g.us"}) {
 		t.Fatalf("community query order = %v", queried)
 	}
 }
@@ -271,6 +272,453 @@ func TestGroupNameCommunityCandidates(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"p-1@g.us", "p-2@g.us"}) {
 		t.Fatalf("candidates = %v", got)
+	}
+}
+
+func TestGroupNameCommunityCandidatesCapped(t *testing.T) {
+	b, _, _ := newGroupFake(t)
+	const total = groupNameMaxCommunities + 4
+	for i := range total {
+		id := fmt.Sprintf("p-%02d@g.us", i)
+		b.storeGroup(id, fmt.Sprintf("Community %d", i), types.EmptyJID, true, false)
+	}
+	// Duplicate parent references through linked chats do not consume the cap.
+	b.storeGroup("child-a@g.us", "Child A", jid("p-01@g.us"), false, false)
+	b.storeGroup("child-b@g.us", "Child B", jid("p-00@g.us"), false, false)
+	got, err := b.groupNameCommunityCandidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]string, 0, groupNameMaxCommunities)
+	for i := range groupNameMaxCommunities {
+		want = append(want, fmt.Sprintf("p-%02d@g.us", i))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+}
+
+func TestGroupNameCommunityFallbackBoundedRequests(t *testing.T) {
+	b, g, _ := newGroupFake(t)
+	const total = groupNameMaxCommunities + 4
+	for i := range total {
+		b.storeGroup(fmt.Sprintf("p-%02d@g.us", i), "Community", types.EmptyJID, true, false)
+	}
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return nil, nil
+	}
+	got, err := b.GroupName(context.Background(), "missing@g.us")
+	if err != nil || got != "" {
+		t.Fatalf("GroupName = %q, %v", got, err)
+	}
+	if n := g.count("GetSubGroups"); n != groupNameMaxCommunities {
+		t.Fatalf("GetSubGroups calls = %d, want capped %d", n, groupNameMaxCommunities)
+	}
+	// One target GroupDetails plus one parent GetGroupInfo per capped community.
+	if n := g.count("GetGroupInfo"); n != 1+groupNameMaxCommunities {
+		t.Fatalf("GetGroupInfo calls = %d, want %d", n, 1+groupNameMaxCommunities)
+	}
+}
+
+func TestGroupNameCommunityCacheSharedAndTTL(t *testing.T) {
+	const parent = "p-1@g.us"
+	b, g, clk := newGroupFake(t)
+	b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{
+			{JID: jid("c-1@g.us"), GroupName: types.GroupName{Name: "Alpha"}},
+			{JID: jid("c-2@g.us"), GroupName: types.GroupName{Name: "Beta"}},
+			{JID: jid("c-3@g.us"), GroupName: types.GroupName{Name: "Gamma"}},
+			{JID: jid("c-4@g.us"), GroupName: types.GroupName{Name: "Delta"}},
+		}, nil
+	}
+	for _, tc := range []struct{ target, want string }{
+		{"c-1@g.us", "Alpha"},
+		{"c-2@g.us", "Beta"},
+	} {
+		got, err := b.GroupName(context.Background(), tc.target)
+		if err != nil || got != tc.want {
+			t.Fatalf("GroupName(%s) = %q, %v, want %q", tc.target, got, err, tc.want)
+		}
+	}
+	if n := g.count("GetSubGroups"); n != 1 {
+		t.Fatalf("GetSubGroups calls after two JIDs = %d, want 1", n)
+	}
+	// A new JID within the TTL reuses the cached community details.
+	clk.add(groupNameCommunityTTL - time.Second)
+	got, err := b.GroupName(context.Background(), "c-3@g.us")
+	if err != nil || got != "Gamma" {
+		t.Fatalf("within TTL GroupName = %q, %v", got, err)
+	}
+	if n := g.count("GetSubGroups"); n != 1 {
+		t.Fatalf("within TTL GetSubGroups calls = %d, want 1", n)
+	}
+	// At the TTL boundary the community details are fetched again.
+	clk.add(time.Second)
+	got, err = b.GroupName(context.Background(), "c-4@g.us")
+	if err != nil || got != "Delta" {
+		t.Fatalf("after TTL GroupName = %q, %v", got, err)
+	}
+	if n := g.count("GetSubGroups"); n != 2 {
+		t.Fatalf("after TTL GetSubGroups calls = %d, want 2", n)
+	}
+	// Four target GroupDetails plus one parent lookup per community fetch.
+	if n := g.count("GetGroupInfo"); n != 6 {
+		t.Fatalf("GetGroupInfo calls = %d, want 6", n)
+	}
+}
+
+func TestGroupNameCommunityCoalescesAcrossJIDs(t *testing.T) {
+	const (
+		parent = "p-1@g.us"
+		t1     = "c-1@g.us"
+		t2     = "c-2@g.us"
+	)
+	b, g, _ := newGroupFake(t)
+	b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+	var targetCalls atomic.Int32
+	bothTargets := make(chan struct{})
+	g.groupInfo = func(ctx context.Context, j types.JID) (*types.GroupInfo, error) {
+		if j.String() == t1 || j.String() == t2 {
+			if targetCalls.Add(1) == 2 {
+				close(bothTargets)
+			}
+			select {
+			case <-bothTargets:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce, startOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAll)
+	g.subGroups = func(ctx context.Context, j types.JID) ([]*types.GroupLinkTarget, error) {
+		if j.String() != parent {
+			return nil, nil
+		}
+		startOnce.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return []*types.GroupLinkTarget{
+			{JID: jid(t1), GroupName: types.GroupName{Name: "Alpha"}},
+			{JID: jid(t2), GroupName: types.GroupName{Name: "Beta"}},
+		}, nil
+	}
+	type result struct {
+		target, name string
+		err          error
+	}
+	results := make(chan result, 2)
+	for _, target := range []string{t1, t2} {
+		go func() {
+			name, err := b.GroupName(context.Background(), target)
+			results <- result{target, name, err}
+		}()
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("community lookup did not start")
+	}
+	time.Sleep(30 * time.Millisecond) // let the other JID join the community flight
+	releaseAll()
+	want := map[string]string{t1: "Alpha", t2: "Beta"}
+	for range 2 {
+		select {
+		case r := <-results:
+			if r.err != nil || r.name != want[r.target] {
+				t.Fatalf("GroupName(%s) = %q, %v, want %q", r.target, r.name, r.err, want[r.target])
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("concurrent GroupName timed out")
+		}
+	}
+	if n := g.count("GetSubGroups"); n != 1 {
+		t.Fatalf("GetSubGroups calls = %d, want 1 (coalesced)", n)
+	}
+	// Two target GroupDetails plus one shared parent lookup.
+	if n := g.count("GetGroupInfo"); n != 3 {
+		t.Fatalf("GetGroupInfo calls = %d, want 3", n)
+	}
+}
+
+func TestGroupNameCommunityConcurrencyBound(t *testing.T) {
+	c := newGroupNameCache()
+	const total = groupNameCommunityConcurrency + 4
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAll)
+	var active, maxActive atomic.Int32
+	started := make(chan struct{}, total)
+	fetch := func(ctx context.Context) (CommunityDetails, error) {
+		n := active.Add(1)
+		for {
+			m := maxActive.Load()
+			if n <= m || maxActive.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			active.Add(-1)
+			return CommunityDetails{}, ctx.Err()
+		}
+		active.Add(-1)
+		return CommunityDetails{}, nil
+	}
+	now := func() time.Time { return t0 }
+	put := func(string, CommunityDetails) {}
+	results := make(chan error, total)
+	for i := range total {
+		id := fmt.Sprintf("p-%d@g.us", i)
+		go func() {
+			_, err := c.getCommunity(context.Background(), id, now, fetch, put)
+			results <- err
+		}()
+	}
+	for range groupNameCommunityConcurrency {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("community fetches did not start")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatalf("more than %d community fetches ran concurrently", groupNameCommunityConcurrency)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := maxActive.Load(); got != groupNameCommunityConcurrency {
+		t.Fatalf("concurrent fetches = %d, want %d", got, groupNameCommunityConcurrency)
+	}
+	releaseAll()
+	for range total {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("getCommunity error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("community resolve timed out")
+		}
+	}
+	if got := maxActive.Load(); got > groupNameCommunityConcurrency {
+		t.Fatalf("peak concurrent fetches = %d, limit %d", got, groupNameCommunityConcurrency)
+	}
+}
+
+func TestGroupNameCommunityCancellation(t *testing.T) {
+	t.Run("during fetch", func(t *testing.T) {
+		b, g, _ := newGroupFake(t)
+		b.storeGroup("p-1@g.us", "One", types.EmptyJID, true, false)
+		b.storeGroup("p-2@g.us", "Two", types.EmptyJID, true, false)
+		started := make(chan struct{})
+		var startOnce sync.Once
+		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+			return nil, whatsmeow.ErrGroupNotFound
+		}
+		g.subGroups = func(ctx context.Context, j types.JID) ([]*types.GroupLinkTarget, error) {
+			if j.String() == "p-1@g.us" {
+				startOnce.Do(func() { close(started) })
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := b.GroupName(ctx, "missing@g.us")
+			done <- err
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("community fetch did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("GroupName error = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("cancelled GroupName did not return promptly")
+		}
+		if n := g.count("GetSubGroups"); n != 1 {
+			t.Fatalf("GetSubGroups calls = %d, want 1", n)
+		}
+	})
+
+	t.Run("waiting for slot", func(t *testing.T) {
+		c := newGroupNameCache()
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseAll)
+		started := make(chan struct{}, groupNameCommunityConcurrency)
+		var fetches atomic.Int32
+		fetch := func(ctx context.Context) (CommunityDetails, error) {
+			fetches.Add(1)
+			started <- struct{}{}
+			select {
+			case <-release:
+				return CommunityDetails{}, nil
+			case <-ctx.Done():
+				return CommunityDetails{}, ctx.Err()
+			}
+		}
+		now := func() time.Time { return t0 }
+		put := func(string, CommunityDetails) {}
+		var wg sync.WaitGroup
+		for i := range groupNameCommunityConcurrency {
+			id := fmt.Sprintf("busy-%d@g.us", i)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = c.getCommunity(context.Background(), id, now, fetch, put)
+			}()
+		}
+		for range groupNameCommunityConcurrency {
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("community fetches did not start")
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.getCommunity(ctx, "wait@g.us", now, fetch, put)
+			done <- err
+		}()
+		time.Sleep(20 * time.Millisecond) // let it wait for a slot
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting getCommunity error = %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("waiting getCommunity did not return promptly")
+		}
+		if n := fetches.Load(); n != groupNameCommunityConcurrency {
+			t.Fatalf("fetches = %d, want %d (cancelled waiter never fetched)", n, groupNameCommunityConcurrency)
+		}
+		releaseAll()
+		wg.Wait()
+	})
+
+	t.Run("waiting on flight", func(t *testing.T) {
+		c := newGroupNameCache()
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseAll)
+		started := make(chan struct{}, 1)
+		var fetches atomic.Int32
+		fetch := func(ctx context.Context) (CommunityDetails, error) {
+			fetches.Add(1)
+			started <- struct{}{}
+			select {
+			case <-release:
+				return CommunityDetails{}, nil
+			case <-ctx.Done():
+				return CommunityDetails{}, ctx.Err()
+			}
+		}
+		now := func() time.Time { return t0 }
+		put := func(string, CommunityDetails) {}
+		leader := make(chan error, 1)
+		go func() {
+			_, err := c.getCommunity(context.Background(), "shared@g.us", now, fetch, put)
+			leader <- err
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("leader fetch did not start")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		waiter := make(chan error, 1)
+		go func() {
+			_, err := c.getCommunity(ctx, "shared@g.us", now, fetch, put)
+			waiter <- err
+		}()
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+		select {
+		case err := <-waiter:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("flight waiter error = %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("flight waiter did not return promptly")
+		}
+		if n := fetches.Load(); n != 1 {
+			t.Fatalf("fetches = %d, want 1", n)
+		}
+		releaseAll()
+		select {
+		case err := <-leader:
+			if err != nil {
+				t.Fatalf("leader error = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("leader timed out")
+		}
+	})
+}
+
+func TestGroupNameCommunityCacheResetOnLogout(t *testing.T) {
+	const parent = "p-1@g.us"
+	b, g, _ := newGroupFake(t)
+	b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+	g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{{JID: jid("c-1@g.us"), GroupName: types.GroupName{Name: "Old Community"}}}, nil
+	}
+	if got, err := b.GroupName(context.Background(), "c-1@g.us"); err != nil || got != "Old Community" {
+		t.Fatalf("old GroupName = %q, %v", got, err)
+	}
+	next := &groupFakeWA{fakeWA: newFakeWA().pair()}
+	next.setConnected(true)
+	b.newSession = func() (*session, error) { return b.openTestSession(next) }
+	if err := b.Logout(context.Background()); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+	b.storeGroup(parent, "Club", types.EmptyJID, true, false)
+	next.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return nil, whatsmeow.ErrGroupNotFound
+	}
+	next.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
+		return []*types.GroupLinkTarget{{JID: jid("c-1@g.us"), GroupName: types.GroupName{Name: "New Community"}}}, nil
+	}
+	if got, err := b.GroupName(context.Background(), "c-1@g.us"); err != nil || got != "New Community" {
+		t.Fatalf("new GroupName = %q, %v", got, err)
+	}
+	if n := next.count("GetSubGroups"); n != 1 {
+		t.Fatalf("new session GetSubGroups calls = %d, want 1", n)
+	}
+	if n := g.count("GetSubGroups"); n != 1 {
+		t.Fatalf("old session GetSubGroups calls = %d, want 1", n)
 	}
 }
 
@@ -334,21 +782,39 @@ func TestGroupNameTransientErrorsNotCached(t *testing.T) {
 	})
 
 	t.Run("community no match", func(t *testing.T) {
-		b, g, _ := newGroupFake(t)
+		b, g, clk := newGroupFake(t)
 		b.storeGroup("p-1@g.us", "Club", types.EmptyJID, true, false)
-		g.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		var groupInfos atomic.Int32
+		g.groupInfo = func(_ context.Context, j types.JID) (*types.GroupInfo, error) {
+			if j.String() == "missing@g.us" {
+				groupInfos.Add(1)
+			}
 			return nil, errors.New("rate limited")
 		}
 		g.subGroups = func(context.Context, types.JID) ([]*types.GroupLinkTarget, error) {
 			return []*types.GroupLinkTarget{{JID: jid("else@g.us"), GroupName: types.GroupName{Name: "Else"}}}, nil
 		}
-		for i := range 2 {
-			if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
-				t.Fatalf("call %d GroupName = %q, %v", i, got, err)
-			}
+		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
+			t.Fatalf("first GroupName = %q, %v", got, err)
+		}
+		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
+			t.Fatalf("second GroupName = %q, %v", got, err)
+		}
+		if groupInfos.Load() != 2 {
+			t.Fatalf("GetGroupInfo(missing) calls = %d, want 2 (transient miss not cached)", groupInfos.Load())
+		}
+		if g.count("GetSubGroups") != 1 {
+			t.Fatalf("GetSubGroups calls = %d, want 1 (community details cached)", g.count("GetSubGroups"))
+		}
+		clk.add(groupNameCommunityTTL)
+		if got, err := b.GroupName(context.Background(), "missing@g.us"); err != nil || got != "" {
+			t.Fatalf("after TTL GroupName = %q, %v", got, err)
+		}
+		if groupInfos.Load() != 3 {
+			t.Fatalf("GetGroupInfo(missing) calls = %d, want 3", groupInfos.Load())
 		}
 		if g.count("GetSubGroups") != 2 {
-			t.Fatalf("GetSubGroups calls = %d, want 2 (transient miss not cached)", g.count("GetSubGroups"))
+			t.Fatalf("after TTL GetSubGroups calls = %d, want 2", g.count("GetSubGroups"))
 		}
 	})
 }

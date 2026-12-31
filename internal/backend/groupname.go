@@ -15,20 +15,34 @@ import (
 
 var _ model.GroupNamer = (*Backend)(nil)
 
-// groupNameTTL is how long a GroupName result (including a definitive
-// unknown group) is served from the per-session cache.
-const groupNameTTL = 60 * time.Second
+const (
+	// groupNameTTL is how long a GroupName result (including a definitive
+	// unknown group) is served from the per-session cache.
+	groupNameTTL = 60 * time.Second
+	// groupNameCommunityTTL is how long one community's details are reused
+	// for the fallback scan across group mentions.
+	groupNameCommunityTTL = 60 * time.Second
+	// groupNameMaxCommunities bounds the fallback scan per unresolved group.
+	groupNameMaxCommunities = 8
+	// groupNameCommunityConcurrency bounds concurrent CommunityDetails
+	// fetches per session, shared by all group-name resolutions.
+	groupNameCommunityConcurrency = 2
+)
 
 // groupNameCacheKey keys the per-session groupNameCache (sessionValue).
 type groupNameCacheKey struct{}
 
 // groupNameCache holds resolved group names for one session: positive
-// names and definitive misses, with in-flight requests shared per JID. It
-// lives in the session's values, so Logout drops it with the session.
+// names and definitive misses, with in-flight requests shared per JID, and
+// cached/coalesced community details for linked-group fallback. It lives in
+// the session's values, so Logout drops it with the session.
 type groupNameCache struct {
-	mu      sync.Mutex
-	entries map[string]groupNameEntry
-	flights map[string]*groupNameFlight
+	mu               sync.Mutex
+	entries          map[string]groupNameEntry
+	flights          map[string]*groupNameFlight
+	communities      map[string]groupCommunityEntry
+	communityFlights map[string]*groupCommunityFlight
+	communitySem     chan struct{}
 }
 
 type groupNameEntry struct {
@@ -47,8 +61,29 @@ type groupNameResult struct {
 	cacheable bool
 }
 
+type groupCommunityEntry struct {
+	details CommunityDetails
+	at      time.Time
+}
+
+type groupCommunityFlight struct {
+	done chan struct{}
+	res  groupCommunityResult
+}
+
+type groupCommunityResult struct {
+	details CommunityDetails
+	err     error
+}
+
 func newGroupNameCache() *groupNameCache {
-	return &groupNameCache{entries: map[string]groupNameEntry{}, flights: map[string]*groupNameFlight{}}
+	return &groupNameCache{
+		entries:          map[string]groupNameEntry{},
+		flights:          map[string]*groupNameFlight{},
+		communities:      map[string]groupCommunityEntry{},
+		communityFlights: map[string]*groupCommunityFlight{},
+		communitySem:     make(chan struct{}, groupNameCommunityConcurrency),
+	}
 }
 
 // groupNameCacheOf is the cache of session s. Before the first session
@@ -126,16 +161,101 @@ func (c *groupNameCache) lead(ctx context.Context, id string, f *groupNameFlight
 	return res
 }
 
+// communityLocked returns fresh details for id. Caller holds c.mu.
+func (c *groupNameCache) communityLocked(id string, now time.Time) (CommunityDetails, bool) {
+	e, ok := c.communities[id]
+	if !ok || e.at.IsZero() || now.Before(e.at) || now.Sub(e.at) >= groupNameCommunityTTL {
+		return CommunityDetails{}, false
+	}
+	return e.details, true
+}
+
+func (c *groupNameCache) putCommunity(id string, d CommunityDetails, at time.Time) {
+	c.mu.Lock()
+	c.communities[id] = groupCommunityEntry{details: d, at: at}
+	c.mu.Unlock()
+}
+
+// getCommunity returns cached CommunityDetails for id or fetches them once.
+// Concurrent resolutions of different group JIDs share one community fetch;
+// a waiter whose leader was cancelled while its own context is live retries.
+// Fetches are bounded per session by communitySem and respect ctx while
+// waiting for a slot, the flight and the fetch itself.
+func (c *groupNameCache) getCommunity(ctx context.Context, id string, now func() time.Time, fetch func(context.Context) (CommunityDetails, error), put func(id string, details CommunityDetails)) (CommunityDetails, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return CommunityDetails{}, err
+		}
+		c.mu.Lock()
+		if d, ok := c.communityLocked(id, now()); ok {
+			c.mu.Unlock()
+			return d, nil
+		}
+		if f := c.communityFlights[id]; f != nil {
+			c.mu.Unlock()
+			select {
+			case <-f.done:
+				if isCtxErr(f.res.err) && ctx.Err() == nil {
+					continue
+				}
+				return f.res.details, f.res.err
+			case <-ctx.Done():
+				return CommunityDetails{}, ctx.Err()
+			}
+		}
+		f := &groupCommunityFlight{done: make(chan struct{})}
+		c.communityFlights[id] = f
+		c.mu.Unlock()
+		res := c.leadCommunity(ctx, id, f, fetch, put)
+		return res.details, res.err
+	}
+}
+
+// leadCommunity performs one CommunityDetails fetch for a flight. It takes
+// a concurrency slot with ctx, stores a successful answer before releasing
+// waiters, and always releases both the flight and its slot.
+func (c *groupNameCache) leadCommunity(ctx context.Context, id string, f *groupCommunityFlight, fetch func(context.Context) (CommunityDetails, error), put func(id string, details CommunityDetails)) (res groupCommunityResult) {
+	res = groupCommunityResult{err: context.Canceled} // if fetch panics, waiters retry
+	defer func() {
+		c.mu.Lock()
+		f.res = res
+		delete(c.communityFlights, id)
+		close(f.done)
+		c.mu.Unlock()
+	}()
+	select {
+	case c.communitySem <- struct{}{}:
+	case <-ctx.Done():
+		res.err = ctx.Err()
+		return res
+	}
+	defer func() { <-c.communitySem }()
+	if err := ctx.Err(); err != nil {
+		res.err = err
+		return res
+	}
+	d, err := fetch(ctx)
+	if err != nil {
+		res.err = err
+		return res
+	}
+	res.details, res.err = d, nil
+	if ctx.Err() == nil {
+		put(id, d)
+	}
+	return res
+}
+
 // GroupName returns a clean display name for a group JID, including a
 // group linked to a known community that we have not joined, or "" when
 // none is known. It first uses stored metadata without network, then
-// GroupDetails, then the known communities' community details. Results
-// and definitive misses are cached per session for a short time and
-// concurrent lookups share one request. Errors: model.ErrInvalid unless
-// jid is a group JID, context errors, ErrClosed, session-ended and store
-// errors; transient group/community lookup failures are reported as
-// ("", nil) and are not cached. Performs disk and network I/O; never call
-// it on the GTK main thread.
+// GroupDetails, then a bounded scan of known communities' cached/coalesced
+// community details. Results and definitive misses are cached per session
+// for a short time and concurrent lookups share one request. Errors:
+// model.ErrInvalid unless jid is a group JID, context errors, ErrClosed,
+// session-ended and store errors; transient group/community lookup failures
+// are reported as ("", nil) and are not cached. Performs disk and network
+// I/O; never call it on the GTK main thread.
 func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
 	j, err := parseGroupJID(jid)
 	if err != nil {
@@ -153,7 +273,7 @@ func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
 	s := b.cur()
 	cache := groupNameCacheOf(s)
 	res := cache.getOrFetch(ctx, id, b.clock, func(ctx context.Context) groupNameResult {
-		return b.resolveGroupName(ctx, id)
+		return b.resolveGroupName(ctx, cache, s, id)
 	}, func(id, name string) {
 		if b.cur() == s { // never record an account's answer after logout
 			cache.put(id, name, b.clock())
@@ -165,7 +285,7 @@ func (b *Backend) GroupName(ctx context.Context, jid string) (string, error) {
 	return res.name, nil
 }
 
-func (b *Backend) resolveGroupName(ctx context.Context, id string) groupNameResult {
+func (b *Backend) resolveGroupName(ctx context.Context, cache *groupNameCache, s *session, id string) groupNameResult {
 	if err := ctx.Err(); err != nil {
 		return groupNameResult{err: err}
 	}
@@ -214,7 +334,13 @@ func (b *Backend) resolveGroupName(ctx context.Context, id string) groupNameResu
 		if err := ctx.Err(); err != nil {
 			return groupNameResult{err: err}
 		}
-		d, err := b.CommunityDetails(ctx, cid)
+		d, err := cache.getCommunity(ctx, cid, b.clock, func(ctx context.Context) (CommunityDetails, error) {
+			return b.CommunityDetails(ctx, cid)
+		}, func(cid string, d CommunityDetails) {
+			if b.cur() == s { // never keep an account's community after logout
+				cache.putCommunity(cid, d, b.clock())
+			}
+		})
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return groupNameResult{err: ctxErr}
@@ -250,7 +376,8 @@ func groupNameFatal(ctx context.Context, err error) error {
 
 // groupNameCommunityCandidates lists the known community parents from
 // stored chats (parents and linked-group parent references), validated,
-// canonicalized, deduplicated and sorted.
+// canonicalized, deduplicated, sorted and capped at groupNameMaxCommunities
+// so one unresolved mention cannot scan every community.
 func (b *Backend) groupNameCommunityCandidates() ([]string, error) {
 	st := b.st()
 	if st == nil {
@@ -287,6 +414,9 @@ func (b *Backend) groupNameCommunityCandidates() ([]string, error) {
 		add(c.ParentJID)
 	}
 	slices.Sort(out)
+	if len(out) > groupNameMaxCommunities {
+		out = out[:groupNameMaxCommunities]
+	}
 	return out, nil
 }
 
