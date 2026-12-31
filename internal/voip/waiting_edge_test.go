@@ -158,3 +158,34 @@ func TestMuteAndCameraOfTheCallBefore(t *testing.T) {
 		t.Errorf("mute: %v, %+v", err, w.Info())
 	}
 }
+
+// Ending the current call takes a moment. Nobody who calls just then, and no
+// call of our own, takes the place of the one that the user answers.
+func TestCallsWhileAnotherIsAnswered(t *testing.T) {
+	groupTestInstall(t)
+	noticeDelay = 10 * time.Millisecond
+	w := newWaitingTest(t)
+	notices := &groupTestNotices{}
+	w.SetOnNotice(notices.add)
+	w.talk("A")
+	w.ring("B")
+	hangup := hangupFn
+	hangupFn = func(c *meowcaller.Call) error {
+		err := hangup(c) // the library ends the call first and then tells the server
+		w.onCallEvent(groupTestNotice("G"))
+		if w.engage(meowcaller.IncomingOffer{CallID: "G", Group: true}) {
+			t.Error("took up a group call")
+		}
+		w.ring("D")
+		if err := w.ensureIdle(); err == nil {
+			t.Error("free for a call of our own")
+		}
+		return err
+	}
+	if err := w.AnswerSecond("B"); err != nil {
+		t.Errorf("answer: %v", err)
+	}
+	w.wantCalls("B", "D")
+	w.want("ops", w.did(), []string{"hangup A", "answer B"})
+	voipTestWait(t, "a notice of the group call", func() bool { return len(notices.all()) == 1 })
+}

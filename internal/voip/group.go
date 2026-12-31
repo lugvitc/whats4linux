@@ -624,8 +624,8 @@ func (m *Manager) noticeLocked(c *heardCall) {
 func (m *Manager) engage(o meowcaller.IncomingOffer) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	busy := m.call != nil && !callEndedFn(m.call)
-	if busy && m.call.ID() == o.CallID {
+	busy := m.busyLocked()
+	if m.call != nil && !callEndedFn(m.call) && m.call.ID() == o.CallID {
 		// The offer of the call we have, once more. The library would put a new
 		// call in its place, and ours would never end.
 		return false

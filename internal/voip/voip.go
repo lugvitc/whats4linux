@@ -610,9 +610,14 @@ func (m *Manager) clearLocked() *callMedia {
 	return old
 }
 
+// busyLocked: there is a call, or one of those who wait is about to be it.
+func (m *Manager) busyLocked() bool {
+	return m.taking != nil || m.call != nil && !callEndedFn(m.call)
+}
+
 func (m *Manager) ensureIdle() error {
 	m.mu.Lock()
-	if m.call != nil && !callEndedFn(m.call) {
+	if m.busyLocked() {
 		m.mu.Unlock()
 		return errors.New("already in a call")
 	}
@@ -638,7 +643,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	}
 	st, group := callGroupStateFn(call)
 	m.mu.Lock()
-	if m.call != nil && !callEndedFn(m.call) {
+	if m.taking != waited || m.call != nil && !callEndedFn(m.call) {
 		m.mu.Unlock()
 		return errors.New("already in a call")
 	}
