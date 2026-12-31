@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	meowcaller "github.com/purpshell/meowcaller"
+	"github.com/purpshell/meowcaller/signaling"
 )
 
 // waitingTestOver has the library know that call is over, but tell nobody yet.
@@ -58,4 +59,67 @@ func TestNextCallerRingsWhenOneGivesUp(t *testing.T) {
 		w.wantCalls("A", "")
 		w.want("ops", w.did(), nil)
 	})
+}
+
+// What a caller does about video while they wait counts once the call is
+// answered: it was shown as a voice call, so our camera stays off.
+func TestVideoStateWhileWaiting(t *testing.T) {
+	for _, how := range []string{"answered from the queue", "rings first", "set aside and back"} {
+		t.Run(how, func(t *testing.T) {
+			w := newWaitingTest(t)
+			var b *meowcaller.Call
+			if how == "set aside and back" {
+				b = w.ring("B")
+			} else {
+				w.talk("A")
+				b = w.ring("B")
+			}
+			// The library says of itself that it is a video call from now on.
+			w.seams.mu.Lock()
+			w.seams.video = true
+			w.seams.mu.Unlock()
+			waitingTestVideo(b, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
+			var err error
+			switch how {
+			case "answered from the queue":
+				if s := w.Info().Second; s == nil || s.Video {
+					t.Errorf("shown as %+v, want a voice call", s)
+				}
+				err = w.AnswerSecond("B")
+			case "rings first":
+				waitingTestEnd(w.call, "remote hangup")
+				if i := w.Info(); i.ID != "B" || i.Video {
+					t.Errorf("rings as %+v, want a voice call", i)
+				}
+				err = w.AnswerSecond("B")
+			default:
+				w.ring("C")
+				if err = w.AnswerSecond("C"); err != nil {
+					t.Fatal(err)
+				}
+				err = w.AnswerSecond("B")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Manager.mu.Lock()
+			if w.camera != nil {
+				t.Error("answering turned our camera on")
+			}
+			w.Manager.mu.Unlock()
+			w.mediaFlows(b)
+			voipTestWait(t, "their video", func() bool { i := w.Info(); return i.ID == "B" && i.Video && i.VideoActive })
+		})
+	}
+}
+
+// waitingTestVideo has the library tell what the peer does about their video.
+func waitingTestVideo(call *meowcaller.Call, st meowcaller.VideoState) {
+	mu := missedTestField[sync.Mutex](call, "mu")
+	mu.Lock()
+	fn := *missedTestField[func(meowcaller.VideoState)](call, "onVideoState")
+	mu.Unlock()
+	if fn != nil {
+		fn(st)
+	}
 }

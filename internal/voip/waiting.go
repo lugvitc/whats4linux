@@ -31,6 +31,9 @@ type waitingCall struct {
 	started   chan struct{} // closed once the history has it
 	endedAt   time.Time
 	elsewhere bool // as Manager.elsewhere
+	// earlyVideo is as Manager.earlyVideo: video says what the call was offered
+	// as and what the user saw, whatever the caller does since.
+	earlyVideo *meowcaller.VideoState
 }
 
 // SetOnMissed sets who hears of waiting calls that nobody took. Those of the
@@ -83,6 +86,18 @@ func (m *Manager) letWait(call *meowcaller.Call) {
 }
 
 func (m *Manager) watchWaiting(w *waitingCall) {
+	w.call.OnVideoState(func(st meowcaller.VideoState) {
+		m.mu.Lock()
+		current := m.call == w.call // since just now
+		if !current {
+			w.earlyVideo = &st
+		}
+		m.mu.Unlock()
+		if current {
+			<-w.started
+			m.onVideoState(w.call, st)
+		}
+	})
 	w.call.OnEnd(func(reason string) { m.waitingEnded(w, reason) })
 	if callEndedFn(w.call) {
 		m.waitingEnded(w, "ended") // before anybody listened
@@ -251,7 +266,7 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 		m.mu.Unlock()
 		return false
 	}
-	w := &waitingCall{call: call, peer: m.peer, video: m.video, started: m.started, endedAt: m.endedAt, elsewhere: m.elsewhere}
+	w := &waitingCall{call: call, peer: m.peer, video: m.video, started: m.started, endedAt: m.endedAt, elsewhere: m.elsewhere, earlyVideo: m.earlyVideo}
 	old := m.clearLocked()
 	m.waiting = slices.Insert(slices.Clone(m.waiting), 0, w)
 	m.mu.Unlock()

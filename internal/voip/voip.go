@@ -633,6 +633,9 @@ func (m *Manager) adoptWaiting(w *waitingCall) error {
 
 func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, waited *waitingCall) error {
 	video := callIsVideoFn(call)
+	if waited != nil {
+		video = waited.video // the library's word changes with what the caller does
+	}
 	st, group := callGroupStateFn(call)
 	m.mu.Lock()
 	if m.call != nil && !callEndedFn(m.call) {
@@ -643,6 +646,7 @@ func (m *Manager) adoptCall(call *meowcaller.Call, direction, chatJID string, wa
 	started := make(chan struct{}) // closed once the history has the call
 	if waited != nil {
 		started, m.endedAt, m.elsewhere, m.ringsSince = waited.started, waited.endedAt, waited.elsewhere, time.Now()
+		m.earlyVideo = waited.earlyVideo
 	}
 	m.started = started
 	peer := call.Peer().String()
