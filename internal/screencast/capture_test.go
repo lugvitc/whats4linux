@@ -243,14 +243,18 @@ func checkStream(t *testing.T, us [][]byte, w, h string) {
 			t.Errorf("unit %d has no parameters", i)
 		}
 	}
-	cmd := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=profile,width,height,level,has_b_frames,nb_read_frames", "-of", "csv=p=0", "-f", "h264", "-")
+	cmd := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=profile,width,height,level,has_b_frames,nb_read_frames", "-of", "default=noprint_wrappers=1", "-f", "h264", "-")
 	cmd.Stdin = bytes.NewReader(slices.Concat(us...))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if got, want := strings.TrimSpace(string(out)), "Constrained Baseline,"+w+","+h+",0,31,"+strconv.Itoa(len(us)); got != want {
-		t.Errorf("stream %s, want %s", got, want)
+	got := strings.Fields(strings.ReplaceAll(string(out), "Constrained Baseline", "constrained-baseline"))
+	want := []string{"profile=constrained-baseline", "width=" + w, "height=" + h, "has_b_frames=0", "level=31", "nb_read_frames=" + strconv.Itoa(len(us))}
+	slices.Sort(got) // each version of ffprobe has an order of its own
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("stream %q, want %q", got, want)
 	}
 }
 
