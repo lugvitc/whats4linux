@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSynthToneDeterministic(t *testing.T) {
@@ -15,8 +16,8 @@ func TestSynthToneDeterministic(t *testing.T) {
 		k       soundKind
 		samples int // duration × rate
 	}{
-		{soundRing, 2 * soundRate},
 		{soundIncoming, soundRate * 180 / 1000},
+		{soundIncomingSoft, soundRate * 220 / 1000},
 		{soundOutgoing, soundRate * 120 / 1000},
 	}
 	for _, c := range cases {
@@ -62,18 +63,66 @@ func TestSynthToneDeterministic(t *testing.T) {
 	if synthTone(soundKind(99)) != nil || synthTone(soundKind(-1)) != nil {
 		t.Error("unknown kind should give nil")
 	}
-	// The ring has two bursts: silence between them and after them.
-	w := synthTone(soundRing)
-	quiet := func(fromMS, toMS int) bool {
-		for i := soundRate * fromMS / 1000; i < soundRate*toMS/1000; i++ {
-			if v := int16(binary.LittleEndian.Uint16(w[44+2*i:])); v != 0 {
-				return false
-			}
-		}
-		return true
+	if bytes.Equal(synthTone(soundIncoming), synthTone(soundIncomingSoft)) {
+		t.Error("sound presets are identical")
 	}
-	if !quiet(420, 580) || !quiet(1020, 2000) || quiet(100, 300) || quiet(700, 900) {
-		t.Error("ring cadence wrong")
+}
+
+func TestCallRingtonesAreLongAndSeparateFromMessageSounds(t *testing.T) {
+	for _, tc := range []struct {
+		ring, message soundKind
+	}{
+		{soundRing, soundIncoming},
+		{soundRingSoft, soundIncomingSoft},
+		{soundRingDoubleChime, soundIncomingSingleChime},
+		{soundRingConfirmation, soundIncomingConfirmation},
+		{soundRingBong, soundIncomingBong},
+	} {
+		ring, err := soundData(tc.ring)
+		if err != nil {
+			t.Fatal(err)
+		}
+		message, err := soundData(tc.message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(ring, []byte("OggS")) || len(ring) < 80<<10 || bytes.Equal(ring, message) {
+			t.Errorf("call sound %d is not a long recording or reuses message sound %d (%d bytes)", tc.ring, tc.message, len(ring))
+		}
+	}
+}
+
+func TestSoundPreviewStopsAfterFiveSeconds(t *testing.T) {
+	prevAfter := soundPreviewAfter
+	var delay time.Duration
+	var fire func()
+	var canceled bool
+	soundPreviewAfter = func(d time.Duration, f func()) func() {
+		delay, fire = d, f
+		return func() { canceled = true }
+	}
+	t.Cleanup(func() { soundPreviewAfter = prevAfter })
+
+	k := soundRingCustom
+	s := &mediaStream{}
+	p := &soundPlayer{streams: map[soundKind]*mediaStream{k: s}}
+	p.limitPreview(k, s)
+	if delay != 5*time.Second {
+		t.Fatalf("preview timeout %v, want 5s", delay)
+	}
+	fire()
+	if !s.released || p.streams[k] != nil || canceled {
+		t.Fatalf("preview not stopped on timeout: released=%v stream=%v canceled=%v", s.released, p.streams[k], canceled)
+	}
+
+	s = &mediaStream{}
+	p.streams[k] = s
+	p.limitPreview(k, s)
+	oldFire := fire
+	p.stopPreview(k)
+	oldFire()
+	if s.released || !canceled {
+		t.Fatalf("canceled preview stopped a later sound: released=%v canceled=%v", s.released, canceled)
 	}
 }
 
@@ -145,7 +194,7 @@ func TestSoundFile(t *testing.T) {
 	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(dir, "ring.wav")); err != nil {
+	if err := os.Symlink(target, filepath.Join(dir, soundFileName(soundRing))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := soundFile(dir, soundRing); err == nil {
@@ -155,7 +204,7 @@ func TestSoundFile(t *testing.T) {
 		t.Error("symlink target written")
 	}
 	// A directory in the file's place is refused.
-	if err := os.Mkdir(filepath.Join(dir, "outgoing.wav"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, soundFileName(soundOutgoing)), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := soundFile(dir, soundOutgoing); err == nil {
@@ -196,6 +245,15 @@ func TestSoundFile(t *testing.T) {
 	}
 }
 
+func TestEmbeddedSoundAssets(t *testing.T) {
+	for _, k := range []soundKind{soundRing, soundRingSoft, soundRingDoubleChime, soundIncomingSingleChime, soundIncomingConfirmation, soundIncomingBong, soundRingConfirmation, soundRingBong} {
+		data, err := soundData(k)
+		if err != nil || len(data) == 0 || soundFileName(k) == "" {
+			t.Errorf("sound %d: %d bytes, %v", k, len(data), err)
+		}
+	}
+}
+
 func TestSoundFilePermissions(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
@@ -222,13 +280,15 @@ func TestSoundFilePermissions(t *testing.T) {
 
 func TestSoundFileConcurrent(t *testing.T) {
 	dir := t.TempDir()
+	kinds := []soundKind{soundRing, soundIncoming, soundOutgoing}
 	var wg sync.WaitGroup
 	errs := make(chan error, 32)
 	for i := range 32 {
+		k := kinds[i%len(kinds)]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := soundFile(dir, soundKind(i%3))
+			_, err := soundFile(dir, k)
 			errs <- err
 		}()
 	}
@@ -241,7 +301,8 @@ func TestSoundFileConcurrent(t *testing.T) {
 	}
 	for _, k := range []soundKind{soundRing, soundIncoming, soundOutgoing} {
 		got, err := os.ReadFile(filepath.Join(dir, soundFileName(k)))
-		if err != nil || !bytes.Equal(got, synthTone(k)) {
+		want, wantErr := soundData(k)
+		if err != nil || wantErr != nil || !bytes.Equal(got, want) {
 			t.Errorf("kind %d: %v", k, err)
 		}
 	}

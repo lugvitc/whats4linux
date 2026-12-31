@@ -37,9 +37,9 @@ func TestIncomingSoundThrottle(t *testing.T) {
 func notifyPrefTestSeams(t *testing.T, dnd *bool) *[]soundKind {
 	t.Helper()
 	var played []soundKind
-	prevPlay, prevNow, prevDND, prevTh := notifyPrefPlay, notifyPrefNow, notifyPrefDND, notifyPrefSounds
+	prevPlay, prevPlayFile, prevNow, prevDND, prevTh := notifyPrefPlay, notifyPrefPlayFile, notifyPrefNow, notifyPrefDND, notifyPrefSounds
 	t.Cleanup(func() {
-		notifyPrefPlay, notifyPrefNow, notifyPrefDND, notifyPrefSounds = prevPlay, prevNow, prevDND, prevTh
+		notifyPrefPlay, notifyPrefPlayFile, notifyPrefNow, notifyPrefDND, notifyPrefSounds = prevPlay, prevPlayFile, prevNow, prevDND, prevTh
 	})
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	notifyPrefPlay = func(_ *Host, k soundKind) { played = append(played, k) }
@@ -47,6 +47,76 @@ func notifyPrefTestSeams(t *testing.T, dnd *bool) *[]soundKind {
 	notifyPrefDND = func() bool { return *dnd }
 	notifyPrefSounds = notifyPrefThrottle{}
 	return &played
+}
+
+func TestPreviewSelectedSound(t *testing.T) {
+	h := &Host{c: &Context{}}
+	s := model.DefaultSettings()
+	s.IncomingCallRingtone, s.IncomingCallSoundFile = model.SoundPresetCustom, "/user/sounds/ring.ogg"
+	s.IncomingMessageSound = model.SoundPresetBong
+	h.ApplyPrefs(s)
+	var got []struct {
+		kind soundKind
+		path string
+	}
+	prev := settingsSoundPreview
+	settingsSoundPreview = func(_ *Host, k soundKind, path string) {
+		got = append(got, struct {
+			kind soundKind
+			path string
+		}{k, path})
+	}
+	t.Cleanup(func() { settingsSoundPreview = prev })
+	previewSelectedSound(h, soundRing)
+	previewSelectedSound(h, soundIncoming)
+	want := []struct {
+		kind soundKind
+		path string
+	}{{soundRingCustom, "/user/sounds/ring.ogg"}, {soundIncomingBong, ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("preview %v, want %v", got, want)
+	}
+}
+
+func TestCallRingtonePresetMapping(t *testing.T) {
+	h := &Host{c: &Context{}}
+	s := model.DefaultSettings()
+	for _, tc := range []struct {
+		preset string
+		kind   soundKind
+	}{
+		{model.SoundPresetClassic, soundRing},
+		{model.SoundPresetSoft, soundRingSoft},
+		{model.SoundPresetDoubleChime, soundRingDoubleChime},
+		{model.SoundPresetConfirmation, soundRingConfirmation},
+		{model.SoundPresetBong, soundRingBong},
+	} {
+		s.IncomingCallRingtone = tc.preset
+		h.ApplyPrefs(s)
+		if got, path := selectedSound(h, soundRing); got != tc.kind || path != "" {
+			t.Errorf("preset %q: sound %d path %q, want %d no path", tc.preset, got, path, tc.kind)
+		}
+	}
+}
+
+func TestNotifyPrefCustomSound(t *testing.T) {
+	dnd := false
+	notifyPrefTestSeams(t, &dnd)
+	h := &Host{c: &Context{}}
+	s := model.DefaultSettings()
+	s.IncomingMessageSound, s.IncomingMessageSoundFile = model.SoundPresetCustom, "/user/sounds/notice.wav"
+	h.ApplyPrefs(s)
+	var gotKind soundKind
+	var gotPath string
+	prev := notifyPrefPlayFile
+	notifyPrefPlayFile = func(_ *Host, k soundKind, path string) {
+		gotKind, gotPath = k, path
+	}
+	t.Cleanup(func() { notifyPrefPlayFile = prev })
+	notifyPrefSound(h, soundIncoming)
+	if gotKind != soundIncomingCustom || gotPath != s.IncomingMessageSoundFile {
+		t.Fatalf("custom sound %d %q", gotKind, gotPath)
+	}
 }
 
 func TestNotifyPrefSound(t *testing.T) {

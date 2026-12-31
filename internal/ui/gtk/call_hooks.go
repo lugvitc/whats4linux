@@ -104,8 +104,9 @@ func callGroupChat(chat model.Chat) bool {
 
 // Seams (tests replace them).
 var (
-	callNow      = time.Now
-	callRingLoop = loopSound
+	callNow          = time.Now
+	callRingLoop     = loopSound
+	callRingLoopFile = loopSoundFile
 	// callAfter runs f once after d on the main loop; cancel (idempotent)
 	// stops it if it has not run.
 	callAfter = func(d time.Duration, f func()) (cancel func()) {
@@ -195,6 +196,8 @@ type callCtl struct {
 
 	ringStop  func() // stops the ringtone (nil: silent)
 	ringID    string // the call the ringtone is for
+	ringSound soundKind
+	ringPath  string
 	ringCap   func() // cancels the ring safety cap
 	ringOver  string // the call whose ring hit callRingMax
 	hold      func() // cancels the ended hold
@@ -297,14 +300,21 @@ func (ctl *callCtl) render() {
 // updateRing starts or stops the ringtone for the current call.
 func (ctl *callCtl) updateRing() {
 	c := ctl.call
+	sound, path := selectedSound(ctl.h, soundRing)
 	want := !ctl.down && callShouldRing(c, ctl.h.Prefs()) && ctl.ringOver != c.ID && !ctl.quiet(c.ID)
-	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID) {
+	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID || ctl.ringSound != sound || ctl.ringPath != path) {
 		ctl.stopRing()
 	}
 	if want && ctl.ringStop == nil {
 		id := c.ID
 		ctl.ringID = id
-		ctl.ringStop = callRingLoop(ctl.h, soundRing)
+		ctl.ringSound = sound
+		ctl.ringPath = path
+		if path != "" {
+			ctl.ringStop = callRingLoopFile(ctl.h, sound, path)
+		} else {
+			ctl.ringStop = callRingLoop(ctl.h, sound)
+		}
 		ctl.ringCap = callAfter(callRingMax, func() {
 			ctl.ringCap = nil
 			ctl.ringOver = id
@@ -328,7 +338,7 @@ func (ctl *callCtl) stopRing() {
 		ctl.ringStop()
 		ctl.ringStop = nil
 	}
-	ctl.ringID = ""
+	ctl.ringID, ctl.ringSound, ctl.ringPath = "", soundRing, ""
 }
 
 // reconsider re-checks the ring and the notification (preferences or

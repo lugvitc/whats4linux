@@ -243,17 +243,18 @@ func (s *callTestSeams) every(d time.Duration) int {
 
 // callTestSeams replaces the clock, ringtone and notification seams.
 type callTestSeams struct {
-	now       time.Time
-	timers    []*callTestTimer
-	tickers   int // running callEvery timers
-	tickFns   []func()
-	everies   []*callTestEvery
-	rings     int
-	stops     int
-	ringing   bool
-	notes     []callNotice
-	withdrawn []string
-	active    bool // the window counts as focused
+	now        time.Time
+	timers     []*callTestTimer
+	tickers    int // running callEvery timers
+	tickFns    []func()
+	everies    []*callTestEvery
+	rings      int
+	stops      int
+	ringing    bool
+	ringSounds []soundKind
+	notes      []callNotice
+	withdrawn  []string
+	active     bool // the window counts as focused
 }
 
 func callTestInstall(t *testing.T) *callTestSeams {
@@ -267,10 +268,11 @@ func callTestInstall(t *testing.T) *callTestSeams {
 	})
 	callNow = func() time.Time { return s.now }
 	callRingLoop = func(_ *Host, k soundKind) func() {
-		if k != soundRing {
+		if k != soundRing && k != soundRingSoft {
 			failf("ring kind %d", k)
 		}
 		s.rings++
+		s.ringSounds = append(s.ringSounds, k)
 		s.ringing = true
 		return func() { s.stops++; s.ringing = false }
 	}
@@ -527,6 +529,11 @@ func TestRingStopsOnStateChange(t *testing.T) {
 			u.c.host().ApplyPrefs(p)
 			if !s.ringing || s.rings != 3 {
 				failf("not ringing again: %d", s.rings)
+			}
+			p.IncomingCallRingtone = model.SoundPresetSoft
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 4 || s.stops != 3 || s.ringSounds[3] != soundRingSoft {
+				failf("ringtone change: rings %d stops %d sounds %v", s.rings, s.stops, s.ringSounds)
 			}
 			// Answering silences at once; the answer fails: ringing resumes.
 			b.setErr("answer", errors.New("boom"))

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -627,6 +629,125 @@ func TestSettingsDropdowns(t *testing.T) {
 			s.Theme = "light"
 			p.prefs.external(s)
 			return setTestDropdowns(p)[0].Selected() == 1
+		}},
+	)...)
+}
+
+func TestSettingsSoundPresets(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	var previewed []soundKind
+	prevPreview := settingsSoundPreview
+	settingsSoundPreview = func(_ *Host, k soundKind, _ string) { previewed = append(previewed, k) }
+	t.Cleanup(func() { settingsSoundPreview = prevPreview })
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open notifications", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("notifications")
+			return true
+		}},
+		uiStep{"choose call and message sounds", func(u *ui) bool {
+			p := setTestPage(u)
+			dds := setTestDropdowns(p)
+			if len(dds) != 2 || dds[0].Selected() != 0 || dds[1].Selected() != 0 {
+				failf("sound dropdowns: %v", dds)
+				return true
+			}
+			dds[0].SetSelected(1)
+			dds[1].SetSelected(1)
+			if got := p.prefs.Current(); got.IncomingCallRingtone != model.SoundPresetSoft || got.IncomingMessageSound != model.SoundPresetSoft {
+				failf("selected sounds: ringtone %q message %q", got.IncomingCallRingtone, got.IncomingMessageSound)
+			}
+			buttons := setTestFind(p.body, "settings-sound-preview")
+			if len(buttons) != 2 {
+				failf("preview buttons: %d", len(buttons))
+				return true
+			}
+			buttons[0].Emit("clicked")
+			buttons[1].Emit("clicked")
+			if !slices.Equal(previewed, []soundKind{soundRingSoft, soundIncomingSoft}) {
+				failf("previewed sounds: %v", previewed)
+			}
+			return true
+		}},
+		uiStep{"sound presets saved", func(u *ui) bool {
+			if setTestPage(u).prefs.Busy() {
+				return false
+			}
+			s := b.lastSave()
+			if s.IncomingCallRingtone != model.SoundPresetSoft || s.IncomingMessageSound != model.SoundPresetSoft {
+				return false
+			}
+			dds := setTestDropdowns(setTestPage(u))
+			return dds[0].Selected() == 1 && dds[1].Selected() == 1
+		}},
+	)...)
+}
+
+func TestSettingsCustomSoundImport(t *testing.T) {
+	setTestIsolate(t)
+	b := newSetTestBackend()
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(config, "config"))
+	source := filepath.Join(t.TempDir(), "ring.wav")
+	content := synthTone(soundIncoming)
+	if err := os.WriteFile(source, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevChoose := settingsSoundChooseFile
+	settingsSoundChooseFile = func(_ *Host, done func(string)) { done(source) }
+	t.Cleanup(func() { settingsSoundChooseFile = prevChoose })
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open notifications", func(u *ui) bool {
+			if !stepOpenSettings(u) {
+				return false
+			}
+			setTestPage(u).Select("notifications")
+			return true
+		}},
+		uiStep{"choose call sound file", func(u *ui) bool {
+			buttons := setTestFind(setTestPage(u).body, "settings-sound-choose")
+			if len(buttons) != 2 {
+				failf("sound file buttons: %d", len(buttons))
+				return true
+			}
+			buttons[0].Emit("clicked")
+			return true
+		}},
+		uiStep{"custom call sound copied and saved", func(u *ui) bool {
+			p := setTestPage(u)
+			if p.prefs.Busy() {
+				return false
+			}
+			s := p.prefs.Current()
+			if s.IncomingCallRingtone != model.SoundPresetCustom || s.IncomingCallSoundFile == "" {
+				return false
+			}
+			got, err := os.ReadFile(s.IncomingCallSoundFile)
+			if err != nil {
+				return false
+			}
+			if string(got) != string(content) {
+				failf("custom sound content changed")
+				return true
+			}
+			labels := setTestFind(p.body, "settings-sound-file-label")
+			filenameShown := false
+			for _, label := range labels {
+				if setTestAs[*gtk.Label](label).Text() == "Custom sound available: ring.wav" {
+					filenameShown = true
+				}
+			}
+			if !filenameShown {
+				failf("custom sound filename label not found among %d labels", len(labels))
+				return true
+			}
+			saved := b.lastSave()
+			return saved.IncomingCallRingtone == model.SoundPresetCustom && saved.IncomingCallSoundFile == s.IncomingCallSoundFile
 		}},
 	)...)
 }
