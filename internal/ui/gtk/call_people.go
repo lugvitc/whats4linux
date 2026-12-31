@@ -208,6 +208,7 @@ type callTile struct {
 	name   *gtk.Label
 	seq    uint64
 	broken bool // their pictures cannot be shown
+	hand   *gtk.Label
 }
 
 func newCallTile(h *Host, id string) *callTile {
@@ -222,6 +223,7 @@ func newCallTile(h *Host, id string) *callTile {
 	t.pic.SetContentFit(gtk.ContentFitCover)
 	t.pic.SetVisible(false)
 	t.root.AddOverlay(t.pic)
+	t.hand = newCallTileHand(t.root)
 	t.name.AddCSSClass("call-tile-name")
 	t.name.SetEllipsize(pango.EllipsizeEnd)
 	t.name.SetHAlign(gtk.AlignStart)
@@ -245,6 +247,7 @@ func (t *callTile) bind(p model.CallPerson) {
 		tip = callPersonState(p)
 	}
 	t.root.SetTooltipText(tip)
+	t.hand.SetVisible(p.HandRaised)
 }
 
 // callPersonRow is one person in the open list.
@@ -254,6 +257,7 @@ type callPersonRow struct {
 	name, state *gtk.Label
 	jid         string
 	jobs        *avatarJobs
+	hand        *gtk.Label
 	again       *callRingButton
 }
 
@@ -270,6 +274,8 @@ func newCallPersonRow(avatars *Context) *callPersonRow {
 	r.state = gtk.NewLabel("")
 	r.state.AddCSSClass("call-person-state")
 	r.root.Append(r.state)
+	r.hand = newCallHand()
+	r.root.InsertChildAfter(r.hand, r.name)
 	return r
 }
 
@@ -284,6 +290,7 @@ func (r *callPersonRow) bind(p model.CallPerson) {
 	}
 	r.state.SetText(callPersonState(p))
 	setClass(&r.root.Widget, "away", p.State != model.CallPersonJoined)
+	r.hand.SetVisible(p.HandRaised)
 }
 
 func (r *callPersonRow) release() {

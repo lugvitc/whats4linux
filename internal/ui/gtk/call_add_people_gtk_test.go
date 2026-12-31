@@ -440,7 +440,7 @@ func TestRingAgain(t *testing.T) {
 }
 
 func TestAddPeopleUnsupported(t *testing.T) {
-	b, _, _ := groupTestSetup(t, 3) // no model.CallPeopleService
+	b, _, _ := groupTestSetup(t, 3) // no model.CallPeopleService, no gestures
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
 		camDo("call", func(u *ui) { b.emit(groupTestCall(model.CallStateActive, nil)) }),
@@ -452,6 +452,8 @@ func TestAddPeopleUnsupported(t *testing.T) {
 				failf("offers what the backend lacks")
 			}
 			o.people.rows[0].again.ring()
+			sendCallReaction(u.c.host(), "👍")
+			raiseCallHand(u.c.host(), b.cur)
 			d := openCallAddDialog(u.c.host(), b.cur)
 			d.addPicked()
 			if d.errLabel.Text() != "Calls aren't available" {

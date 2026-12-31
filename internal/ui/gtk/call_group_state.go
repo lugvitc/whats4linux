@@ -119,14 +119,18 @@ func callPersonState(p model.CallPerson) string {
 	return i18n.T("In the call")
 }
 
-// callPeopleSorted lists who is in the call, then who is called, then who left,
-// each by name: the server's order changes with every update.
+// callPeopleSorted lists who is in the call, raised hands first, then who is
+// called, then who left, each by name: the server's order changes with every
+// update.
 func callPeopleSorted(g *model.CallGroup) []model.CallPerson {
 	if g == nil {
 		return nil
 	}
 	rank := map[string]int{model.CallPersonJoined: 0, model.CallPersonRinging: 1}
 	of := func(p model.CallPerson) int {
+		if p.HandRaised && p.State == model.CallPersonJoined {
+			return -1
+		}
 		if r, ok := rank[p.State]; ok {
 			return r
 		}
@@ -148,7 +152,7 @@ func callPeopleLine(g *model.CallGroup) string {
 	for _, p := range callPeopleSorted(g) {
 		switch p.State {
 		case model.CallPersonJoined:
-			in = append(in, callPersonName(p))
+			in = append(in, callHandMark(p)+callPersonName(p))
 		case model.CallPersonRinging:
 			ringing = append(ringing, callPersonName(p))
 		}

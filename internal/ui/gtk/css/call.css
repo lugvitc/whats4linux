@@ -464,7 +464,7 @@ button.call-device.active .call-device-check {
   opacity: 1;
 }
 
-/* ---------- the people in a call (call_add_people.go) ---------- */
+/* ---------- the people in a call (call_add_people.go, call_gestures.go) ---------- */
 
 /* The theme's own colour of an empty box can be white on white. */
 .forward-dialog .forward-check check:not(:checked) {
@@ -513,4 +513,50 @@ button.call-ring-again:hover {
 
 .dark button.call-ring-again:hover {
   background-color: rgba(255, 255, 255, 0.16);
+}
+
+.call-hand {
+  font-size: 13px;
+}
+
+.call-hand.call-tile-hand {
+  margin: 4px;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+/* Reactions, in the colours of the in-app notices (.toast in base.css). */
+.call-float {
+  padding: 3px 12px 3px 8px;
+  border-radius: 9999px;
+  background-color: #3b4a54;
+  color: #ffffff;
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition: opacity 160ms ease-in;
+}
+
+.dark .call-float {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}
+
+.call-float.leaving {
+  opacity: 0;
+}
+
+label.call-float-emoji {
+  font-size: 20px;
+}
+
+@keyframes call-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.call-float.motion-in {
+  animation: call-float-in 160ms ease-out;
 }
