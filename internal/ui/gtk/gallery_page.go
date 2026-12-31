@@ -355,11 +355,14 @@ type galleryTabView struct {
 	scroll  *gtk.ScrolledWindow
 	list    *gtk.ListView
 	store   *gtk.StringList
-	keys    []string                            // the store's keys
-	byKey   map[string]galleryGridRow           // row of each key
-	rev     map[string]int                      // in-place changes per message
-	month   int                                 // galleryMonthKey of the layout
-	cells   map[uintptr]*galleryCell            // set-up list items
+	keys      []string                            // the store's keys
+	byKey     map[string]galleryGridRow           // row of each key
+	rev       map[string]int                      // in-place changes per message
+	month     int                                 // galleryMonthKey of the layout
+	monthSet  map[string]bool                     // month labels present in keys
+	tailMonth string                              // last month header in keys
+	layoutVer uint64                              // bumped on every layout update
+	cells     map[uintptr]*galleryCell            // set-up list items
 	created int                                 // cells built (tests: virtualisation)
 	missing int                                 // binds without a row (tests)
 	geom    func() (value, upper, size float64) // nil: the adjustment (tests replace it)
@@ -546,16 +549,45 @@ func (v *galleryTabView) load() {
 		v.setStatus("loading")
 	}
 	gal, id, kind, post := p.gal, p.chat.ID, v.kind, p.h.c.Post
+	accept := v.pager.accept
+	ver := v.layoutVer
+	now := p.now()
+	month := galleryMonthKey(now)
+	per := 1
+	if v.kind == model.GalleryMedia {
+		per = v.cols
+	}
+	prevLen := len(v.keys)
+	tailMonth := v.tailMonth
+	var tailItems []model.Message
+	var tailRev map[string]int
+	if prevLen > 0 {
+		if lastRow, ok := v.byKey[v.keys[prevLen-1]]; ok && len(lastRow.Items) > 0 && len(lastRow.Items) < per {
+			tailItems = slices.Clone(lastRow.Items)
+			for _, m := range tailItems {
+				if n := v.rev[m.ID]; n > 0 {
+					if tailRev == nil {
+						tailRev = make(map[string]int, len(tailItems))
+					}
+					tailRev[m.ID] = n
+				}
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, galleryLoadTimeout)
 	go func() {
 		defer cancel()
 		msgs, err := gal.ChatGallery(ctx, id, kind, galleryPageSize, before)
-		post(func() { v.loaded(gen, msgs, err) })
+		var patch galleryPagePatch
+		if err == nil {
+			patch = galleryPreparePage(msgs, accept, now, per, prevLen, tailMonth, tailItems, tailRev)
+		}
+		post(func() { v.loaded(gen, msgs, patch, ver, month, err) })
 	}()
 }
 
 // loaded applies a finished page (main thread); stale pages are dropped.
-func (v *galleryTabView) loaded(gen int, msgs []model.Message, err error) {
+func (v *galleryTabView) loaded(gen int, msgs []model.Message, patch galleryPagePatch, ver uint64, month int, err error) {
 	if v.p.closed || gen != v.pager.gen || !v.pager.loading {
 		return
 	}
@@ -571,12 +603,61 @@ func (v *galleryTabView) loaded(gen int, msgs []model.Message, err error) {
 		}
 		return
 	}
-	v.pager.loaded(gen, msgs, galleryPageSize)
-	v.relayout()
+	added := v.pager.loaded(gen, msgs, galleryPageSize)
+	if v.canApplyPatch(patch, ver, month, len(added)) {
+		v.applyPatch(patch, month)
+	} else {
+		v.relayout()
+	}
 	// The adjustment's "changed" signal pages on after layout; a page that
 	// laid out nothing new (all rejected) needs this nudge.
 	if post := v.p.h.c.Post; post != nil {
 		post(v.maybeMore)
+	}
+}
+
+// canApplyPatch reports whether patch can be spliced directly without
+// rebuilding the whole layout.
+func (v *galleryTabView) canApplyPatch(patch galleryPagePatch, ver uint64, month, addedCount int) bool {
+	if !patch.ok || v.layoutVer != ver || galleryMonthKey(v.p.now()) != month || addedCount != patch.accepted {
+		return false
+	}
+	for _, l := range patch.newMonths {
+		if v.monthSet[l] {
+			return false
+		}
+	}
+	return true
+}
+
+// applyPatch splices a precomputed page patch into the list model in
+// O(len(patch.rows)) time (main thread).
+func (v *galleryTabView) applyPatch(patch galleryPagePatch, month int) {
+	v.layoutVer++
+	v.month = month
+	if len(patch.rows) > 0 {
+		if patch.removed == 1 {
+			delete(v.byKey, v.keys[patch.pos])
+			v.keys = append(v.keys[:patch.pos], patch.keys...)
+		} else {
+			v.keys = append(v.keys, patch.keys...)
+		}
+		for i, r := range patch.rows {
+			v.byKey[patch.keys[i]] = r
+		}
+		if v.monthSet == nil {
+			v.monthSet = map[string]bool{}
+		}
+		for _, l := range patch.newMonths {
+			v.monthSet[l] = true
+		}
+		v.tailMonth = patch.tailMonth
+		v.store.Splice(uint(patch.pos), uint(patch.removed), patch.keys)
+	}
+	if len(v.pager.items) == 0 && v.pager.done {
+		v.setStatus("empty")
+	} else {
+		v.setStatus("items")
 	}
 }
 
@@ -594,6 +675,7 @@ func (v *galleryTabView) relayout() {
 	if !v.pager.started {
 		return
 	}
+	v.layoutVer++
 	now := v.p.now()
 	v.month = galleryMonthKey(now)
 	per := 1
@@ -603,12 +685,19 @@ func (v *galleryTabView) relayout() {
 	rows := galleryRows(v.pager.items, now, per)
 	keys := make([]string, len(rows))
 	byKey := make(map[string]galleryGridRow, len(rows))
+	monthSet := map[string]bool{}
+	tailMonth := ""
 	for i, r := range rows {
 		keys[i] = r.key(v.rev)
 		byKey[keys[i]] = r
+		if r.Header != "" {
+			monthSet[r.Header] = true
+			tailMonth = r.Header
+		}
 	}
 	sp := galleryDiff(v.keys, keys)
 	v.keys, v.byKey = keys, byKey
+	v.monthSet, v.tailMonth = monthSet, tailMonth
 	if !sp.empty() {
 		v.store.Splice(uint(sp.pos), uint(sp.removed), sp.added)
 	}

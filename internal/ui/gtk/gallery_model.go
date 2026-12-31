@@ -217,6 +217,112 @@ func galleryRows(items []model.Message, now time.Time, perRow int) []galleryGrid
 	return rows
 }
 
+// galleryPagePatch is a precomputed incremental splice for a newly
+// fetched gallery page. It is built off the main thread in O(len(page))
+// time when the page extends the current layout's tail without
+// revisiting an earlier month. When ok is false the main thread falls
+// back to a full relayout.
+type galleryPagePatch struct {
+	rows      []galleryGridRow
+	keys      []string
+	pos       int
+	removed   int
+	newMonths []string
+	tailMonth string
+	accepted  int
+	ok        bool
+}
+
+// galleryPreparePage computes the rows, keys and splice range for a raw
+// page appended after prevLen existing rows whose last month section is
+// tailMonth and whose last row contains tailItems (with tailRev holding
+// any in-place revision counts for tailItems). accept matches
+// galleryPager.accept. No GTK; safe to call from a worker goroutine.
+func galleryPreparePage(
+	page []model.Message,
+	accept func(model.Message) bool,
+	now time.Time,
+	perRow int,
+	prevLen int,
+	tailMonth string,
+	tailItems []model.Message,
+	tailRev map[string]int,
+) galleryPagePatch {
+	perRow = max(perRow, 1)
+	inPage := make(map[string]bool, len(page))
+	var added []model.Message
+	for _, m := range page {
+		if m.ID == "" || inPage[m.ID] {
+			continue
+		}
+		inPage[m.ID] = true
+		if accept == nil || accept(m) {
+			added = append(added, m)
+		}
+	}
+	if len(added) == 0 {
+		return galleryPagePatch{pos: prevLen, tailMonth: tailMonth, ok: true}
+	}
+	var labels []string
+	months := map[string][]model.Message{}
+	for _, m := range added {
+		l := galleryMonthLabel(m.At, now)
+		if _, exists := months[l]; !exists {
+			labels = append(labels, l)
+		}
+		months[l] = append(months[l], m)
+	}
+	// If the page visits a new month first and then loops back to the
+	// existing tail month, those items belong inside the earlier section.
+	if tailMonth != "" {
+		for _, l := range labels[1:] {
+			if l == tailMonth {
+				return galleryPagePatch{}
+			}
+		}
+	}
+	p := galleryPagePatch{
+		pos:       prevLen,
+		accepted:  len(added),
+		tailMonth: labels[len(labels)-1],
+		ok:        true,
+	}
+	for idx, l := range labels {
+		ms := months[l]
+		if idx == 0 && tailMonth != "" && l == tailMonth {
+			if len(tailItems) > 0 && len(tailItems) < perRow {
+				p.pos = prevLen - 1
+				p.removed = 1
+				combined := make([]model.Message, 0, len(tailItems)+len(ms))
+				combined = append(combined, tailItems...)
+				combined = append(combined, ms...)
+				for i := 0; i < len(combined); i += perRow {
+					p.rows = append(p.rows, galleryGridRow{Items: combined[i:min(i+perRow, len(combined))]})
+				}
+			} else {
+				for i := 0; i < len(ms); i += perRow {
+					p.rows = append(p.rows, galleryGridRow{Items: ms[i:min(i+perRow, len(ms))]})
+				}
+			}
+			continue
+		}
+		p.newMonths = append(p.newMonths, l)
+		p.rows = append(p.rows, galleryGridRow{Header: l})
+		for i := 0; i < len(ms); i += perRow {
+			p.rows = append(p.rows, galleryGridRow{Items: ms[i:min(i+perRow, len(ms))]})
+		}
+	}
+	p.keys = make([]string, len(p.rows))
+	for i, r := range p.rows {
+		if i == 0 && p.removed == 1 {
+			p.keys[i] = r.key(tailRev)
+		} else {
+			p.keys[i] = r.key(nil)
+		}
+	}
+	return p
+}
+
 // galleryLink returns the first openable http(s) link of m: URL entities
 // (their normalized Data, else the text they cover), then the link
 // preview. host is the host as it may be displayed (safeLinkHost:
