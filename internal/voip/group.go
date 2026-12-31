@@ -348,7 +348,7 @@ func (m *Manager) watchAloneLocked(call *meowcaller.Call) {
 		return
 	}
 	limit := groupAloneAfter
-	if g.voiceChat && g.answered {
+	if g.voiceChat && g.answered || m.link != nil { // nobody was called: others come when they like
 		limit = voiceChatAloneAfter
 	}
 	var timer *time.Timer
