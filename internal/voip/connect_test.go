@@ -148,7 +148,7 @@ func TestCallThatFailsToConnect(t *testing.T) {
 			l.accept()
 		}, "remote hangup", " ended " + EndNoConnection},
 
-		{"we hang up", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, endHangup, " ended " + endHangup},
+		{"we hang up", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna); l.answer() }, EndHangup, " ended " + EndHangup},
 		{"they do not pick up", func(t *testing.T, l *connectTestLine) { l.begin(t, "outgoing", groupTestAna); l.answer() }, "timeout", " ended timeout"},
 		{"they decline", func(t *testing.T, l *connectTestLine) { l.begin(t, "outgoing", groupTestAna); l.answer() }, EndRejected, " ended " + EndRejected},
 		{"nobody answered here", func(t *testing.T, l *connectTestLine) { l.begin(t, "incoming", groupTestAna) }, "media_lost", " missed media_lost"},

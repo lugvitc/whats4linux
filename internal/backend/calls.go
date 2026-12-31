@@ -102,7 +102,7 @@ func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt i
 		switch {
 		case connectedAt <= 0 && elsewhere != "":
 			m.Text = title + "\n" + elsewhere
-		case connectedAt <= 0 && reason == voip.EndRejected && !m.FromMe: // here
+		case connectedAt <= 0 && !m.FromMe && (reason == voip.EndRejected || reason == voip.EndHangup && !voiceChat): // here
 			m.Text = title + "\nDeclined"
 		case voiceChat && state == "missed":
 			m.Text = "Missed voice chat\nNot joined" // there may be nothing to call back
@@ -110,7 +110,7 @@ func (h *callHistory) CallEnded(id, state, reason string, connectedAt, endedAt i
 			m.Text = title + "\nFailed"
 		case voiceChat && connectedAt <= 0:
 			m.Text = title + "\nNobody joined"
-		case state == "missed":
+		case state == "missed", connectedAt <= 0 && !m.FromMe: // or they were gone as we answered
 			m.Text = "Missed " + strings.ToLower(title) + "\nClick to call back"
 		case connectedAt > 0:
 			m.Text = title + "\n" + callDuration(max(1, endedAt-connectedAt))

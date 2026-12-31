@@ -103,7 +103,7 @@ func TestUnansweredEnd(t *testing.T) {
 		"remote hangup":      "missed",
 		endLeft:              "missed",
 		EndRejected:          "ended",
-		endHangup:            "ended",
+		EndHangup:            "ended",
 		EndAcceptedElsewhere: "ended",
 		EndRejectedElsewhere: "ended",
 	} {

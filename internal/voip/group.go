@@ -450,7 +450,7 @@ func (m *Manager) Leave() error {
 	if call == nil || m.leaveRinging(call) {
 		return nil
 	}
-	m.callOver(record, endHangup) // before anything that can take time
+	m.callOver(record, EndHangup) // before anything that can take time
 	told := make(chan error, 1)
 	go func() { told <- hangupFn(call) }()
 	select {

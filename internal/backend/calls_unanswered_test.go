@@ -30,18 +30,22 @@ func TestCallTakenElsewhereHistory(t *testing.T) {
 		connected        int64
 		want             string
 	}{
-		"answered":         {state: "ended", reason: voip.EndAcceptedElsewhere, want: "Voice call\nAnswered on another device"},
-		"answered, video":  {video: true, state: "ended", reason: voip.EndAcceptedElsewhere, want: "Video call\nAnswered on another device"},
-		"still missed":     {state: "missed", reason: voip.EndAcceptedElsewhere, want: "Voice call\nAnswered on another device"},
-		"declined":         {state: "ended", reason: voip.EndRejectedElsewhere, want: "Voice call\nDeclined"},
-		"declined here":    {state: "ended", reason: voip.EndRejected, want: "Voice call\nDeclined"},
-		"we called":        {outgoing: true, state: "ended", reason: voip.EndRejected, want: "Voice call\nNo answer"},
-		"voice chat":       {voiceChat: true, state: "ended", reason: voip.EndAcceptedElsewhere, want: "Voice chat\nJoined on another device"},
-		"voice chat, no":   {voiceChat: true, state: "ended", reason: voip.EndRejectedElsewhere, want: "Voice chat\nDeclined"},
-		"talked here too":  {state: "ended", reason: voip.EndAcceptedElsewhere, connected: t0.Unix() + 5, want: "Voice call\n15 seconds"},
-		"never connected":  {state: "ended", reason: voip.EndNoConnection, want: "Voice call\nFailed"},
-		"voice chat, dead": {voiceChat: true, state: "ended", reason: voip.EndNoConnection, want: "Voice chat\nFailed"},
-		"nobody":           {state: "missed", reason: "timeout", want: "Missed voice call\nClick to call back"},
+		"answered":          {state: "ended", reason: voip.EndAcceptedElsewhere, want: "Voice call\nAnswered on another device"},
+		"answered, video":   {video: true, state: "ended", reason: voip.EndAcceptedElsewhere, want: "Video call\nAnswered on another device"},
+		"still missed":      {state: "missed", reason: voip.EndAcceptedElsewhere, want: "Voice call\nAnswered on another device"},
+		"declined":          {state: "ended", reason: voip.EndRejectedElsewhere, want: "Voice call\nDeclined"},
+		"declined here":     {state: "ended", reason: voip.EndRejected, want: "Voice call\nDeclined"},
+		"we called":         {outgoing: true, state: "ended", reason: voip.EndRejected, want: "Voice call\nNo answer"},
+		"voice chat":        {voiceChat: true, state: "ended", reason: voip.EndAcceptedElsewhere, want: "Voice chat\nJoined on another device"},
+		"voice chat, no":    {voiceChat: true, state: "ended", reason: voip.EndRejectedElsewhere, want: "Voice chat\nDeclined"},
+		"talked here too":   {state: "ended", reason: voip.EndAcceptedElsewhere, connected: t0.Unix() + 5, want: "Voice call\n15 seconds"},
+		"never connected":   {state: "ended", reason: voip.EndNoConnection, want: "Voice call\nFailed"},
+		"voice chat, dead":  {voiceChat: true, state: "ended", reason: voip.EndNoConnection, want: "Voice chat\nFailed"},
+		"nobody":            {state: "missed", reason: "timeout", want: "Missed voice call\nClick to call back"},
+		"gone as we answer": {state: "ended", reason: "remote hangup", want: "Missed voice call\nClick to call back"},
+		"gone, video":       {video: true, state: "ended", want: "Missed video call\nClick to call back"},
+		"hung up by us":     {state: "ended", reason: voip.EndHangup, want: "Voice call\nDeclined"},
+		"called, hung up":   {outgoing: true, state: "ended", reason: voip.EndHangup, want: "Voice call\nNo answer"},
 	} {
 		if tc.voiceChat {
 			h.MarkVoiceChat(id)

@@ -311,7 +311,7 @@ func (m *Manager) letIn(call *meowcaller.Call) {
 // noteLinkEndLocked keeps why the wait to be let into the current call is over,
 // unless we gave it up.
 func (m *Manager) noteLinkEndLocked(reason string) {
-	if m.link == nil || m.link.in || reason == endHangup || m.endReason != "" {
+	if m.link == nil || m.link.in || reason == EndHangup || m.endReason != "" {
 		return
 	}
 	m.endReason = EndNotLetIn

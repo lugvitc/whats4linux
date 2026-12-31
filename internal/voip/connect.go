@@ -99,7 +99,7 @@ func (m *Manager) noteNoConnectionLocked(reason string) {
 	case m.endReason != "" || m.media != m.call || m.mediaReady: // media: we took or placed it
 		return
 	case reason == endMediaLost:
-	case reason == endHangup || reason == EndRejected || takenElsewhere(reason):
+	case reason == EndHangup || reason == EndRejected || takenElsewhere(reason):
 		return
 	case m.group != nil || !m.connectingLocked():
 		return

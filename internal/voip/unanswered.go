@@ -24,7 +24,7 @@ const (
 	// EndRejected is the reason of a call that was declined, here if it was one
 	// to us (the library's word).
 	EndRejected = "rejected"
-	endHangup   = "hangup" // we ended it: likewise
+	EndHangup   = "hangup" // we ended it: likewise
 	endLeft     = "left"   // we left it to the user's phone, see Leave
 )
 
@@ -36,7 +36,7 @@ func takenElsewhere(reason string) bool {
 // unansweredEnd is the state and the reason that the history gets for a call to
 // us that was not answered here and ended for reason.
 func unansweredEnd(reason string) (state, why string) {
-	if takenElsewhere(reason) || reason == EndRejected || reason == endHangup {
+	if takenElsewhere(reason) || reason == EndRejected || reason == EndHangup {
 		return "ended", reason
 	}
 	return "missed", reason

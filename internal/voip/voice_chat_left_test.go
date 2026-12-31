@@ -29,7 +29,7 @@ func leave(m *Manager, call *meowcaller.Call) {
 	r := m.recordOfLocked(call)
 	m.mu.Unlock()
 	if r != nil {
-		m.callOver(r, endHangup)
+		m.callOver(r, EndHangup)
 	}
 }
 
