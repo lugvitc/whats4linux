@@ -244,6 +244,7 @@ func (b *Backend) ListAudioDevices(ctx context.Context) (model.AudioDevices, err
 	}
 	d := b.x.audio
 	d.Inputs, d.Outputs = slices.Clone(d.Inputs), slices.Clone(d.Outputs)
+	d.InputID, d.OutputID = b.usedDevicesLocked()
 	return d, nil
 }
 
@@ -277,7 +278,7 @@ func (b *Backend) setAudio(id string, input bool) error {
 		b.x.audio.OutputID = id
 	}
 	if b.callBusyLocked() {
-		b.call.InputID, b.call.OutputID = b.x.audio.InputID, b.x.audio.OutputID
+		b.devicePickedLocked(input)
 		b.setCallLocked(b.call.State)
 	}
 	return nil
