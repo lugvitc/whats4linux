@@ -454,16 +454,14 @@ type mentionRepl struct{ a, b, n int }
 // RichTextWithNames is RichText with each mention shown as "@Name" when name
 // knows its JID, else as "@<number>" (the JID's user part). Entities after or
 // around a mention move with the new text; an entity boundary inside a
-// replaced mention snaps to its edge. A nil name leaves the text as sent.
+// replaced mention snaps to its edge. A nil name leaves user mentions as
+// sent, but group mentions still drop their "@g.us" suffix.
 func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string, []AttrSpan) {
 	body, moved, _ := expandMentions(text, ents, name)
 	return RichText(body, moved)
 }
 
 func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []model.Entity, []mentionRepl) {
-	if name == nil {
-		return text, ents, nil
-	}
 	ents = validEntities(text, ents)
 	var mentions []model.Entity
 	for _, e := range ents {
@@ -483,6 +481,9 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 	for _, m := range mentions {
 		if m.Offset < pos {
 			continue // overlaps the previous mention
+		}
+		if name == nil && !MentionGroup(m.Data) {
+			continue // nil names keep user mentions as sent
 		}
 		shown := mentionShown(m.Data, name)
 		if shown == "" {
@@ -529,17 +530,20 @@ func isolateName(n string) string {
 	return n
 }
 
-// mentionShown is the shown text of a mention of jid: "@Name" or "@<user>";
-// "" keeps the original text (a JID without a user part).
+// mentionShown is the shown text of a mention of jid: "@Name" or "@<user>".
+// A group JID falls back to its digits only, never the "@g.us" suffix; ""
+// keeps the original text (a JID without a user part).
 func mentionShown(jid string, name NameFunc) string {
-	if n, ok := name(jid); ok {
-		n = strings.TrimSpace(strings.ToValidUTF8(n, "�"))
-		n = strings.NewReplacer("\n", " ", "\r", " ").Replace(n)
-		if len(n) > maxMentionName {
-			n = cutNameUTF8(n, maxMentionName) + "…"
-		}
-		if n = isolateName(n); n != "" {
-			return "@" + n
+	if name != nil {
+		if n, ok := name(jid); ok {
+			n = strings.TrimSpace(strings.ToValidUTF8(n, "�"))
+			n = strings.NewReplacer("\n", " ", "\r", " ").Replace(n)
+			if len(n) > maxMentionName {
+				n = cutNameUTF8(n, maxMentionName) + "…"
+			}
+			if n = isolateName(n); n != "" {
+				return "@" + n
+			}
 		}
 	}
 	user, _, _ := strings.Cut(jid, "@")

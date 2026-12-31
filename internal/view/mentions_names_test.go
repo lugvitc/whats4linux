@@ -160,6 +160,195 @@ func TestRichTextWithNamesEdgeCases(t *testing.T) {
 	}
 }
 
+func TestMentionGroup(t *testing.T) {
+	for _, jid := range []string{"123@g.us", "12036336714014632@g.us"} {
+		if !MentionGroup(jid) {
+			t.Errorf("MentionGroup(%q) = false", jid)
+		}
+	}
+	for _, jid := range []string{"", "123@s.whatsapp.net", "123@lid", "123:5@g.us", "123.0:2@g.us",
+		"@g.us", "abc@g.us", "123@g.usx", "g.us", "123@hosted.lid"} {
+		if MentionGroup(jid) {
+			t.Errorf("MentionGroup(%q) = true", jid)
+		}
+	}
+	// MentionUser stays user-only.
+	if got := MentionUser("123@g.us"); got != "" {
+		t.Fatalf("MentionUser(group) = %q", got)
+	}
+}
+
+func TestRichTextWithNamesGroupMention(t *testing.T) {
+	const (
+		group = "12036336714014632@g.us"
+		ravi  = "919800000001@s.whatsapp.net"
+	)
+	groupTok := "@" + group
+	names := mnNames(map[string]string{group: "casual@LUGVITC", ravi: "Ravi"})
+	markup := "*hi* " + groupTok + " and @919800000001 _now_"
+	text, ents := textfmt.Parse(markup, []string{group, ravi})
+
+	got, spans := RichTextWithNames(text, ents, names)
+	if want := "hi @casual@LUGVITC and @Ravi now"; got != want {
+		t.Fatalf("text %q, want %q", got, want)
+	}
+	if strings.Contains(got, "@g.us") {
+		t.Fatalf("group suffix leaked: %q", got)
+	}
+	gotSpans := strings.Join(mnSpanTexts(got, spans), " / ")
+	wantSpans := "hi|B / @casual@LUGVITC|M:" + group + " / @Ravi|M:" + ravi + " / now|I"
+	if gotSpans != wantSpans {
+		t.Fatalf("spans\n got %s\nwant %s", gotSpans, wantSpans)
+	}
+	found := false
+	for _, sp := range spans {
+		if sp.Mention == group {
+			found = true
+			if got[sp.Start:sp.End] != "@casual@LUGVITC" {
+				t.Fatalf("group span covers %q", got[sp.Start:sp.End])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no group mention span: %+v", spans)
+	}
+
+	// Unknown group name falls back to the group's digits, never the suffix;
+	// the following user mention and italic still shift correctly.
+	got, spans = RichTextWithNames(text, ents, mnNames(nil))
+	if want := "hi @12036336714014632 and @919800000001 now"; got != want {
+		t.Fatalf("fallback %q, want %q", got, want)
+	}
+	if strings.Contains(got, "@g.us") {
+		t.Fatalf("group suffix leaked in fallback: %q", got)
+	}
+	for _, sp := range spans {
+		if sp.Mention == group && got[sp.Start:sp.End] != "@12036336714014632" {
+			t.Fatalf("group fallback span covers %q", got[sp.Start:sp.End])
+		}
+	}
+}
+
+func TestGroupMentionStandaloneAndNilNames(t *testing.T) {
+	const group = "12036336714014632@g.us"
+	groupTok := "@" + group
+	text, ents := textfmt.Parse(groupTok+" hi", nil)
+	if text != groupTok+" hi" || len(ents) != 1 || ents[0].Data != group {
+		t.Fatalf("standalone parse: %q %+v", text, ents)
+	}
+	for _, tc := range []struct {
+		name string
+		nf   NameFunc
+		want string
+	}{
+		{"resolved", mnNames(map[string]string{group: "LUGVITC"}), "@LUGVITC hi"},
+		{"unknown", mnNames(nil), "@12036336714014632 hi"},
+		{"nil NameFunc", nil, "@12036336714014632 hi"},
+	} {
+		got, spans := RichTextWithNames(text, ents, tc.nf)
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		if strings.Contains(got, "@g.us") {
+			t.Errorf("%s: group suffix leaked: %q", tc.name, got)
+		}
+		if len(spans) != 1 || spans[0].Mention != group || got[spans[0].Start:spans[0].End] != strings.TrimSuffix(tc.want, " hi") {
+			t.Errorf("%s: spans %+v in %q", tc.name, spans, got)
+		}
+	}
+	// Previews also drop the suffix when no name resolver is available.
+	c := model.Chat{ID: "g@g.us", Kind: model.ChatGroup, LastMessage: text, LastEntities: ents, LastSender: "Kavya"}
+	for _, tc := range []struct {
+		name string
+		nf   NameFunc
+		want string
+	}{
+		{"preview resolved", mnNames(map[string]string{group: "LUGVITC"}), "Kavya: @LUGVITC hi"},
+		{"preview raw fallback", nil, "Kavya: @12036336714014632 hi"},
+	} {
+		got, _ := PreviewRichWithNames(c, tc.nf)
+		if got != tc.want || strings.Contains(got, "@g.us") {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestGroupMentionNameSanitized(t *testing.T) {
+	const group = "777@g.us"
+	text, ents := textfmt.Parse("@"+group+" hi", []string{group})
+	for _, tc := range []struct {
+		name  string
+		known bool
+		want  string
+	}{
+		{"Group Name", true, "@Group Name hi"},
+		{"", true, "@777 hi"},
+		{"   ", true, "@777 hi"},
+		{"A\nB", true, "@A B hi"},
+		{"A\rB", true, "@A B hi"},
+		{"a\xffb", true, "@a\uFFFDb hi"},
+		{"\u202Eabc", true, "@abc hi"},
+		{"שלום", true, "@\u2068שלום\u2069 hi"},
+	} {
+		nf := func(string) (string, bool) { return tc.name, tc.known }
+		got, spans := RichTextWithNames(text, ents, nf)
+		if got != tc.want {
+			t.Errorf("name %q: %q, want %q", tc.name, got, tc.want)
+		}
+		if strings.Contains(got, "@g.us") {
+			t.Errorf("name %q: group suffix leaked: %q", tc.name, got)
+		}
+		wantMention := strings.TrimSuffix(tc.want, " hi")
+		if len(spans) != 1 || spans[0].Start != 0 || spans[0].End != len(wantMention) ||
+			got[spans[0].Start:spans[0].End] != wantMention || spans[0].Mention != group {
+			t.Errorf("name %q: spans %+v in %q", tc.name, spans, got)
+		}
+	}
+	long := strings.Repeat("é", 300)
+	got, spans := RichTextWithNames(text, ents, mnNames(map[string]string{group: long}))
+	wantMention := strings.TrimSuffix(got, " hi")
+	if !strings.HasPrefix(got, "@é") || !strings.HasSuffix(got, "… hi") || len(wantMention) > 1+maxMentionName+len("…") {
+		t.Fatalf("long name %d bytes: %q", len(got), got)
+	}
+	if strings.Contains(got, "@g.us") {
+		t.Fatalf("long name leaked suffix: %q", got)
+	}
+	if len(spans) != 1 || spans[0].Mention != group || got[spans[0].Start:spans[0].End] != wantMention {
+		t.Fatalf("long name spans %+v in %q", spans, got)
+	}
+}
+
+func TestGroupMentionSpanOffsets(t *testing.T) {
+	text := "x @123@g.us and @456"
+	ents := []model.Entity{
+		ent(textfmt.Mention, 2, len("@123@g.us"), "123@g.us"),
+		ent(textfmt.Mention, 2+len("@123@g.us")+len(" and "), 4, "456@lid"),
+	}
+	names := mnNames(map[string]string{"123@g.us": "G", "456@lid": "B"})
+	got, spans := RichTextWithNames(text, ents, names)
+	if got != "x @G and @B" {
+		t.Fatalf("text %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{
+		{Start: 2, End: 4, Mention: "123@g.us"},
+		{Start: 9, End: 11, Mention: "456@lid"},
+	})
+
+	text = "x @123@g.us y"
+	ents = []model.Entity{
+		ent(textfmt.Mention, 2, len("@123@g.us"), "123@g.us"),
+		ent(textfmt.Italic, 2+len("@123@g.us")+1, 1),
+	}
+	got, spans = RichTextWithNames(text, ents, mnNames(map[string]string{"123@g.us": "Group"}))
+	if got != "x @Group y" {
+		t.Fatalf("following entity text %q", got)
+	}
+	spansEqual(t, spans, []AttrSpan{
+		{Start: 2, End: 8, Mention: "123@g.us"},
+		{Start: 9, End: 10, Italic: true},
+	})
+}
+
 func TestCutNameUTF8(t *testing.T) {
 	if cutNameUTF8("abc", 5) != "abc" || cutNameUTF8("héllo", 2) != "h" || cutNameUTF8("héllo", 3) != "hé" {
 		t.Fatal("cutNameUTF8")

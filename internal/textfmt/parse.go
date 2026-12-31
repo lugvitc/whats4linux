@@ -74,7 +74,9 @@ func markerOf(t EntityType) string {
 // Parse turns WhatsApp markup into plain text + entities. mentions are the
 // message's ContextInfo.MentionedJID strings; "@<user>" tokens whose digits
 // equal a mentioned JID's user part become Mention entities (Data = full JID);
-// the "@<user>" text is kept as-is.
+// the "@<user>" text is kept as-is. A full "@<digits>@g.us" token is a group
+// mention covering the whole token (Data = the group JID), whether or not
+// mentions lists it; it takes precedence over a same-prefix user mention.
 //
 // Invalid UTF-8 is replaced with U+FFFD first, so the returned text is always
 // valid (Pango requires it). Entities are sorted by Offset, outer before inner.
@@ -153,12 +155,17 @@ func newParser(src string, mentions []string) *parser {
 
 // mentionIndex maps the user part of each JID ("1234" for "1234@lid",
 // "1234:5@s.whatsapp.net" or "1234.0:5@s.whatsapp.net") to the JID. Non-numeric
-// users are ignored; the first JID for a user wins.
+// users are ignored; the first JID for a user wins. Group JIDs ("<digits>@g.us")
+// are not indexed as bare mentions: they match only the full "@<digits>@g.us"
+// token, so they never swallow a same-prefix user mention.
 func mentionIndex(jids []string) map[string]string {
 	m := map[string]string{}
 	for _, jid := range jids {
 		at := strings.IndexByte(jid, '@')
 		if at <= 0 {
+			continue
+		}
+		if jid[at+1:] == "g.us" {
 			continue
 		}
 		user := jid[:at]
@@ -419,9 +426,6 @@ func (p *parser) inline(lo, hi int, active uint8) {
 // mention returns the end of a standalone mention and its JID (empty
 // for @all), or zero when no token matches the message's metadata.
 func (p *parser) mention(i, hi int) (int, string) {
-	if !p.all && len(p.mentions) == 0 {
-		return 0, ""
-	}
 	if i > 0 {
 		if prev, _ := utf8.DecodeLastRuneInString(p.src[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
 			return 0, ""
@@ -442,14 +446,29 @@ func (p *parser) mention(i, hi int) (int, string) {
 	if j == i+1 {
 		return 0, ""
 	}
-	if j < len(p.src) {
-		if next, _ := utf8.DecodeRuneInString(p.src[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-			return 0, ""
-		}
+	// A group mention is the full "@<digits>@g.us" token, suffix included.
+	// It is recognized even without mentions metadata (the raw text still
+	// formats) and wins over a bare mention with the same digits.
+	if end := j + len("@g.us"); end <= hi && strings.HasPrefix(p.src[j:end], "@g.us") && tokenEnd(p.src, end, hi) {
+		return end, p.src[i+1:j] + "@g.us"
+	}
+	if !tokenEnd(p.src, j, hi) {
+		return 0, ""
 	}
 	jid, ok := p.mentions[p.src[i+1:j]]
 	if !ok {
 		return 0, ""
 	}
 	return j, jid
+}
+
+// tokenEnd reports whether a mention token may end at end before hi: the
+// next rune must not continue the word (letter, digit or underscore), unless
+// end is the span boundary (the closing markup marker follows).
+func tokenEnd(src string, end, hi int) bool {
+	if end >= hi || end >= len(src) {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(src[end:])
+	return !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_'
 }
