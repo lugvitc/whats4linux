@@ -117,7 +117,8 @@ type Manager struct {
 	group    *groupCall
 	heard    []*heardCall
 	onNotice func(Notice)
-	noticeMu sync.Mutex // serializes the calls of onNotice; taken before mu
+	noticeMu sync.Mutex       // serializes the calls of onNotice; taken before mu
+	joined   *meowcaller.Call // the voice chat we asked to be let into (voice_chat_join.go)
 
 	// Our own camera (camera_control.go). camera is the latest run of the
 	// current call, cameraLive the one whose pictures go out.
@@ -613,14 +614,13 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	started := make(chan struct{}) // closed once the history has the call
 	peer := call.Peer().String()
 	var sink *videoReceiver
-	voiceChat := false
-	if group {
+	heard := m.heardLocked(call.ID())
+	voiceChat := heard != nil && heard.VoiceChat
+	if group || voiceChat { // the library may know nobody in it yet
 		jid := ""
 		if chatJID != peer {
 			jid = chatJID
 		}
-		heard := m.heardLocked(call.ID())
-		voiceChat = heard != nil && heard.VoiceChat
 		m.group = m.newGroupCall(st, jid, voiceChat)
 		m.group.answered = direction == "incoming"
 		if direction == "outgoing" {
@@ -636,11 +636,11 @@ func (m *Manager) adopt(call *meowcaller.Call, direction, chatJID string) error 
 	m.videoSink = sink
 	m.video = video
 	m.videoBase = video
-	m.videoActive = video && !group // there the pictures say it
+	m.videoActive = video && m.group == nil // there the pictures say it
 	m.missed = func(reason string) {
 		m.finish(call, started, func(h History) { h.CallEnded(call.ID(), "missed", reason, 0, time.Now().Unix()) })
 	}
-	if group {
+	if m.group != nil {
 		m.limitRingLocked(call)
 	}
 	hist := m.history
@@ -717,7 +717,7 @@ func (m *Manager) watch(call *meowcaller.Call, direction string, started <-chan 
 		log.Printf("voip: call %s ended: %s", call.ID(), reason)
 		m.noteEndReason(call, reason)
 		state := "ended"
-		if direction == "incoming" && !answered.Load() {
+		if direction == "incoming" && !answered.Load() && !m.hasJoined(call) {
 			state = "missed"
 		}
 		endedAt := time.Now().Unix()

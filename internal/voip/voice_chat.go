@@ -15,10 +15,10 @@ import (
 // like.
 //
 // Others' voice chats arrive as up to two offers with the same call ID. The
-// first goes to everybody and only announces the chat; as far as is known the
-// server refuses a linked device that accepts it. The second, marked as
-// joinable, comes when somebody in the chat rings us, and can be answered like
-// a group call. (The marks are from WhiskeySockets/Baileys#3281; WhatsApp
+// first goes to everybody and only announces the chat: the server refuses whoever
+// accepts it, but can be asked to be let in (voice_chat_join.go). The second,
+// marked as joinable, comes when somebody in the chat rings us, and can be
+// answered like a group call. (The marks are from WhiskeySockets/Baileys#3281; WhatsApp
 // documents neither.)
 
 // voiceChatAloneAfter is how long a voice chat waits for others, both for the
@@ -39,11 +39,11 @@ type historyVoiceChat interface {
 	MarkVoiceChat(id string)
 }
 
-// PlaceVoiceChat starts a voice chat in the WhatsApp group. An offer names at
-// most MaxGroupPeople: in a larger group these are the first of members.
+// PlaceVoiceChat starts a voice chat in the WhatsApp group. members are all the
+// others in it.
 func (m *Manager) PlaceVoiceChat(ctx context.Context, group string, members []string) error {
 	if len(members) > MaxGroupPeople {
-		members = members[:MaxGroupPeople]
+		return m.placeLargeVoiceChat(ctx, group, members)
 	}
 	return m.placeGroup(ctx, group, members, meowcaller.GroupCallOptions{GroupJID: group, VoiceChat: true})
 }
@@ -71,7 +71,7 @@ func (m *Manager) rememberVoiceChat(call *meowcaller.Call, group string) {
 // that it did.
 func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
 	code, refused := strings.CutPrefix(reason, "server:")
-	if !refused {
+	if !refused && reason != joinTimeout {
 		return
 	}
 	m.mu.Lock()
@@ -80,7 +80,12 @@ func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
 		return
 	}
 	m.endReason = EndRefused
-	if code == "412" && m.group != nil && m.group.voiceChat {
+	switch {
+	case !refused:
+		m.endReason = EndNoReply
+	case m.joined == call:
+		m.endReason = EndJoinRefused
+	case code == "412" && m.group != nil && m.group.voiceChat:
 		m.endReason = EndGroupTooLarge
 	}
 	m.mu.Unlock()
