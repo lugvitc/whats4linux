@@ -33,6 +33,34 @@ func TestOvershootCSS(t *testing.T) {
 	}
 }
 
+func TestScrollbarTroughCSS(t *testing.T) {
+	resets := map[string]string{
+		".main-window scrollbar":                  "",
+		".main-window scrollbar > range":          "",
+		".main-window scrollbar > range > trough": "",
+	}
+	for _, r := range cssRules(scrollCSS(t)) {
+		for _, selector := range splitCSSTop(r.selector, ',') {
+			selector = strings.TrimSpace(selector)
+			if _, ok := resets[selector]; ok {
+				resets[selector] = r.body
+			}
+		}
+	}
+	for selector, body := range resets {
+		if body == "" {
+			t.Errorf("no rule clears %s", selector)
+			continue
+		}
+		body = strings.Join(strings.Fields(body), " ")
+		for _, d := range []string{"background: none;", "border: none;", "box-shadow: none;", "outline: none;"} {
+			if !strings.Contains(body, d) {
+				t.Errorf("%s reset lacks %q: %s", selector, d, body)
+			}
+		}
+	}
+}
+
 // The UI-scale layer scales the thumb's thickness and leaves alone the
 // scroll bar's least length (a scrolled window is never shorter than it,
 // and the composer, the window's minimum size and short popover lists are

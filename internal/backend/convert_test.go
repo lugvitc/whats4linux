@@ -405,7 +405,7 @@ func TestConvertSpecialMessages(t *testing.T) {
 		{"event", &waE2E.Message{EventMessage: &waE2E.EventMessage{
 			Name: proto.String("Party"), IsCanceled: proto.Bool(true), StartTime: proto.Int64(convAt.Unix()),
 			Location: &waE2E.LocationMessage{Name: proto.String("Hall")}, Description: proto.String("bring snacks"),
-		}}, model.KindText, []string{"Party", "canceled", "Hall", "bring snacks"}, ""},
+		}}, model.KindEvent, []string{"Party"}, ""},
 		{"list", &waE2E.Message{ListMessage: &waE2E.ListMessage{Title: proto.String("Menu"), Description: proto.String("pick")}},
 			model.KindText, []string{"Menu", "pick"}, ""},
 		{"template", &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{

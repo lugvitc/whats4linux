@@ -2,14 +2,14 @@ package gtkui
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/lugvitc/whats4linux/internal/accounts"
-	"github.com/lugvitc/whats4linux/internal/i18n"
 )
 
 // formatWindowTitle builds the window title reflecting account name and unread count.
 func formatWindowTitle(accountID, accountName string, unread int) string {
-	base := i18n.T("WhatsApp")
+	base := appName
 	if id := accounts.NormalizeID(accountID); id != accounts.DefaultID && accountName != "" {
 		base = fmt.Sprintf("%s — %s", base, accountName)
 	}
@@ -135,11 +135,7 @@ func sqrtf32(x float32) float32 {
 	if x <= 0 {
 		return 0
 	}
-	z := x
-	for i := 0; i < 6; i++ {
-		z = 0.5 * (z + x/z)
-	}
-	return z
+	return float32(math.Sqrt(float64(x)))
 }
 
 // renderOverlayBadgeBGRA returns a size×size BGRA red circular badge with white unread count.

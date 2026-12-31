@@ -67,9 +67,11 @@ type job struct {
 
 // Store is the data.db handle. It is safe for concurrent use.
 type Store struct {
-	db   *sql.DB
-	jobs chan job
-	done chan struct{}
+	db          *sql.DB
+	saveMessage *sql.Stmt
+	advanceOne  *sql.Stmt
+	jobs        chan job
+	done        chan struct{}
 
 	mu     sync.RWMutex // guards closed; held for reading while queueing a job
 	closed bool
@@ -78,12 +80,9 @@ type Store struct {
 	cacheDir   string           // "" disables images and avatars
 	imageLimit int64
 	fileMu     sync.Mutex // serialises cache file writes, removals and eviction
-	// chatsReadHook runs inside queryChats between its two SELECTs (tests).
+	// chatsReadHook runs after reading chats and before reading their formatting (tests).
 	chatsReadHook func()
 	lastEvict     time.Time // guarded by fileMu
-	// lastSeq is the highest messages.seq assigned. Loaded by Open, then
-	// read and written only by the writer goroutine (SaveMessage).
-	lastSeq int64
 }
 
 // Open opens (creating if needed) the database at path, applies the
@@ -113,9 +112,17 @@ func Open(path string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: init %s: %w", path, err)
 	}
-	if err := db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM messages`).Scan(&s.lastSeq); err != nil {
+	// Reuse SQLite's compiled UPSERT and its sequence triggers across writes.
+	s.saveMessage, err = db.Prepare(saveMessageSQL)
+	if err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("store: read sequence %s: %w", path, err)
+		return nil, fmt.Errorf("store: prepare message write: %w", err)
+	}
+	s.advanceOne, err = db.Prepare(advanceStatusSQL(1))
+	if err != nil {
+		_ = s.saveMessage.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("store: prepare status update: %w", err)
 	}
 	s.db, s.jobs, s.done = db, make(chan job), make(chan struct{})
 	go s.runWriter()
@@ -144,8 +151,13 @@ func initSchema(db *sql.DB) error {
 	if err := migrate(tx, max(v, 1), schemaVersion); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
-		return err
+	if err := initCalendar(tx); err != nil {
+		return fmt.Errorf("init calendar: %w", err)
+	}
+	if v != schemaVersion {
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -227,7 +239,7 @@ func (s *Store) Close() error {
 	close(s.jobs)
 	s.mu.Unlock()
 	<-s.done
-	return s.db.Close()
+	return errors.Join(s.advanceOne.Close(), s.saveMessage.Close(), s.db.Close())
 }
 
 func (s *Store) runWriter() {

@@ -277,7 +277,7 @@ func (b *Backend) resetSession() error {
 
 // errRestartNeeded is the LoginError text when Logout could not reopen a
 // session.
-const errRestartNeeded = "Logging out could not finish. Restart WhatsApp for Linux to log in again."
+const errRestartNeeded = "Logging out could not finish. Restart Whats4Linux to log in again."
 
 // errOpsStuck is why a Logout did not open the next session: operations
 // of the old one were still running after drainGiveUpAfter.

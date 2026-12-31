@@ -361,21 +361,20 @@ func (s *Store) SaveMessageIfAbsent(m model.Message) (seq int64, inserted bool, 
 		replyKind, replyText = int(m.ReplyToKind), cutUTF8(m.ReplyToText, model.MaxReplyText)
 	}
 	err = s.write(func(tx *sql.Tx) error {
-		next := s.lastSeq + 1
-		res, err := tx.Exec(`INSERT INTO messages
+		err := tx.QueryRow(`INSERT INTO messages
 			(chat_jid, id, sender_jid, ts, from_me, kind, text, reply_to_id, reply_to_sender,
 			 edited, forwarded, deleted, status, reply_to_kind, reply_to_text, seq, view_once, reply_selection)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, NULLIF(?, ''))
-			ON CONFLICT (chat_jid, id) DO NOTHING`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, `+nextMessageSeq+`, ?, NULLIF(?, ''))
+			ON CONFLICT (chat_jid, id) DO NOTHING RETURNING seq`,
 			m.ChatID, m.ID, m.SenderID, m.At.Unix(), boolInt(m.FromMe), int(m.Kind), m.Text, replyID, replySender,
-			boolInt(m.Edited), forwardedValue(m), int(m.Status), replyKind, replyText, next, boolInt(m.ViewOnce), m.ReplySelection)
+			boolInt(m.Edited), forwardedValue(m), int(m.Status), replyKind, replyText, boolInt(m.ViewOnce), m.ReplySelection).Scan(&seq)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil
-		}
-		s.lastSeq, seq, inserted = next, next, true
+		inserted = true
 		return replaceEntities(tx, m.ChatID, m.ID, m.Text, m.Entities)
 	})
 	if err != nil {

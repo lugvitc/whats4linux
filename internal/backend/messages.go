@@ -87,6 +87,7 @@ func (b *Backend) FetchMessages(ctx context.Context, chatID string, limit int, b
 	}
 	b.fillSenderNames(msgs)
 	b.enrich(chatID, msgs)
+	b.recoverInvites(chatID, msgs, before)
 	return msgs, nil
 }
 

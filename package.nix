@@ -1,142 +1,141 @@
 {
   lib,
-  version ? "0.0.1",
-  makeWrapper,
-  buildGoModule,
-  buildNpmPackage,
+  buildGoLatestModule,
   pkg-config,
-  wails,
+  wrapGAppsHook4,
+  gtk4,
   gtk3,
-  pango,
-  glib,
-  harfbuzz,
-  atk,
-  cairo,
-  gdk-pixbuf,
-  zlib,
-  fontconfig,
-  webkitgtk_4_1,
-  libsoup_3,
-  nodejs_latest,
+  gobject-introspection,
+  libjpeg,
+  libayatana-appindicator,
+  gsettings-desktop-schemas,
+  adwaita-icon-theme,
+  hicolor-icon-theme,
+  shared-mime-info,
+  gst_all_1,
+  ffmpeg,
+  dbus,
+  writableTmpDirAsHomeHook,
+  version ? "0.0.1",
+  doCheck ? false,
 }:
 
 let
-frontend = buildNpmPackage {
-    pname = "whats4linux-frontend";
-    inherit version;
-    
-    src = ./frontend;
-    
-    npmDepsHash = "sha256-IUzpbPrNFdhWGQL/e9gNRlhZmR6L8ZYJKdB8VRHCViY=";
-    
-    buildPhase = ''
-      # runHook preBuild
-      
-      # Fix shebang lines for all node executables
-      find node_modules/.bin -type f -exec sed -i 's|#!/usr/bin/env node|#!${nodejs_latest}/bin/node|g' {} \; || true
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [
+      # The tray's local Go module replacement vendors the root license.
+      ./LICENSE
+      ./go.mod
+      ./go.sum
+      ./main.go
+      ./main_darwin.go
+      ./main_windows.go
+      ./build/appicon.png
+      ./cmd
+      ./internal
+      ./shared
+      ./systray
+      ./packaging/AppImage/AppDir
+    ];
+  };
+  appVendorHash = "sha256-Jo2UjK/lsd7o6/rcy2dWN00rq/WNWW5PwKqDhbeLE78=";
+  trayVendorHash = "sha256-dA3fMYr9ydlcXDbqhOZE87NwBa6Kmw/ybVy2hYeQl2M=";
 
-      # Run TypeScript and Vite directly instead of npm script
-      ${nodejs_latest}/bin/node node_modules/typescript/bin/tsc && ${nodejs_latest}/bin/node node_modules/vite/bin/vite.js build
-      # runHook postBuild
-    '';
-    
-    installPhase = ''
-      runHook preInstall
-      mkdir -p $out
-      cp -r dist $out/
-      runHook postInstall
-    '';
+  tray = buildGoLatestModule {
+    pname = "whats4linux-tray";
+    inherit src version;
+    modRoot = "systray";
+    vendorHash = trayVendorHash;
+    subPackages = [ "." ];
+    nativeBuildInputs = [ pkg-config ];
+    buildInputs = [
+      gtk3
+      libayatana-appindicator
+    ];
   };
 in
-buildGoModule {
+buildGoLatestModule {
   pname = "whats4linux";
-  inherit version;
-  
-  src = ./.;
-  
-  vendorHash = "sha256-83Ht02V6N6F2E0Sf1+Z3v3Dc4o8b8BYKTDCSYdEfzXY=";
-  
-  proxyVendor = true;
-  
-  subPackages = [ ]; # this defaults to "."
-  doBuild = false; 
-  
-  tags = [ "desktop,production" ];
-  
+  inherit src version doCheck;
+  vendorHash = appVendorHash;
+  subPackages = [ "." ];
+  ldflags = [
+    "-X=main.version=${version}"
+    "-X=main.buildType=nix"
+  ];
+
   nativeBuildInputs = [
-    makeWrapper
     pkg-config
-    wails
-    nodejs_latest
+    wrapGAppsHook4
   ];
-  
   buildInputs = [
-    gtk3.dev
-    pango.dev
-    glib.dev
-    harfbuzz.dev
-    atk.dev
-    cairo.dev
-    gdk-pixbuf.dev
-    zlib.dev
-    fontconfig.dev
-    webkitgtk_4_1.dev
-    libsoup_3.dev
+    gtk4
+    gobject-introspection
+    libjpeg
+    gsettings-desktop-schemas
+    adwaita-icon-theme
+    hicolor-icon-theme
+    shared-mime-info
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    gst_all_1.gst-plugins-bad
+    gst_all_1.gst-libav
   ];
-  
-  # Build frontend first
-  preBuild = ''
-    # Copy pre-built frontend
-    cp -r ${frontend}/dist frontend/
-    
-    # Set up a proper home directory for binding generation
-    export HOME=$(mktemp -d)
-    
-    # Build with Wails using buildGoModule's vendoring
-    wails build -s -tags "webkit2_41,soup_3"
+  nativeCheckInputs = [
+    writableTmpDirAsHomeHook
+    dbus
+    ffmpeg
+  ];
+
+  checkPhase = ''
+    runHook preCheck
+    export XDG_DATA_DIRS="${shared-mime-info}/share"
+    # Keep socket paths short in the tests, even with a long Nix build path.
+    # Set both variables for t.TempDir and os.MkdirTemp only at test runtime.
+    go test -p "$NIX_BUILD_CORES" -exec 'env GOTMPDIR=/tmp TMPDIR=/tmp' ./...
+    runHook postCheck
   '';
 
-  buildPhase = "runHook preBuild"; # no `go build`
-
-  installPhase = ''
-    runHook preInstall
-
-    mkdir -p $out/bin $out/lib
-    [ -d build/bin ] && cp build/bin/whats4linux $out/bin/ || true   
-    [ -d build/lib ] && cp build/lib/* $out/lib/ || true   
-
-    runHook postInstall
+  postInstall = ''
+    ln -s ${tray}/bin/whats4linux_tray "$out/bin/whats4linux_tray"
+    install -Dm644 packaging/AppImage/AppDir/usr/share/applications/net.lugvitc.whats4linux.desktop \
+      "$out/share/applications/net.lugvitc.whats4linux.desktop"
+    install -Dm644 packaging/AppImage/AppDir/usr/share/hicolor/512x512/apps/net.lugvitc.whats4linux.png \
+      "$out/share/icons/hicolor/512x512/apps/net.lugvitc.whats4linux.png"
   '';
-  
-  postFixup = ''
-    # Wrap the binary with required library paths
-    wrapProgram $out/bin/whats4linux \
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
-        gtk3
-        webkitgtk_4_1
-        libsoup_3
-      ]}" \
-      --prefix PKG_CONFIG_PATH : "${lib.concatStringsSep ":" [
-        "${gtk3.dev}/lib/pkgconfig"
-        "${webkitgtk_4_1.dev}/lib/pkgconfig"
-        "${pango.dev}/lib/pkgconfig"
-        "${glib.dev}/lib/pkgconfig"
-        "${harfbuzz.dev}/lib/pkgconfig"
-        "${atk.dev}/lib/pkgconfig"
-        "${cairo.dev}/lib/pkgconfig"
-        "${gdk-pixbuf.dev}/lib/pkgconfig"
-        "${libsoup_3.dev}/lib/pkgconfig"
-        "${zlib.dev}/lib/pkgconfig"
-        "${fontconfig.dev}/lib/pkgconfig"
-      ]}"
+
+  preFixup = ''
+    gappsWrapperArgs+=(
+      --prefix PATH : "${lib.makeBinPath [ ffmpeg ]}"
+      --prefix XDG_DATA_DIRS : "${shared-mime-info}/share"
+    )
   '';
-  
+
+  doInstallCheck = doCheck;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    test -x "$out/bin/whats4linux_tray"
+    "$out/bin/whats4linux" version | grep -F "whats4linux ${version}-nix (linux_"
+    runHook postInstallCheck
+  '';
+
+  passthru = { inherit tray; };
+
   meta = {
     homepage = "https://github.com/lugvitc/whats4linux";
-    description = "An unofficial WhatsApp client for Linux";
+    description = "Desktop messaging and calling client built with GTK 4";
     license = lib.licenses.agpl3Plus;
-    maintainers = with lib.maintainers; [
-      zstg
+    maintainers = [
+      {
+        name = "Veer Pratap Singh";
+        email = "veerpratapsinghkkr@outlook.com";
+      }
+      {
+        name = "Archit Arora";
+        email = "arora.archit19@gmail.com";
+      }
+      lib.maintainers.zstg
     ];
     platforms = lib.platforms.linux;
     mainProgram = "whats4linux";

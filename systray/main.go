@@ -120,9 +120,9 @@ func main() {
 			fmt.Println("Finished quitting")
 		}()
 		var mShow, mHide *systray.MenuItem
-		mShow = systray.AddMenuItem("Open", "Open whats4linux window")
+		mShow = systray.AddMenuItem("Open", "Open Whats4Linux window")
 		mShow.Hide()
-		mHide = systray.AddMenuItem("Hide", "Hide whats4linux window")
+		mHide = systray.AddMenuItem("Hide", "Hide Whats4Linux window")
 		go func() {
 			for {
 				<-mHide.ClickedCh

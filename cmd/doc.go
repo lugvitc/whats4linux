@@ -23,9 +23,9 @@ Supported Flags:{{range .VisibleFlags}}
 `
 
 const DESCRIPTION = `
-Whats4Linux is an unofficial WhatsApp client for Linux,
-built using GTK4 and whatsmeow. It provides a native desktop experience for
-WhatsApp users on Linux systems, offering features such as notifications,
-system tray integration, and enhanced performance compared to web-based clients.
+Whats4Linux is a native desktop app for messaging and calls on Linux and
+Windows. A macOS release is coming soon.
 
-Please note that Whats4Linux is not affiliated with or endorsed by WhatsApp Inc.`
+It connects to the WhatsApp service through whatsmeow.
+
+Whats4Linux is an independent project. Neither WhatsApp nor Meta endorses it.`

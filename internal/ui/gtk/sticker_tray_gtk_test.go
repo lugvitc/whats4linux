@@ -117,22 +117,26 @@ func TestStickerBatchToggle(t *testing.T) {
 	e.v.Open(chatA)
 	pumpUntil(t, "chat loaded", e.v.Loaded)
 	it := stagedItem{Att: model.Attachment{Kind: model.KindImage, Path: absTestdata(t, "still.webp"), Mime: "image/webp"}, Name: "sticker.webp"}
+	e.v.input.setText("chat draft")
 	openAttachmentBatch(e.ctl(), chatA.ID, []stagedItem{it})
 	b := attachmentBatchOf(e.h).cur
 	if !b.sticker.Visible() || b.sticker.Active() {
 		t.Fatal("WebP must start as photo")
 	}
-	b.caption.SetText("draft")
+	b.input.setText("draft")
 	b.sticker.SetActive(true)
 	if b.caption.Visible() || b.files[0].item.Att.Kind != model.KindSticker {
 		t.Fatal("not a sticker")
 	}
 	b.sticker.SetActive(false)
-	if !b.caption.Visible() || b.caption.Text() != "draft" {
+	if !b.caption.Visible() || b.input.displayText() != "draft" {
 		t.Fatal("lost caption")
 	}
 	b.sticker.SetActive(true)
 	b.sendAll()
+	if e.v.input.text() != "chat draft" {
+		t.Fatal("sticker consumed the unsent chat draft")
+	}
 	pumpUntil(t, "sent sticker", func() bool { return len(e.b.recSender.all()) == 1 })
 	sent := e.b.recSender.all()[0]
 	if sent.att.Kind != model.KindSticker || sent.att.Caption != "" {

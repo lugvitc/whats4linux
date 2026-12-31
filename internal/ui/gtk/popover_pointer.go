@@ -15,6 +15,7 @@ import "C"
 
 import (
 	"runtime"
+	"weak"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -48,22 +49,54 @@ func init() {
 	registerStartup("popover.pointer-focus", func(h *Host) { quietPointerPopovers(h.Window()) })
 }
 
-// quietPointerPopovers hides the keyboard focus display of win when a
-// popover opens after a pointer press.
+// GTK can reveal the focus rectangle of the last clicked control after
+// a shortcut (including Ctrl+A). Keep the focus and the key bindings.
+// Only show the rings again when the user navigates with the keyboard.
 func quietPointerPopovers(win *gtk.Window) {
 	if win == nil {
 		return
 	}
-	watchPresses(win)
-	// The handler takes the instance: a closure over win would keep it alive.
-	win.Connect("notify::focus-widget", focusMovedIntoPopover)
+	note := focusInputFor(win)
+	watchPresses(win, note)
+	win.Connect("notify::focus-widget", func(w gtk.Widgetter) {
+		focusMovedIntoPopover(w, note)
+	})
+}
+
+// Share the last input mode with popovers without retaining the window
+// or restyling it on every keystroke. A pointer press has no key (0).
+func focusInputFor(win *gtk.Window) func(uint) {
+	ref := weak.Make(win)
+	quiet := false
+	return func(key uint) {
+		if next := !focusNavigationKey(key); quiet != next {
+			quiet = next
+			if w := ref.Value(); w != nil {
+				setClass(&w.Widget, "quiet-focus", quiet)
+			}
+		}
+	}
+}
+
+// Tab traversal is disabled in this app. Arrow and paging keys still
+// navigate lists and menus, including those opened via Menu or Shift+F10.
+func focusNavigationKey(key uint) bool {
+	switch key {
+	case gdk.KEY_Left, gdk.KEY_Right, gdk.KEY_Up, gdk.KEY_Down,
+		gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Page_Up, gdk.KEY_Page_Down,
+		gdk.KEY_KP_Left, gdk.KEY_KP_Right, gdk.KEY_KP_Up, gdk.KEY_KP_Down,
+		gdk.KEY_KP_Home, gdk.KEY_KP_End, gdk.KEY_KP_Page_Up, gdk.KEY_KP_Page_Down,
+		gdk.KEY_Menu, gdk.KEY_F10:
+		return true
+	}
+	return false
 }
 
 // watchPresses notes the kind of every press that reaches w (the window
 // or a popover) in pointerInput. Capture phase: a press is noted before
 // it opens anything. The controllers only watch; they claim nothing.
 // Watching twice adds nothing.
-func watchPresses(w gtk.Widgetter) {
+func watchPresses(w gtk.Widgetter, note func(uint)) {
 	bw := gtk.BaseWidget(w)
 	if pressWatched(bw) {
 		return
@@ -72,13 +105,17 @@ func watchPresses(w gtk.Widgetter) {
 	click.SetName(pressWatchName)
 	click.SetButton(0)
 	click.SetPropagationPhase(gtk.PhaseCapture)
-	click.ConnectPressed(func(int, float64, float64) { pointerInput = true })
+	click.ConnectPressed(func(int, float64, float64) {
+		pointerInput = true
+		note(0)
+	})
 	bw.AddController(click)
 	keys := gtk.NewEventControllerKey()
 	keys.SetName(pressWatchName)
 	keys.SetPropagationPhase(gtk.PhaseCapture)
-	keys.ConnectKeyPressed(func(uint, uint, gdk.ModifierType) bool {
+	keys.ConnectKeyPressed(func(key, _ uint, _ gdk.ModifierType) bool {
 		pointerInput = false
+		note(key)
 		return false
 	})
 	bw.AddController(keys)
@@ -96,7 +133,7 @@ func pressWatched(w *gtk.Widget) bool {
 }
 
 // focusMovedIntoPopover handles a focus change of the window w.
-func focusMovedIntoPopover(w gtk.Widgetter) {
+func focusMovedIntoPopover(w gtk.Widgetter, note func(uint)) {
 	win := windowOf(w)
 	if win == nil {
 		return
@@ -109,7 +146,7 @@ func focusMovedIntoPopover(w gtk.Widgetter) {
 	focus := win.Focus()
 	for a := gtk.Widgetter(focus); a != nil; a = gtk.BaseWidget(a).Parent() {
 		if p := popoverOf(a); p != nil {
-			watchPresses(a)
+			watchPresses(a, note)
 			holdPointerUntilLaidOut(p)
 		}
 	}

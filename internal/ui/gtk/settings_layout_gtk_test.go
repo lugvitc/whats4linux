@@ -83,9 +83,6 @@ func settingsLayoutRun(t *testing.T, size string, scale int, check func(u *ui, p
 func TestSettingsFitWindow(t *testing.T) {
 	for _, scale := range []int{100, 150} {
 		for _, size := range []string{settingsLayoutMin, "800x600", "1280x800", "1920x1080"} {
-			if scale == 150 && size == "800x600" {
-				continue // narrower than the window gets at 150 % (857 px)
-			}
 			t.Run(fmt.Sprintf("%s at %d%%", size, scale), func(t *testing.T) {
 				var problems []string
 				win := ""

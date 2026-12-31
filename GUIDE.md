@@ -5,8 +5,8 @@
 ## Download a desktop build
 
 The [nightly release](https://github.com/lugvitc/whats4linux/releases/tag/nightly)
-build starts daily at **02:00 UTC**. Packages are published after all three
-platforms pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
+build starts daily at **02:00 UTC**. Packages are published after Linux and
+Windows pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
 use the same packaging steps. Each release includes a `SHA256SUMS` file.
 
 - **Linux x86-64** — Download `Whats4Linux-Linux-x86_64.AppImage`. Make it
@@ -18,6 +18,11 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   x86-64. CI launches it on Ubuntu 20.04 userspace with a virtual display.
   You still need a compatible Linux kernel, a graphical session and working
   host audio and graphics drivers.
+- **Native Linux packages** — Releases also include a Debian `.deb`, a Fedora
+  `.rpm` and an Arch `.pkg.tar.zst` for x86-64. The Fedora package needs
+  RPM Fusion Free for FFmpeg. Nightlies use package versions such as
+  `0nightly.2026.12.29-1` so a stable release installs as an upgrade. The
+  app keeps the dated build identifier shown by `whats4linux version`.
 - **Windows x64** — Run `Whats4Linux-Setup-x64.exe` for a per-user install
   with a Start Menu shortcut and an uninstaller (Settings → Apps), or extract
   `Whats4Linux-Windows-x64.zip` into a folder and run `bin/Whats4Linux.exe`.
@@ -25,22 +30,17 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   `share`): the executable finds its GTK runtime relative to `bin`. GTK and
   FFmpeg are included. The executables are unsigned. On Windows 11 ARM64 the
   x64 build runs under emulation.
-- **macOS on Apple Silicon** — Install the runtime with
-  `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
-  under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
-  `Whats4Linux.app` to Applications. The app is ad-hoc signed without
-  notarization. If your Homebrew prefix differs, build locally.
+- **macOS on Apple Silicon** — Coming soon.
 
-Link your phone using the QR code. Configuration and chat databases live
-under `%APPDATA%\whats4linux` on Windows and
-`~/Library/Application Support/whats4linux` on macOS. Windows uses native title bars and a
+Link your phone using the QR code. On Windows, configuration and chat
+databases live under `%APPDATA%\whats4linux`. Windows uses native title bars and a
 notification area icon. Click the icon to restore the window or right-click
 for Show, Hide and Quit. Enable **Settings → General → Minimize to system
 tray** to keep the app running when you close the window. The separate
 tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
 backend and codecs. Voice notes require FFmpeg with libopus, animated GIFs FFmpeg
-with libx264 or libopenh264 (without it a GIF is sent as a picture). On macOS use
-`brew install ffmpeg`. Allow microphone access for recording and calls, and
+with libx264 or libopenh264 (without it a GIF is sent as a picture).
+Allow microphone access for recording and calls, and
 camera access for video calls.
 
 ## Building from source
@@ -69,17 +69,21 @@ The result is `build/bin/Whats4Linux-Setup-x64.exe`; see
 
 ### Building on macOS
 
+**The macOS release is coming soon.** Automated macOS builds are paused.
+Developers can still build locally on Apple Silicon.
+
 From the repository root, with the Xcode Command Line Tools installed, run
 
 ```bash
-brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme ffmpeg
 ./scripts/build.sh
 open build/bin/Whats4Linux.app
 ```
 
-The build also writes a ZIP alongside the app. The bundled executable
-links to your Homebrew installation. Use `./scripts/run.sh --fake default`
-on either platform to build and open sample chats without an account.
+The build writes a local ZIP alongside the ad-hoc signed app. The executable
+links to your Homebrew installation. Configuration and chat databases live
+under `~/Library/Application Support/whats4linux`. Use `./scripts/run.sh --fake default`
+to build and open sample chats without an account.
 
 ### Building on Linux
 
@@ -162,19 +166,37 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 | `m6-voice-chat` | The same with an invitation to a voice chat |
 
-To recreate the group, community and media views in the [README](README.md), run
+### Refresh the README screenshots
+
+To regenerate the highlights and the [screenshot catalogue](README.md#screenshot-catalogue),
+run these commands from the repository root on Linux with a graphical display.
 
 ```bash
-./whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
-  --size 1280x800 --screenshot group-chat.png
-./whats4linux --fake m5 --theme dark --select 120363025550050001@g.us \
-  --show m5-community-home --size 1280x850 --screenshot communities.png
-./whats4linux --fake m4 --theme light --select 919800040001@s.whatsapp.net \
-  --show media-ready --size 1240x908 --screenshot media.png
+./scripts/build.sh
+./scripts/readme-screenshots.sh
 ```
 
-For the emoji picker, run the GTK screenshot test from the repository root
-with a display available. Use `m3-emoji-tray-light.png` from its output.
+The script uses the demo scenarios and GTK screenshot tests. It replaces the PNGs
+in `.github/screenshots/` only after every capture succeeds. Review the images
+before committing them. To use a virtual display with Xvfb and D-Bus, run
+
+```bash
+GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1200x24" ./scripts/readme-screenshots.sh
+```
+
+### Capture a single view
+
+Each `capture_demo` line in [the script](scripts/readme-screenshots.sh) lists the filename,
+scenario, theme, window size and optional arguments for one capture. For example,
+to reproduce the main screenshot from the repository root, run
+
+```bash
+./build/bin/whats4linux --fake m3 --theme dark --select 120363025550030001@g.us \
+  --size 1280x810 --screenshot group-chat.png
+```
+
+For the emoji picker, run the GTK screenshot test and use `m3-emoji-search-light.png`
+from its output.
 
 ```bash
 W4L_SHOTS_DIR="$(mktemp -d)" go test ./internal/ui/gtk/ -run '^TestEmojiShots$' -count=1 -v
@@ -195,10 +217,17 @@ The `m6` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-d
 
 ## Linux desktop integration
 
-The application ID is `net.lugvitc.whats4linux`. The AppImage ships
-`net.lugvitc.whats4linux.desktop` and the icon `net.lugvitc.whats4linux`
-(`packaging/AppImage/AppDir`). Installing that desktop file lets the desktop
-match the window to it (Wayland app ID).
+Plasma and other Wayland desktops match the window to
+`net.lugvitc.whats4linux.desktop`. The AppImage and standalone Linux builds
+install a launcher under `$XDG_DATA_HOME/applications` and an icon under
+`$XDG_DATA_HOME/icons/hicolor/512x512/apps` on first launch. If
+`XDG_DATA_HOME` is unset or relative, both use `~/.local/share`.
+
+Moving the executable updates the launcher the next time you open the app.
+Custom launchers, edited icons and desktop caches are left alone. Native
+packages provide their own launcher. Temporary builds, fake sessions and
+screenshots skip installation. Set `WHATS4LINUX_NO_DESKTOP_INTEGRATION=1`
+to disable automatic installation and updates.
 
 ### Notifications
 
@@ -536,12 +565,42 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 Maintainers can use **Run workflow** on either Actions page.
 
 - [Build](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
-  lets you choose a branch and one platform or all three. Download the
+  lets you choose a branch and build for Linux, Windows or both. Download the
   packages from the run's Artifacts section while signed in to GitHub.
   Pull requests and pushes to `master` also run the checks.
+- **Nix** — Pull requests, pushes to `master` and manual Linux or all-platform
+  builds evaluate the flake for x86-64 and ARM64 Linux. On x86-64,
+  `nix flake check` builds the app and tray, runs the Go tests and checks
+  the installed version. Use `nix build` for the default package.
 - [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
-  builds all three platforms from the selected ref. Leave the tag as
+  builds Linux and Windows packages from the selected ref. Leave the tag as
   `nightly` to refresh the rolling prerelease, or enter a new tag such as
   `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
   Select **Dry run** to test packaging and checksums without publishing
   or moving any tags.
+
+### Fedora COPR
+
+After the Release workflow publishes a stable tag such as `v0.1.0`, it
+asks [celestix/whats4linux](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/)
+to rebuild the source RPM for Fedora 45 x86_64. The repository stays empty
+until the first successful build. Nightlies, prereleases, dry runs and
+ordinary pushes do not submit builds.
+
+The Actions secret `COPR_RELEASE_WEBHOOK` holds the project's custom
+webhook URL. Keep personal COPR credentials local. The webhook receives
+only the tag and SHA-256 checksum. COPR fetches the source RPM from the
+published GitHub release and checks it before building. Check the
+[COPR build log](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/builds/)
+for the result. If submission fails, rerun the failed Actions job.
+
+COPR stores its own copy of the source script. After changing
+`packaging/fedora/copr-source.sh`, a project maintainer can sync it with
+the following command.
+
+```bash
+copr-cli edit-package-custom celestix/whats4linux --name whats4linux \
+  --script packaging/fedora/copr-source.sh --script-chroot fedora-45-x86_64 \
+  --script-builddeps 'bash curl cpio rpm coreutils' --script-resultdir sources \
+  --webhook-rebuild on
+```

@@ -180,16 +180,13 @@ func (b *Backend) repairGroupNames() {
 	if err != nil {
 		return
 	}
-	chats, err := b.st().Chats()
+	ids, err := b.st().UnnamedGroups()
 	if err != nil {
 		return
 	}
 	repaired := 0
-	for _, c := range chats {
-		if c.Name != "" || (c.Kind != model.ChatGroup && c.Kind != model.ChatCommunity) {
-			continue
-		}
-		j, err := types.ParseJID(c.ID)
+	for _, id := range ids {
+		j, err := types.ParseJID(id)
 		if err != nil || j.Server != types.GroupServer {
 			continue
 		}
@@ -197,7 +194,7 @@ func (b *Backend) repairGroupNames() {
 		if err != nil || gi == nil || gi.Name == "" {
 			continue
 		}
-		b.storeGroup(c.ID, gi.Name, gi.LinkedParentJID, gi.IsParent, gi.IsDefaultSubGroup)
+		b.storeGroup(id, gi.Name, gi.LinkedParentJID, gi.IsParent, gi.IsDefaultSubGroup)
 		repaired++
 	}
 	if repaired > 0 {

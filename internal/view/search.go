@@ -132,6 +132,11 @@ func SearchResultText(m model.Message) (text string, placeholder bool) {
 	switch m.Kind {
 	case model.KindDeleted:
 		return kindSnippet(model.KindDeleted, "", ""), true
+	case model.KindEvent:
+		if trimmed == "" && m.Event != nil {
+			trimmed = m.Event.Title
+		}
+		return kindSnippet(model.KindEvent, "", trimmed), true
 	case model.KindPoll:
 		if trimmed == "" && m.Poll != nil {
 			trimmed = m.Poll.Question

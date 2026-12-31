@@ -121,12 +121,16 @@ func newAccountColorDot(hexColor string, size int) *gtk.Box {
 
 func (s *Sidebar) launchAccount(a accounts.Account) {
 	h := s.c.host()
-	exe, err := os.Executable()
-	if err != nil {
-		if h != nil {
-			h.Toast(fmt.Sprintf(i18n.T("Could not launch account: %v"), err))
+	exe := os.Getenv("APPIMAGE")
+	if exe == "" {
+		var err error
+		exe, err = os.Executable()
+		if err != nil {
+			if h != nil {
+				h.Toast(fmt.Sprintf(i18n.T("Could not launch account: %v"), err))
+			}
+			return
 		}
-		return
 	}
 	cmd := exec.Command(exe, "--account", a.ID)
 	if err := cmd.Start(); err != nil {
