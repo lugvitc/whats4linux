@@ -576,6 +576,16 @@ func TestNewCallLink(t *testing.T) {
 				failf("toast %q", callTestToast(u))
 			}
 		}),
+		camDo("in another call", func(u *ui) { b.emit(callTestWith(callTestRinging("c", callTestAlice), model.CallStateActive)) }),
+		uiStep{"active", func(u *ui) bool { return callInProgress(callCtlOf(u.c.host()).call) }},
+		camDo("the link is not lost", func(u *ui) {
+			press(u, "Join call")
+			if d.closed || newLinkTestSays(d) != "made | "+linkTestVoice || callTestToast(u) != "A call is already in progress" {
+				failf("closed %v, %q, toast %q", d.closed, newLinkTestSays(d), callTestToast(u))
+			}
+			b.emit(callTestWith(callTestRinging("c", callTestAlice), model.CallStateEnded))
+		}),
+		uiStep{"that is over", func(u *ui) bool { return !callInProgress(callCtlOf(u.c.host()).call) }},
 		camDo("join it", func(u *ui) {
 			press(u, "Join call")
 			if !d.closed || callLinkStateOf(u.c.host()).modal == nil {
