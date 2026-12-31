@@ -31,7 +31,7 @@ const (
 	appLockMaxBackoffSec = 300
 	appLockMinPINLen     = 4
 	appLockSettingsID    = "app-lock"
-	appLockIdlePollSec   = 15
+	appLockIdlePollSec   = 5
 )
 
 var appLockTimeoutChoices = []int{0, 1, 5, 15, 30, 60}
@@ -303,7 +303,7 @@ func installAppLockWatchers(h *Host) {
 	win := h.Window()
 	touchAppLockActivity()
 
-	// Track keyboard, pointer motion, and click activity for idle auto-lock.
+	// Track keyboard, pointer motion (>4px jitter guard), and click activity.
 	keyCtrl := gtk.NewEventControllerKey()
 	keyCtrl.SetPropagationPhase(gtk.PhaseCapture)
 	keyCtrl.ConnectKeyPressed(func(uint, uint, gdk.ModifierType) bool {
@@ -312,9 +312,15 @@ func installAppLockWatchers(h *Host) {
 	})
 	win.AddController(keyCtrl)
 
+	var lastX, lastY float64
 	motionCtrl := gtk.NewEventControllerMotion()
 	motionCtrl.SetPropagationPhase(gtk.PhaseCapture)
-	motionCtrl.ConnectMotion(func(float64, float64) {
+	motionCtrl.ConnectMotion(func(x, y float64) {
+		dx, dy := x-lastX, y-lastY
+		if dx*dx+dy*dy < 16 {
+			return
+		}
+		lastX, lastY = x, y
 		touchAppLockActivity()
 	})
 	win.AddController(motionCtrl)
@@ -334,25 +340,30 @@ func installAppLockWatchers(h *Host) {
 		_, cfg := loadAppLockConfig()
 		last := time.Unix(0, appLockLastActivity.Load())
 		if shouldAutoLockIdle(cfg, last, time.Now()) {
+			log.Printf("app lock: locking due to inactivity (%dm)", cfg.AutoLockMinutes)
 			showAppLockScreen(h)
 		}
 		return true
 	})
 
-	// Lock when hidden / closed to tray.
-	win.ConnectHide(func() {
+	lockIfHideEnabled := func(reason string) {
 		if appLockRestore != nil {
 			return
 		}
 		_, cfg := loadAppLockConfig()
 		if cfg.Hash != "" && cfg.LockOnHide {
+			log.Printf("app lock: locking due to %s", reason)
 			showAppLockScreen(h)
 		}
-	})
+	}
 
-	// Lock when minimized (Wayland/X11 toplevel state).
-	var wasMinimized bool
-	win.ConnectRealize(func() {
+	// Lock when hidden / unmapped / closed to tray.
+	win.ConnectHide(func() { lockIfHideEnabled("hide") })
+	win.ConnectUnmap(func() { lockIfHideEnabled("unmap") })
+
+	// Lock when minimized or suspended (Wayland KWin reports suspended on minimize/hide).
+	var wasHiddenState bool
+	attachSurfaceWatch := func() {
 		surf := win.Surface()
 		if surf == nil {
 			return
@@ -371,17 +382,23 @@ func installAppLockWatchers(h *Host) {
 				st = gdk.ToplevelState(v)
 			case uint32:
 				st = gdk.ToplevelState(v)
+			case int64:
+				st = gdk.ToplevelState(v)
+			case uint64:
+				st = gdk.ToplevelState(v)
 			}
-			min := st&gdk.ToplevelStateMinimized != 0
-			if min && !wasMinimized && appLockRestore == nil {
-				_, cfg := loadAppLockConfig()
-				if cfg.Hash != "" && cfg.LockOnHide {
-					showAppLockScreen(h)
-				}
+			hidden := st&(gdk.ToplevelStateMinimized|gdk.ToplevelStateSuspended) != 0
+			if hidden && !wasHiddenState {
+				lockIfHideEnabled("toplevel state")
 			}
-			wasMinimized = min
+			wasHiddenState = hidden
 		})
-	})
+	}
+	if win.Realized() {
+		attachSurfaceWatch()
+	} else {
+		win.ConnectRealize(attachSurfaceWatch)
+	}
 
 	// Lock on system screen lock (Linux D-Bus ScreenSaver; no-op elsewhere).
 	stopScreen := watchScreenLock(func() {
