@@ -183,15 +183,17 @@ type callCtl struct {
 	busyID     string // ... for this call
 	busySecond bool   // ... which waited beside another: it is not over with that one
 	secondID   string // the last call that waited beside another
-	freshID    string // the call whose buttons just appeared (noteFresh), since freshAt
-	freshAt    time.Time
-	handled    string // the ringing call answered or rejected (no ring, no notification until its state moves on)
-	muteBusy   bool   // SetCallMuted in flight
-	muteID     string // ... for this call
-	cam        callCamera
-	camRuns    uint64 // numbers SetCallCamera(true) requests across calls
-	pill       *callCameraPill
-	cover      []notifyHandle // followCover's handlers
+	freshID    string // the last call that took another one's place on the card
+	// secondAt and freshAt: since when their buttons are there (noteFresh).
+	secondAt time.Time
+	freshAt  time.Time
+	handled  string // the ringing call answered or rejected (no ring, no notification until its state moves on)
+	muteBusy bool   // SetCallMuted in flight
+	muteID   string // ... for this call
+	cam      callCamera
+	camRuns  uint64 // numbers SetCallCamera(true) requests across calls
+	pill     *callCameraPill
+	cover    []notifyHandle // followCover's handlers
 
 	// Device picks made while pendID rang: applied once it is answered
 	// (nothing opens a microphone or speaker before that).
@@ -372,7 +374,8 @@ func (ctl *callCtl) reset() {
 	ctl.dropNotices()
 	ctl.resetMissed()
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
-	ctl.busySecond, ctl.secondID = false, ""
+	ctl.busySecond, ctl.secondID, ctl.freshID = false, "", ""
+	ctl.secondAt, ctl.freshAt = time.Time{}, time.Time{}
 	ctl.clearPending()
 	ctl.cam = callCamera{}
 	ctl.call = model.Call{State: model.CallStateIdle}
@@ -435,11 +438,17 @@ func (ctl *callCtl) act(b callButton) {
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call) // answered from the overlay: no notification
 	ctl.render()
-	op := cs.HangUp
+	op, ws := cs.HangUp, callWaitingService(ctl.h)
+	// The backend holds back what comes too soon after a call stopped waiting,
+	// unless told by its ID that this one is meant.
+	waited := id == ctl.secondID && ws != nil
 	var setIn, setOut *string // picks made while it rang: used from the start
 	switch b {
 	case callAnswer:
 		op = cs.AnswerCall
+		if waited {
+			op = func() error { return ws.AnswerSecondCall(id) }
+		}
 		if v, ok := ctl.pending(true, id); ok {
 			setIn = &v
 		}
@@ -448,10 +457,13 @@ func (ctl *callCtl) act(b callButton) {
 		}
 	case callReject:
 		op = cs.RejectCall
+		if waited {
+			op = func() error { return ws.RejectSecondCall(id) }
+		}
 	case callAnswerSecond:
-		op = func() error { return callWaitingService(ctl.h).AnswerSecondCall(id) }
+		op = func() error { return ws.AnswerSecondCall(id) }
 	case callRejectSecond:
-		op = func() error { return callWaitingService(ctl.h).RejectSecondCall(id) }
+		op = func() error { return ws.RejectSecondCall(id) }
 	}
 	go func() {
 		// The picks go first: while the call rings they are only stored,

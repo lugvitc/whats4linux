@@ -47,8 +47,19 @@ func (b *Backend) secondLocked(id string) error {
 	return nil
 }
 
+// movedUp reports whether the call that waited is the current one by now, and
+// rings.
+func (b *Backend) movedUp(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return id != "" && b.call.ID == id && b.call.State == model.CallStateRinging
+}
+
 // AnswerSecondCall ends the current call and answers the second one.
 func (b *Backend) AnswerSecondCall(id string) error {
+	if b.movedUp(id) {
+		return b.AnswerCall()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.secondLocked(id); err != nil {
@@ -65,6 +76,9 @@ func (b *Backend) AnswerSecondCall(id string) error {
 
 // RejectSecondCall declines the second call.
 func (b *Backend) RejectSecondCall(id string) error {
+	if b.movedUp(id) {
+		return b.RejectCall()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.secondLocked(id); err != nil {
