@@ -69,7 +69,7 @@ func SaveSettings(data map[string]any) error {
 	for k, v := range data {
 		newData[k] = v
 	}
-	for _, k := range []string{notificationsKey, updateChannelKey, autoCheckUpdatesKey} {
+	for _, k := range []string{notificationsKey, updateChannelKey, autoCheckUpdatesKey, lastUpdateCheckKey} {
 		if _, ok := newData[k]; !ok {
 			if cur, ok := settingsInstance.data[k]; ok {
 				newData[k] = cur

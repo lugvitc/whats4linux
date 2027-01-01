@@ -3,234 +3,303 @@ package updater
 import (
 	"context"
 	"sync"
+	"time"
 )
 
-// State represents the update manager lifecycle.
+// Source finds, fetches and starts updates.
+type Source interface {
+	// CanInstall reports whether an update can replace this installation.
+	// If not, the user is only told about it.
+	CanInstall() bool
+	Latest(ctx context.Context, ch Channel) (Release, error)
+	// Download returns the verified package.
+	Download(ctx context.Context, rel Release, progress func(done, total int64)) (string, error)
+	// Restart makes file the program that starts once this process ends.
+	Restart(file string) error
+	// Started is called when this process is up. It reports whether an
+	// update failed to start and this is the restored version.
+	Started() (restored bool)
+}
+
+// State is what the updater is doing.
 type State int
 
 const (
-	StateIdle State = iota
-	StateChecking
-	StateAvailable
-	StateDownloading
-	StateApplying
-	StateFailed
+	Idle State = iota
+	Checking
+	Current   // nothing newer
+	Available // Snapshot.Offer says what
+	Downloading
+	Ready      // downloaded; Restart installs it
+	Restarting // this process should end now
 )
 
-// Snapshot is an immutable view of Manager state for UI consumption.
+// Step names what failed.
+type Step int
+
+const (
+	NoStep Step = iota
+	CheckStep
+	DownloadStep
+	RestartStep
+)
+
+// Snapshot is the state the UI shows.
 type Snapshot struct {
-	State            State
-	Channel          Channel
-	Latest           *Release
-	ChannelMigration bool
-	Progress         float64
-	Err              error
-	DownloadedPath   string
+	State       State
+	Channel     Channel // the one the user follows
+	Offer       Offer
+	Release     Release // from Current on
+	Done, Total int64   // bytes, while Downloading
+	Failed      Step    // the last action, if it failed
+	Err         error
 }
 
-// Manager coordinates update checks, downloads, cancellation, and channel
-// invalidation outside of UI widgets.
+func (s Snapshot) busy() bool {
+	return s.State == Checking || s.State == Downloading || s.State == Restarting
+}
+
+// Manager runs one action at a time and keeps its state for whoever shows it.
+// Safe for concurrent use.
 type Manager struct {
-	mu               sync.Mutex
-	client           *Client
-	installedChannel Channel
-	channel          Channel
-	gen              uint64
-	cancel           context.CancelFunc
-	snap             Snapshot
+	src     Source
+	version string
+	build   Channel
+
+	mu     sync.Mutex
+	snap   Snapshot
+	file   string
+	op     int // grows with every action: late results are dropped
+	cancel context.CancelFunc
+	subs   map[int]func()
+	subID  int
 }
 
-// NewManager creates a Manager backed by client (DefaultClient if nil).
-// installedChannel is snapshotted once and preserved across SetChannel calls
-// so cross-channel migrations (e.g. Nightly -> Stable) are detected accurately.
-func NewManager(client *Client, initialChannel Channel) *Manager {
-	if client == nil {
-		client = DefaultClient()
-	}
-	if initialChannel != ChannelNightly {
-		initialChannel = ChannelStable
-	}
-	return &Manager{
-		client:           client,
-		installedChannel: initialChannel,
-		channel:          initialChannel,
-		snap:             Snapshot{State: StateIdle, Channel: initialChannel},
-	}
+// NewManager returns the manager of a build: its version and channel
+// (BuildChannel). It follows the build's own channel until SetChannel.
+func NewManager(src Source, version string, build Channel) *Manager {
+	return &Manager{src: src, version: version, build: build, snap: Snapshot{Channel: build}, subs: map[int]func(){}}
 }
 
-// InstalledChannel returns the channel the running app started on.
-func (m *Manager) InstalledChannel() Channel {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.installedChannel
-}
+// Build is the channel of the running build.
+func (m *Manager) Build() Channel { return m.build }
 
-// FinishApply transitions the manager out of StateApplying after Apply returns.
-func (m *Manager) FinishApply(applyErr error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if applyErr != nil {
-		m.snap.State = StateFailed
-		m.snap.Err = applyErr
-		return
-	}
-	m.snap.State = StateIdle
-	m.snap.Err = nil
-}
+// CanInstall is Source.CanInstall.
+func (m *Manager) CanInstall() bool { return m.src.CanInstall() }
 
-// Snapshot returns the current manager state.
+// Started is Source.Started.
+func (m *Manager) Started() bool { return m.src.Started() }
+
+// Snapshot returns the current state.
 func (m *Manager) Snapshot() Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := m.snap
-	if m.snap.Latest != nil {
-		rel := *m.snap.Latest
-		cp.Latest = &rel
-	}
-	return cp
+	return m.snap
 }
 
-// SetChannel switches the selected channel, invalidates any cached release
-// data, and cancels any in-flight check/download belonging to the old channel.
+// Subscribe calls changed (on any goroutine) after the state changed, until
+// the returned function is called.
+func (m *Manager) Subscribe(changed func()) (stop func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.subID++
+	id := m.subID
+	m.subs[id] = changed
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.subs, id)
+	}
+}
+
+// change applies f and tells the subscribers. f returns false to do nothing.
+func (m *Manager) change(f func(s *Snapshot) bool) bool {
+	m.mu.Lock()
+	if !f(&m.snap) {
+		m.mu.Unlock()
+		return false
+	}
+	subs := make([]func(), 0, len(m.subs))
+	for _, s := range m.subs {
+		subs = append(subs, s)
+	}
+	m.mu.Unlock()
+	for _, s := range subs {
+		s()
+	}
+	return true
+}
+
+// begin starts an action if allowed says so. The context ends with the
+// action; during reports whether the action is still the current one.
+func (m *Manager) begin(ctx context.Context, state State, allowed func(Snapshot) bool) (_ context.Context, op int, ok bool) {
+	ok = m.change(func(s *Snapshot) bool {
+		if s.busy() || !allowed(*s) {
+			return false
+		}
+		m.op++
+		op = m.op
+		ctx, m.cancel = context.WithCancel(ctx)
+		s.State, s.Failed, s.Err, s.Done, s.Total = state, NoStep, nil, 0, 0
+		return true
+	})
+	return ctx, op, ok
+}
+
+// during applies f if op is still the current action.
+func (m *Manager) during(op int, f func(s *Snapshot)) bool {
+	return m.change(func(s *Snapshot) bool {
+		if m.op != op {
+			return false
+		}
+		f(s)
+		return true
+	})
+}
+
+// stop ends the current action without a result. m.mu is held.
+func (m *Manager) stop() {
+	m.op++
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+}
+
+// SetChannel follows ch from now on. What was found for the other channel is
+// dropped.
 func (m *Manager) SetChannel(ch Channel) {
-	if ch != ChannelNightly {
-		ch = ChannelStable
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.channel == ch {
-		return
-	}
-	m.channel = ch
-	m.gen++
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
-	}
-	m.snap = Snapshot{State: StateIdle, Channel: ch}
+	m.change(func(s *Snapshot) bool {
+		if s.Channel == ch || s.State == Restarting {
+			return false
+		}
+		m.stop()
+		*s = Snapshot{Channel: ch}
+		return true
+	})
 }
 
-// Cancel stops any in-flight check or download and resets state to Idle.
+// Check looks for a release and returns when it knows. It does nothing
+// (false) while something else runs or an update is ready.
+func (m *Manager) Check(ctx context.Context) bool {
+	ctx, op, ok := m.begin(ctx, Checking, func(s Snapshot) bool { return s.State != Ready })
+	if !ok {
+		return false
+	}
+	ch := m.Snapshot().Channel
+	rel, err := m.src.Latest(ctx, ch)
+	return m.during(op, func(s *Snapshot) {
+		m.stop()
+		if err != nil {
+			*s = Snapshot{Channel: ch, Failed: CheckStep, Err: err}
+			return
+		}
+		*s = Snapshot{State: Current, Channel: ch, Release: rel, Offer: offerFor(m.version, m.build, rel)}
+		if s.Offer != NoOffer {
+			s.State = Available
+		}
+	})
+}
+
+// Download fetches the release that Check found and returns when it is done.
+func (m *Manager) Download(ctx context.Context) {
+	if !m.src.CanInstall() {
+		return
+	}
+	ctx, op, ok := m.begin(ctx, Downloading, func(s Snapshot) bool { return s.State == Available })
+	if !ok {
+		return
+	}
+	var told int64
+	file, err := m.src.Download(ctx, m.Snapshot().Release, func(done, total int64) {
+		if done >= told && done-told < total/200 && done != total {
+			return // the bar would not move
+		}
+		told = done
+		m.during(op, func(s *Snapshot) { s.Done, s.Total = done, total })
+	})
+	m.during(op, func(s *Snapshot) {
+		m.stop()
+		if err != nil {
+			s.State, s.Failed, s.Err = Available, DownloadStep, err
+			return
+		}
+		s.State, m.file = Ready, file
+	})
+}
+
+// Cancel stops a download.
 func (m *Manager) Cancel() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.gen++
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
-	}
-	m.snap = Snapshot{State: StateIdle, Channel: m.channel}
+	m.change(func(s *Snapshot) bool {
+		if s.State != Downloading {
+			return false
+		}
+		m.stop()
+		s.State = Available
+		return true
+	})
 }
 
-// CheckAsync checks for updates on the active channel in a background goroutine.
-// Results belonging to a superseded channel or canceled call are discarded.
-func (m *Manager) CheckAsync(parent context.Context, currentVersion string, installedChannel Channel, onDone func(Snapshot, CheckResult, error)) {
+// Restart installs the downloaded update. After true the caller must end
+// this process: the new version starts then.
+func (m *Manager) Restart() bool {
+	_, op, ok := m.begin(context.Background(), Restarting, func(s Snapshot) bool { return s.State == Ready })
+	if !ok {
+		return false
+	}
 	m.mu.Lock()
-	if m.cancel != nil {
-		m.cancel()
-	}
-	ctx, cancel := context.WithCancel(parent)
-	m.cancel = cancel
-	m.gen++
-	gen := m.gen
-	ch := m.channel
-	client := m.client
-	m.snap = Snapshot{State: StateChecking, Channel: ch}
+	file := m.file
 	m.mu.Unlock()
-
-	go func() {
-		res, err := client.CheckChannel(ctx, currentVersion, installedChannel, ch)
-		m.mu.Lock()
-		if m.gen != gen {
-			m.mu.Unlock()
-			return
-		}
-		m.cancel = nil
-		if err != nil {
-			m.snap = Snapshot{State: StateFailed, Channel: ch, Err: err}
-			snap := m.snap
-			m.mu.Unlock()
-			if onDone != nil {
-				onDone(snap, CheckResult{}, err)
-			}
-			return
-		}
-		rel := res.Latest
-		if res.Available {
-			m.snap = Snapshot{
-				State:            StateAvailable,
-				Channel:          ch,
-				Latest:           &rel,
-				ChannelMigration: res.ChannelMigration,
-			}
-		} else {
-			m.snap = Snapshot{State: StateIdle, Channel: ch, Latest: &rel}
-		}
-		snap := m.snap
-		m.mu.Unlock()
-		if onDone != nil {
-			onDone(snap, res, nil)
-		}
-	}()
-}
-
-// DownloadAsync downloads and verifies the currently cached release.
-// Discards progress and completion callbacks if the channel changed mid-download.
-func (m *Manager) DownloadAsync(parent context.Context, destDir string, onProgress func(float64), onDone func(Snapshot, string, error)) {
-	m.mu.Lock()
-	if m.snap.Latest == nil {
-		m.mu.Unlock()
-		return
-	}
-	rel := *m.snap.Latest
-	ch := m.channel
-	if m.cancel != nil {
-		m.cancel()
-	}
-	ctx, cancel := context.WithCancel(parent)
-	m.cancel = cancel
-	m.gen++
-	gen := m.gen
-	client := m.client
-	m.snap = Snapshot{State: StateDownloading, Channel: ch, Latest: &rel}
-	m.mu.Unlock()
-
-	go func() {
-		dest, err := client.DownloadAndVerify(ctx, rel, destDir, func(done, total int64) {
-			if total <= 0 {
-				return
-			}
-			frac := float64(done) / float64(total)
-			m.mu.Lock()
-			stale := m.gen != gen
-			if !stale {
-				m.snap.Progress = frac
-			}
-			m.mu.Unlock()
-			if !stale && onProgress != nil {
-				onProgress(frac)
-			}
+	err := m.src.Restart(file)
+	if err != nil {
+		m.during(op, func(s *Snapshot) {
+			m.stop()
+			s.State, s.Failed, s.Err = Ready, RestartStep, err
 		})
-		m.mu.Lock()
-		if m.gen != gen {
-			m.mu.Unlock()
+	}
+	return err == nil
+}
+
+// Schedule says when Run checks on its own.
+type Schedule struct {
+	Enabled func() bool
+	Last    func() time.Time // the last successful check
+	Checked func(time.Time)
+	Found   func(Snapshot) // an update, or the newer channel the user picked
+}
+
+const (
+	// One request a day is enough for both channels, and the limit GitHub
+	// sets for a network (60 an hour) stays far away.
+	checkEvery = 24 * time.Hour
+	// How often Run looks whether a check is due. Also the wait after a
+	// failed one.
+	dueEvery = time.Hour
+	// The start of the app is busy enough.
+	firstLook = 10 * time.Second
+)
+
+// Run checks once a day until ctx ends, also in an app that stays open.
+func (m *Manager) Run(ctx context.Context, s Schedule) {
+	for wait := firstLook; ; wait = dueEvery {
+		select {
+		case <-ctx.Done():
 			return
+		case <-time.After(wait):
 		}
-		m.cancel = nil
-		if err != nil {
-			m.snap = Snapshot{State: StateFailed, Channel: ch, Latest: &rel, Err: err}
-			snap := m.snap
-			m.mu.Unlock()
-			if onDone != nil {
-				onDone(snap, "", err)
+		// A time in the future comes from a clock that was wrong.
+		since := time.Since(s.Last())
+		if !s.Enabled() || since >= 0 && since < checkEvery {
+			continue
+		}
+		if !m.Check(ctx) {
+			continue
+		}
+		if snap := m.Snapshot(); snap.Failed == NoStep {
+			s.Checked(time.Now())
+			if snap.Offer == Update || snap.Offer == Switch {
+				s.Found(snap)
 			}
-			return
 		}
-		m.snap = Snapshot{State: StateApplying, Channel: ch, Latest: &rel, Progress: 1, DownloadedPath: dest}
-		snap := m.snap
-		m.mu.Unlock()
-		if onDone != nil {
-			onDone(snap, dest, nil)
-		}
-	}()
+	}
 }

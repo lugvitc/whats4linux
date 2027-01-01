@@ -1,50 +1,52 @@
 package settings
 
+import "time"
+
+// Keys of the updater in app_settings.json. Like notificationsKey they are
+// not part of the UI's settings snapshot (SaveSettings keeps them).
 const (
 	updateChannelKey    = "update_channel"
 	autoCheckUpdatesKey = "auto_check_updates"
-
-	// UpdateChannelStable checks GitHub Releases latest stable release.
-	UpdateChannelStable = "stable"
-	// UpdateChannelNightly checks the rolling nightly prerelease.
-	UpdateChannelNightly = "nightly"
+	lastUpdateCheckKey  = "last_update_check"
 )
 
-// GetUpdateChannel returns the selected update channel ("stable" or "nightly").
-// Defaults to UpdateChannelStable when unset or unrecognized.
-func GetUpdateChannel() string {
-	snap := Snapshot()
-	if v, ok := snap[updateChannelKey].(string); ok {
-		if v == UpdateChannelNightly {
-			return UpdateChannelNightly
-		}
-	}
-	return UpdateChannelStable
+// UpdateChannel returns the saved release channel ("" = the channel of the
+// running build).
+func UpdateChannel() string {
+	ch, _ := Snapshot()[updateChannelKey].(string)
+	return ch
 }
 
-// SetUpdateChannel persists the update channel in app_settings.json.
-func SetUpdateChannel(channel string) error {
-	if channel != UpdateChannelNightly {
-		channel = UpdateChannelStable
-	}
-	return Update(func(m map[string]any) {
-		m[updateChannelKey] = channel
-	})
+// SetUpdateChannel saves the release channel.
+func SetUpdateChannel(ch string) error {
+	return Update(func(m map[string]any) { m[updateChannelKey] = ch })
 }
 
-// GetAutoCheckUpdates reports whether the app checks for updates on startup.
-// Defaults to true when unset.
-func GetAutoCheckUpdates() bool {
-	snap := Snapshot()
-	if v, ok := snap[autoCheckUpdatesKey].(bool); ok {
-		return v
-	}
-	return true
+// AutoCheckUpdates reports whether the app looks for updates on its own
+// (default on).
+func AutoCheckUpdates() bool {
+	on, ok := Snapshot()[autoCheckUpdatesKey].(bool)
+	return on || !ok
 }
 
-// SetAutoCheckUpdates persists the automatic startup update check toggle.
-func SetAutoCheckUpdates(enabled bool) error {
-	return Update(func(m map[string]any) {
-		m[autoCheckUpdatesKey] = enabled
-	})
+// SetAutoCheckUpdates saves the AutoCheckUpdates switch.
+func SetAutoCheckUpdates(on bool) error {
+	return Update(func(m map[string]any) { m[autoCheckUpdatesKey] = on })
+}
+
+// LastUpdateCheck is when the last automatic check succeeded (zero = never).
+func LastUpdateCheck() time.Time {
+	// A number read from JSON is a float64, one just saved an int64.
+	switch at := Snapshot()[lastUpdateCheckKey].(type) {
+	case float64:
+		return time.Unix(int64(at), 0)
+	case int64:
+		return time.Unix(at, 0)
+	}
+	return time.Time{}
+}
+
+// SetLastUpdateCheck saves the time of an automatic check.
+func SetLastUpdateCheck(at time.Time) error {
+	return Update(func(m map[string]any) { m[lastUpdateCheckKey] = at.Unix() })
 }

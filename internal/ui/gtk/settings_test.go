@@ -14,7 +14,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/updater"
 )
 
 // setTestIsolateScreens swaps in a fresh settings screen registry (with
@@ -525,7 +524,7 @@ func TestSettingsVersion(t *testing.T) {
 		{"", "development build"},
 		{"0.0.0", "development build"},
 		{"1.2.3", "1.2.3"},
-		{"2026.12.25+42", "2026.12.25+42"},
+		{"2026.12.25.42", "2026.12.25.42"},
 	}
 	for _, c := range cases {
 		h := &Host{u: &ui{opts: Options{Version: c.version}}}
@@ -533,21 +532,8 @@ func TestSettingsVersion(t *testing.T) {
 			t.Errorf("%q: %q", c.version, got)
 		}
 	}
-}
-
-func TestInstalledUpdateChannel(t *testing.T) {
-	for _, tc := range []struct {
-		buildType string
-		want      updater.Channel
-	}{
-		{"nightly", updater.ChannelNightly},
-		{"release", updater.ChannelStable},
-		{"snapshot", updater.ChannelStable},
-	} {
-		h := &Host{u: &ui{opts: Options{BuildType: tc.buildType}}}
-		if got := installedUpdateChannel(h); got != tc.want {
-			t.Errorf("%q: got %q, want %q", tc.buildType, got, tc.want)
-		}
+	if got := settingsVersion(nil); got != "development build" {
+		t.Errorf("no host: %q", got)
 	}
 }
 

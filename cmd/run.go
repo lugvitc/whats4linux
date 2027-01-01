@@ -25,6 +25,8 @@ var startReal = func(cfg gtkConfig) int {
 	}
 	bootRealOptions(&cfg)
 	log := newTextLogger(logOutput, "Main", settings.GetLogLevel())
+	cfg.opts.Updates = newUpdates(currentBuildArgs, cfg.opts.Screenshot, dirs.cache, log)
+	cfg.opts.AutoUpdateCheck = true
 	applyGLDisable(&cfg.opts, filepath.Join(dirs.cache, rendererHintFile), lookupEnv, setEnv, log.Debugf)
 	return runReal(cfg, dirs, log)
 }
@@ -37,7 +39,6 @@ func run() cli.ActionFunc {
 			return cli.NewExitError(fmt.Sprintf("%s: %v", APP_NAME, err), exitUsage)
 		}
 		cfg.opts.Version = currentBuildArgs.Version
-		cfg.opts.BuildType = currentBuildArgs.BuildType
 		cfg.opts.AutoRenderer = autoRenderer(lookupEnv)
 		stopProfiling := startProfiling(lookupEnv, cli.ErrWriter) // W4L_PPROF
 		defer stopProfiling()

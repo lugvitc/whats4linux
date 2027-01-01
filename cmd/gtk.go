@@ -19,6 +19,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/settings"
 	gtkui "github.com/lugvitc/whats4linux/internal/ui/gtk"
+	"github.com/lugvitc/whats4linux/internal/updater"
 )
 
 const maxSide = 8192
@@ -149,6 +150,7 @@ func runFake(cfg gtkConfig) int {
 		return exitUsage
 	}
 	defer b.Close()
+	cfg.opts.Updates = updater.NewManager(&fake.Updates{Step: 150 * time.Millisecond, Steps: 40}, "0.1.0", updater.Stable)
 	applyGLDisable(&cfg.opts, "", lookupEnv, setEnv, newTextLogger(logOutput, "Main", settings.GetLogLevel()).Debugf)
 	return runFakeUI(b, cfg.opts)
 }

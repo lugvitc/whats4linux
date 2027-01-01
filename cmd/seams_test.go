@@ -63,19 +63,6 @@ func TestRootWithFakeRunsFake(t *testing.T) {
 	}
 }
 
-func TestExecutePassesBuildInfoToUI(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	runs := stubFakeUI(t, 0)
-	prev := currentBuildArgs
-	t.Cleanup(func() { currentBuildArgs = prev })
-	if err := Execute([]string{"w4l", "--fake", "empty"}, BuildArgs{Version: "2026.12.25+42", BuildType: "nightly"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(*runs) != 1 || (*runs)[0].Version != "2026.12.25+42" || (*runs)[0].BuildType != "nightly" {
-		t.Fatalf("UI build info: %+v", *runs)
-	}
-}
-
 func asExit(err error, ec *cli.ExitCoder) bool {
 	e, ok := err.(cli.ExitCoder)
 	if ok {
@@ -105,8 +92,8 @@ func TestStartRealResolvesDirs(t *testing.T) {
 	if code := startReal(gtkConfig{}); code != 0 {
 		t.Fatalf("code %d", code)
 	}
-	if len(*runs) != 1 || !(*runs)[0].Unique {
-		t.Fatalf("runs %+v", *runs)
+	if len(*runs) != 1 || !(*runs)[0].Unique || !(*runs)[0].AutoUpdateCheck || (*runs)[0].Updates != nil {
+		t.Fatalf("runs %+v", *runs) // a local build has no updater
 	}
 	if len(opened) != 2 || opened[0] != misc.ConfigDir || opened[1] != filepath.Join(cache, misc.APP_NAME) {
 		t.Fatalf("opened %v", opened)

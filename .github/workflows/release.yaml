@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TAG" == nightly ]]; then
-            version="$(date -u +%Y.%m.%d)+$GITHUB_RUN_NUMBER"
+            version="$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER"
             variant=nightly
           elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
             version=${TAG#v}
@@ -127,6 +127,15 @@ jobs:
           path: dist
           merge-multiple: true
           skip-decompress: true
+      - uses: actions/checkout@v6
+        with:
+          path: source
+          persist-credentials: false
+      # The app checks this signature once internal/updater/release.pub has a key.
+      - name: Sign the checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: source/scripts/sign-checksums.sh source/internal/updater/release.pub dist/SHA256SUMS
       - name: Publish all packages
         working-directory: dist
         env:
@@ -139,6 +148,7 @@ jobs:
           sha256sum --check SHA256SUMS
           mapfile -t files < <(cut -d " " -f3- SHA256SUMS)
           files+=(SHA256SUMS)
+          if [[ -f SHA256SUMS.sig ]]; then files+=(SHA256SUMS.sig); fi
           platforms='Available for Linux and Windows. **macOS is coming soon.**'
           if [[ "$TAG" != nightly ]]; then
             flags=()
