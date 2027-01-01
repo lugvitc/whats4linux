@@ -256,6 +256,7 @@ func fillCard(c *converted, cc cardContent, canon func(types.JID) types.JID) {
 	}
 	m.Text, m.Entities = cardText(cc.title, cc.body, cc.ci.GetMentionedJID())
 	canonMentions(m.Entities, canon)
+	m.Entities = nameGroups(m.Entities, cc.ci.GetGroupMentions())
 	applyContext(m, cc.ci, canon)
 	card := cc.card
 	c.card = &card

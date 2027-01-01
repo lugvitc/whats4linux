@@ -487,6 +487,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	if markup != "" {
 		m.Text, m.Entities = textfmt.ParseWithAll(markup, ci.GetMentionedJID(), ci.GetNonJIDMentions()&mentionEveryoneFlag != 0)
 		canonMentions(m.Entities, canon)
+		m.Entities = nameGroups(m.Entities, ci.GetGroupMentions())
 	}
 	applyContext(m, ci, canon)
 }
@@ -713,7 +714,7 @@ func previewText(m model.Message) string {
 	if m.Deleted || m.Kind == model.KindDeleted {
 		return "This message was deleted"
 	}
-	first := strings.TrimSpace(m.Text)
+	first := strings.TrimSpace(withGroupNames(m.Text, m.Entities))
 	if i := strings.IndexByte(first, '\n'); i >= 0 {
 		first = strings.TrimSpace(first[:i])
 	}

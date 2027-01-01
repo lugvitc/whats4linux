@@ -14,7 +14,7 @@ func TestContactName(t *testing.T) {
 	for jid, want := range map[string]string{
 		AliceChatID:                "Alice Johnson", // direct chat
 		direct(100000 + 1*100 + 0): "Dad",           // family group member
-		GroupChatID:                "",              // groups are not contacts
+		GroupChatID:                "Family 👪🏡",     // a group mention
 		selfJID:                    "",              // never ourselves
 		"":                         "",
 		"404@s.whatsapp.net":       "",
