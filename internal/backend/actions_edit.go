@@ -94,7 +94,8 @@ func (b *Backend) EditMessage(ctx context.Context, chatID, messageID, markup str
 	if b.serverNow().Sub(old.At) >= editServerWindow {
 		return model.Message{}, fmt.Errorf("%w: edit window of %s/%s", model.ErrExpired, id, messageID)
 	}
-	content := editContent(old, media, markup, b.mentionContext(ctx, chat, markup, nil, nil))
+	ci := withGroupMentions(b.mentionContext(ctx, chat, markup, nil, nil), markup, old.Entities)
+	content := editContent(old, media, markup, ci)
 	var body converted
 	fillContent(&body, content, b.canon)
 	if strings.TrimSpace(body.msg.Text) == "" {

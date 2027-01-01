@@ -189,3 +189,54 @@ func TestContactNameOfGroups(t *testing.T) {
 		t.Errorf("closed: %q, %v", got, err)
 	}
 }
+
+// A forward, a retry and an edit take the name along that came with the
+// message (each is stored from what was sent), but never one that only we
+// know.
+func TestGroupMentionNamesSentAlong(t *testing.T) {
+	sent := convertContent(types.MessageInfo{}, groupText("*hi* @"+bookClub+" @"+bookClub+" @"+chessClub, bookClub, "Book club"), nil).msg
+	want := []string{bookClub + "=Book club"}
+	names := func(m *waE2E.Message) []string {
+		var out []string
+		for _, g := range anyContextInfo(m).GetGroupMentions() {
+			out = append(out, g.GetGroupJID()+"="+g.GetGroupSubject())
+		}
+		return out
+	}
+
+	b, _, _, sends := newActionFake(t)
+	b.storeGroup(chessClub, "Our secret chess club", types.EmptyJID, false, false)
+	m := theirRow("t1", sent.Text)
+	m.Entities = sent.Entities
+	seedRow(t, b, m)
+	out, err := b.ForwardMessage(context.Background(), actDM, "t1", []string{fwdB})
+	if err != nil || len(out) != 1 {
+		t.Fatalf("forward %+v, %v", out, err)
+	}
+	all := sends.all()
+	if got := names(all[0].msg); !reflect.DeepEqual(got, want) {
+		t.Errorf("forwarded names %q, want %q", got, want)
+	}
+	if stored, err := b.st().Message(out[0].ChatID, out[0].ID); err != nil || len(groupNames(t, stored)) != 2 {
+		t.Errorf("our copy of the forward %+v, %v", stored, err)
+	}
+
+	own := ownRow(actDM, "o1", b.serverNow().Add(-time.Minute), sent.Text)
+	own.Entities = sent.Entities
+	seedRow(t, b, own)
+	for _, tc := range []struct {
+		markup string
+		want   []string
+	}{
+		{"hello @" + bookClub, want},
+		{"nobody", nil},
+	} {
+		if _, err := b.EditMessage(context.Background(), actDM, "o1", tc.markup); err != nil {
+			t.Fatal(err)
+		}
+		all := sends.all()
+		if got := names(sentEdit(t, all[len(all)-1]).GetEditedMessage()); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("edit to %q sends names %q, want %q", tc.markup, got, tc.want)
+		}
+	}
+}

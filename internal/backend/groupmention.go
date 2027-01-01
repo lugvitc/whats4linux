@@ -7,6 +7,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -40,6 +41,28 @@ func nameGroups(ents []model.Entity, groups []*waE2E.GroupMention) []model.Entit
 		}
 	}
 	return out
+}
+
+// withGroupMentions adds to ci the names that came with ents, for the groups
+// that markup still mentions: a forward, a retry or an edit would leave bare
+// numbers otherwise. Names that only we know never go out.
+func withGroupMentions(ci *waE2E.ContextInfo, markup string, ents []model.Entity) *waE2E.ContextInfo {
+	seen := map[string]bool{}
+	for i, e := range ents {
+		if e.Type != textfmt.GroupName || i == 0 || ents[i-1].Type != textfmt.Mention || ents[i-1].Offset != e.Offset {
+			continue
+		}
+		jid := ents[i-1].Data
+		if seen[jid] || !strings.Contains(markup, "@"+jid) {
+			continue
+		}
+		seen[jid] = true
+		if ci == nil {
+			ci = &waE2E.ContextInfo{}
+		}
+		ci.GroupMentions = append(ci.GroupMentions, &waE2E.GroupMention{GroupJID: proto.String(jid), GroupSubject: proto.String(e.Data)})
+	}
+	return ci
 }
 
 // sentGroupName is a group name from a message on one line, without control

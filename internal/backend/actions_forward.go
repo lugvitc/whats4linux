@@ -201,6 +201,7 @@ func outgoingContent(m model.Message, media *store.Media, pnOf func(types.JID) t
 		ci.MentionedJID = mentions
 	}
 	markup := textfmt.Format(m.Text, m.Entities)
+	ci = withGroupMentions(ci, markup, m.Entities)
 	if msg, ok := storedMediaMessage(m.Kind, media, markup, ci); ok {
 		return msg
 	}
