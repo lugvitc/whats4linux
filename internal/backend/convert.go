@@ -13,6 +13,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"github.com/lugvitc/whats4linux/internal/view"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
@@ -714,7 +715,8 @@ func previewText(m model.Message) string {
 	if m.Deleted || m.Kind == model.KindDeleted {
 		return "This message was deleted"
 	}
-	first := strings.TrimSpace(withGroupNames(m.Text, m.Entities))
+	first, _ := view.RichTextWithNames(m.Text, m.Entities, nil)
+	first = strings.TrimSpace(first)
 	if i := strings.IndexByte(first, '\n'); i >= 0 {
 		first = strings.TrimSpace(first[:i])
 	}

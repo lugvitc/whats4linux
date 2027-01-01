@@ -143,6 +143,8 @@ func TestPreviewTextGroupNames(t *testing.T) {
 		{model.Message{Kind: model.KindImage, Text: "@1@g.us", Entities: ents(0, 7, "Book club")}, "📷 @Book club"},
 		{model.Message{Text: "one\n@1@g.us", Entities: ents(4, 7, "Book club")}, "one"},
 		{model.Message{Text: "@1@g.us @1@g.us", Entities: append(ents(0, 7, "A"), ents(8, 7, "B")...)}, "@A @B"},
+		{model.Message{Text: "see @1@g.us"}, "see @1"}, // no name came along, or stored before we kept them
+		{model.Message{Text: "`@1@g.us`", Entities: []model.Entity{{Type: textfmt.Code, Length: 9}}}, "`@1@g.us`"},
 		{model.Message{Text: "hi", Entities: ents(1, 7, "Book club")}, "hi"},
 		{model.Message{Text: "hi", Entities: ents(-3, 7, "Book club")}, "hi"},
 	} {

@@ -85,17 +85,3 @@ func sentGroupName(s string) string {
 	}
 	return s
 }
-
-// withGroupNames is text with the group mentions written as "@Name" where
-// the message brought a name (for plain text; the UI resolves mentions).
-func withGroupNames(text string, ents []model.Entity) string {
-	var b strings.Builder
-	pos := 0
-	for _, e := range ents {
-		if e.Type == textfmt.GroupName && e.Offset >= pos && e.Length > 0 && e.Offset+e.Length <= len(text) {
-			b.WriteString(text[pos:e.Offset] + "@" + e.Data)
-			pos = e.Offset + e.Length
-		}
-	}
-	return b.String() + text[pos:]
-}
