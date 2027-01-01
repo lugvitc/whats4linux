@@ -877,6 +877,7 @@ func TestSameBinding(t *testing.T) {
 		"first":     func(b *BubbleBinding) { b.First = true },
 		"dark":      func(b *BubbleBinding) { b.Dark = true },
 		"host":      func(b *BubbleBinding) { b.Host = &Host{} },
+		"width":     func(b *BubbleBinding) { b.mediaW = 474 },
 		"message":   func(b *BubbleBinding) { b.Msg.Text = "y" },
 		"aux":       func(b *BubbleBinding) { b.Msg.Reactions = &model.ReactionSet{} },
 	} {

@@ -225,6 +225,11 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 		a.root.RemoveCSSClass("voice")
 	}
 	a.applyDesign(uiScalePercent)
+	align := gtk.AlignStart
+	if b.mediaW > 0 {
+		align = gtk.AlignFill // all of an announcement's bubble
+	}
+	a.wrap.SetHAlign(align)
 	a.ov.follow(uploadOf(a.h, a.msg.ID), a.refresh)
 	playerPartsFor(a.h).audio[a] = struct{}{}
 	a.refresh()

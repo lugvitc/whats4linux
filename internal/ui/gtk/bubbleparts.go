@@ -38,6 +38,7 @@ const (
 type BubbleBinding struct {
 	Album        []model.Message
 	tileW, tileH int
+	mediaW       int // width its pictures fill (an announcement); 0: their own
 	Host         *Host
 	Chat         model.Chat
 	Msg          model.Message
@@ -185,7 +186,7 @@ func (rp *rowParts) pictureChanged(jid string) {
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
-		a.First == b.First && a.Dark == b.Dark &&
+		a.First == b.First && a.Dark == b.Dark && a.mediaW == b.mediaW &&
 		timelineMsgEqual(a.Msg, b.Msg) && slices.EqualFunc(a.Album, b.Album, timelineMsgEqual)
 }
 

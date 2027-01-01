@@ -306,6 +306,7 @@ func init() {
 		"Communities bring members together in topic-based groups and let admins send announcements to everyone.": "Gemenskaper samlar medlemmar i ämnesbaserade grupper och låter administratörer skicka tillkännagivanden till alla.",
 		"Communities bring related groups together with a shared announcement channel.":                           "Gemenskaper samlar relaterade grupper med en gemensam kanal för tillkännagivanden.",
 		"Community":                        "Gemenskap",
+		"Community admin":                  "Gemenskapsadministratör",
 		"Community info":                   "Gemenskapsinformation",
 		"Community name":                   "Gemenskapens namn",
 		"Community · %s":                   "Gemenskap · %s",

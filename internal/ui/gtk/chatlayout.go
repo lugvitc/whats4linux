@@ -14,7 +14,9 @@ package gtkui
 //    row has it; in a narrower row (a 400 px chat with the avatar column
 //    of a group) they get narrower. Only content that cannot get as
 //    narrow as the row is drawn scaled down to the row's width, so a row
-//    never makes the list wider than the chat.
+//    never makes the list wider than the chat. A row made for a width as a
+//    whole (setRowDesignWidth, announcements) has that width whatever is in
+//    it, with the bubble in the middle of the row.
 //  - bubble side layout: the bubble column and the hover side slot (quick
 //    react). The slot is left out while the two do not fit side by side.
 //  - design box: a childless box of a design size that keeps its aspect
@@ -85,12 +87,15 @@ package gtkui
 // 	return width;
 // }
 //
-// /* How much wider than its minimum the content of holder (a row or its
-//  * bubble side box) is at its design width. The parts in the bubble's
-//  * content slot that are made for a width declare it (W4L_DESIGN_KEY) and
-//  * may get narrower; the others are as wide as their minimum. 0 when no
-//  * part has room to give, or another child of the bubble is wider anyway. */
-// static int w4l_design_delta(GtkWidget *holder) {
+// /* How much wider than its minimum (cmin) the content of holder (a row or
+//  * its bubble side box) is at its design width: the one declared for the
+//  * holder, or else that of the parts in the bubble's content slot. Those
+//  * that are made for a width declare it (W4L_DESIGN_KEY) and may get
+//  * narrower; the others are as wide as their minimum. 0 when no part has
+//  * room to give, or another child of the bubble is wider anyway. */
+// static int w4l_design_delta(GtkWidget *holder, int cmin) {
+// 	int fixed = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(holder), W4L_DESIGN_KEY));
+// 	if (fixed > 0) return fixed > cmin ? fixed - cmin : 0;
 // 	GtkWidget *slot = g_object_get_data(G_OBJECT(holder), W4L_SLOT_KEY);
 // 	GtkWidget *bubble = g_object_get_data(G_OBJECT(holder), W4L_BUBBLE_KEY);
 // 	if (slot == NULL || bubble == NULL || !gtk_widget_should_layout(slot)) return 0;
@@ -121,13 +126,21 @@ package gtkui
 //  * width (its minimum plus w4l_design_delta) the content is laid out as
 //  * made; in a narrower row the parts that can get narrower do, down to
 //  * the content's minimum. A result above width is that minimum: it does
-//  * not fit and is scaled down (w4l_row_fit). */
-// static int w4l_row_child_width(GtkWidget *row, GtkWidget *child, int width) {
+//  * not fit and is scaled down (w4l_row_fit). slot is the part of it for
+//  * the side slot in a row made for a width as a whole, else 0. */
+// static int w4l_row_child_width(GtkWidget *row, GtkWidget *child, int width, int *slot) {
 // 	int cmin = 0, cnat = 0, cw;
 // 	gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &cmin, &cnat, NULL, NULL);
-// 	int design = cmin + w4l_design_delta(row);
+// 	int design = cmin + w4l_design_delta(row, cmin);
+// 	*slot = 0;
 // 	if (cnat < design) cnat = design; /* a card with little in it is still as wide as it is made */
-// 	if (gtk_widget_has_css_class(row, "photo-row")) {
+// 	if (g_object_get_data(G_OBJECT(row), W4L_DESIGN_KEY) != NULL) {
+// 		/* The bubble stays in the middle with the slot beside it, so the
+// 		 * slot needs its room on both sides. */
+// 		int side = w4l_row_side_width(row);
+// 		if (design + 2 * side <= width) *slot = side;
+// 		cw = design + *slot;
+// 	} else if (gtk_widget_has_css_class(row, "photo-row")) {
 // 		/* Keep captions and quoted text within the reserved photo width.
 // 		 * The side slot comes on top of it while both fit. */
 // 		cw = design + w4l_row_side_width(row);
@@ -173,7 +186,8 @@ package gtkui
 // 		*min = 0;
 // 		return;
 // 	}
-// 	int cw = for_size < 0 ? -1 : w4l_row_child_width(w, child, for_size);
+// 	int slot;
+// 	int cw = for_size < 0 ? -1 : w4l_row_child_width(w, child, for_size, &slot);
 // 	gtk_widget_measure(child, o, cw, min, nat, NULL, NULL);
 // 	if (for_size >= 0 && cw > for_size) {
 // 		*min = w4l_row_fit_height(*min, cw, for_size);
@@ -184,18 +198,24 @@ package gtkui
 // static void w4l_row_allocate(GtkWidget *w, int width, int height, int baseline) {
 // 	GtkWidget *child = gtk_widget_get_first_child(w);
 // 	if (child == NULL || !gtk_widget_should_layout(child)) return;
-// 	int cw = w4l_row_child_width(w, child, width);
+// 	int slot;
+// 	int cw = w4l_row_child_width(w, child, width, &slot);
 // 	double s = w4l_row_fit(cw, width);
 // 	int shown = cw > width ? width : cw; /* width the content covers */
 // 	int x = 0;
 // 	GtkAlign align = gtk_widget_get_halign(child);
-// 	if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-row")) {
-// 		if (gtk_widget_has_css_class(w, "announcement")) align = GTK_ALIGN_CENTER;
-// 		else if (gtk_widget_has_css_class(w, "poll-out")) align = GTK_ALIGN_END;
+// 	if (g_object_get_data(G_OBJECT(w), W4L_DESIGN_KEY) != NULL) {
+// 		/* The bubble is centred, not the bubble with its slot: received
+// 		 * and own ones line up. */
+// 		align = GTK_ALIGN_CENTER;
+// 		GtkWidget *side = slot > 0 ? g_object_get_data(G_OBJECT(w), W4L_SIDE_KEY) : NULL;
+// 		if (side) x = gtk_widget_get_prev_sibling(side) ? slot / 2 : slot / 2 - slot;
+// 	} else if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-out")) {
+// 		align = GTK_ALIGN_END;
 // 	}
 // 	switch (align) {
 // 	case GTK_ALIGN_END: x = width - shown; break;
-// 	case GTK_ALIGN_CENTER: x = (width - shown) / 2; break;
+// 	case GTK_ALIGN_CENTER: x += (width - shown) / 2; break;
 // 	default: break;
 // 	}
 // 	// Swiping moves the content without changing the row's measurements.
@@ -257,7 +277,7 @@ package gtkui
 // 	}
 // 	/* The column asks for its design width at least: a card whose text is
 // 	 * short is still as wide as it is made. */
-// 	int design = cmin + w4l_design_delta(box);
+// 	int design = cmin + w4l_design_delta(box, cmin);
 // 	if (cnat < design) cnat = design;
 // 	if (width - *sw < design) *sw = 0;
 // 	*cw = width - *sw;
@@ -279,7 +299,7 @@ package gtkui
 // 		int sw = 0;
 // 		gtk_widget_measure(col, o, -1, min, nat, NULL, NULL);
 // 		if (side) gtk_widget_measure(side, o, -1, &sw, NULL, NULL, NULL);
-// 		int design = *min + w4l_design_delta(w);
+// 		int design = *min + w4l_design_delta(w, *min);
 // 		if (*nat < design) *nat = design;
 // 		*nat += sw;
 // 		return;
@@ -566,6 +586,17 @@ func setDesignParts(row, side *gtk.Box, slot, bubble gtk.Widgetter) {
 func setDesignWidth(root gtk.Widgetter, width int) {
 	C.w4l_set_design_width(chatWidgetPtr(root), C.int(width))
 	runtime.KeepAlive(root)
+}
+
+// setRowDesignWidth declares the width the whole content of row is made for
+// (an announcement's bubble and its gutters), side being its bubble side
+// box if it has one: whatever is in the bubble, it is that wide, and in the
+// middle of the row, while the chat has the room. 0 withdraws it.
+func setRowDesignWidth(row, side *gtk.Box, width int) {
+	setDesignWidth(row, width)
+	if side != nil {
+		setDesignWidth(side, width)
+	}
 }
 
 // designWidth is the width declared with setDesignWidth (0: none).

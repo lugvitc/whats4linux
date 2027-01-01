@@ -183,7 +183,7 @@ func (v *videoPart) Bind(b BubbleBinding) bool {
 	}
 	v.key = v.chat.ID + "\x00" + stableID(v.h, v.msg.ID)
 	v.gif = md.GIF
-	v.boxW, v.boxH = view.MediaBox(model.KindVideo, md.GIF, md.Width, md.Height)
+	v.boxW, v.boxH = view.MediaBoxIn(b.mediaW, model.KindVideo, md.GIF, md.Width, md.Height)
 	if b.tileW > 0 {
 		v.boxW, v.boxH = b.tileW, b.tileH
 	}
