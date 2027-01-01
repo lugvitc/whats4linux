@@ -1,7 +1,6 @@
 package gtkui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -9,8 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -33,14 +30,6 @@ const (
 	readRetry = 5 * time.Second
 	// maxNames bounds the remembered display names (cleared when full).
 	maxNames = 4096
-	// nameRetryBase and nameRetryMax bound retries of display-name lookups
-	// that failed transiently: failure delays double from base up to max.
-	nameRetryBase = time.Second
-	nameRetryMax  = 30 * time.Second
-	// nameAutoRetries bounds automatic timer retries after a transient
-	// lookup failure. After they are spent, a later render may try again
-	// once the backoff has elapsed, without polling on every render.
-	nameAutoRetries = 3
 	// maxJumpPages bounds the older pages JumpToMessage loads.
 	maxJumpPages = 20
 	// jumpPagesBeforeWindow is how many older pages a jump loads before it
@@ -135,10 +124,9 @@ type chatController struct {
 	// sender names seen in messages. Kept across chats.
 	contactNames map[string]string
 	senderNames  map[string]string
-	looked       map[string]bool       // contact lookups started/settled
-	nameRetries  map[string]*nameRetry // retry state for transient lookup failures
-	namesGen     uint64                // bumped when looked-up names arrived (BubbleBinding.Names)
-	namesPosted  bool                  // a coalesced names restyle is queued (gotName)
+	looked       map[string]bool // contact lookups started
+	namesGen     uint64          // bumped when looked-up names arrived (BubbleBinding.Names)
+	namesPosted  bool            // a coalesced names restyle is queued (gotName)
 
 	// Read receipts: incoming messages not yet acknowledged, those seen and
 	// waiting for the batch, those already sent, and the batch and retry
@@ -185,15 +173,6 @@ type selfID struct {
 	jid     string
 }
 
-// nameRetry is the backoff state of a JID whose name lookup failed
-// transiently. Main thread only.
-type nameRetry struct {
-	failures int       // transient failures in this burst
-	next     time.Time // earliest render-driven retry; zero when due
-	autoLeft int       // automatic timer retries left in this burst
-	stop     func()    // pending retry timer
-}
-
 func newChatController(c *Context, s chatSurface) *chatController {
 	return &chatController{c: c, s: s}
 }
@@ -217,7 +196,6 @@ func (k *chatController) close() {
 	k.typing.Reset(false)
 	k.typingChanged()
 	k.contactNames, k.senderNames, k.looked = nil, nil, nil
-	k.dropNameRetries()
 	k.selfJID.Store(nil)
 	k.selfAsked.Store(false)
 	k.s.setRows(nil, updInPlace)
@@ -750,132 +728,19 @@ func (k *chatController) learnNames(msgs []model.Message) {
 	}
 }
 
-// blankDisplayName reports whether s renders empty: only whitespace,
-// control/format characters, variation selectors or invisible filler
-// letters (matching the backend/fake blank-name rules).
-func blankDisplayName(s string) bool {
-	for _, r := range s {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
-			unicode.Is(unicode.Variation_Selector, r) {
-			continue
-		}
-		switch r {
-		case '\u115F', '\u1160', '\u3164', '\uFFA0', '\u2800':
-			continue
-		}
-		return false
-	}
-	return true
-}
-
 // isRealName reports whether name is more than a formatted phone number
-// (the backend's fallback for unknown senders) or an invisible placeholder.
+// (the backend's fallback for unknown senders).
 func isRealName(name string) bool {
-	if !utf8.ValidString(name) {
-		return false
-	}
 	name = strings.TrimSpace(name)
-	if name == "" || blankDisplayName(name) {
+	if name == "" {
 		return false
 	}
 	return strings.Trim(name, "+0123456789 -()") != ""
 }
 
-// isGroupJID reports whether jid is a well-formed group chat JID: valid
-// UTF-8, exactly one '@', an ASCII case-insensitive "g.us" server, and a
-// clean non-blank user part with an optional numeric :device suffix.
-func isGroupJID(jid string) bool {
-	if !utf8.ValidString(jid) || strings.Count(jid, "@") != 1 {
-		return false
-	}
-	user, server, _ := strings.Cut(jid, "@")
-	if !asciiEqualFold(server, "g.us") || user == "" {
-		return false
-	}
-	if i := strings.IndexByte(user, ':'); i >= 0 {
-		dev := user[i+1:]
-		if dev == "" {
-			return false
-		}
-		devNum := 0
-		for k := 0; k < len(dev); k++ {
-			c := dev[k]
-			if c < '0' || c > '9' {
-				return false
-			}
-			devNum = devNum*10 + int(c-'0')
-			if devNum > 65535 {
-				return false
-			}
-		}
-		user = user[:i]
-	}
-	if user == "" {
-		return false
-	}
-	for _, r := range user {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '.' || r == ':' {
-			return false
-		}
-	}
-	return !blankDisplayName(user)
-}
-
-// asciiEqualFold reports whether a and b match ignoring ASCII letter case.
-func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		ca, cb := a[i], b[i]
-		if 'A' <= ca && ca <= 'Z' {
-			ca += 'a' - 'A'
-		}
-		if 'A' <= cb && cb <= 'Z' {
-			cb += 'a' - 'A'
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
-}
-
-// validMentionName reports whether name is a clean display name for jid:
-// more than a phone number and never a raw JID, server suffix, or a group
-// JID's numeric user part.
-func validMentionName(jid, name string) bool {
-	if !utf8.ValidString(name) {
-		return false
-	}
-	name = strings.TrimSpace(name)
-	if !isRealName(name) || strings.EqualFold(name, strings.TrimSpace(jid)) {
-		return false
-	}
-	lower := strings.ToLower(name)
-	for _, suffix := range []string{"@g.us", "@s.whatsapp.net", "@lid", "@newsletter", "@broadcast"} {
-		if strings.HasSuffix(lower, suffix) {
-			return false
-		}
-	}
-	if isGroupJID(jid) {
-		if user, _, ok := strings.Cut(strings.TrimSpace(jid), "@"); ok && user != "" {
-			if strings.EqualFold(name, user) {
-				return false
-			}
-			if base, _, ok := strings.Cut(user, ":"); ok && base != "" && strings.EqualFold(name, base) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // nameOf resolves jid for mentions and the typing line: our profile, a contact name, a
-// group chat already known to the sidebar, a sender name seen in messages,
-// or the open chat's name. Unknown JIDs are looked up in the background;
-// definitive results are remembered, transient failures retry with bounded
-// backoff, and namesChanged follows a hit.
+// sender name seen in messages, or the direct chat's name. Unknown JIDs are
+// looked up once in the background; namesChanged follows a hit.
 func (k *chatController) nameOf(jid string) (string, bool) {
 	if jid == "" {
 		return "", false
@@ -888,19 +753,12 @@ func (k *chatController) nameOf(jid string) (string, bool) {
 	if n := k.contactNames[jid]; n != "" {
 		return n, true
 	}
-	if isGroupJID(jid) {
-		if h := k.c.host(); h != nil && h.sidebar != nil {
-			if chat, ok := h.sidebar.list.chat(jid); ok && validMentionName(jid, chat.Name) {
-				return strings.TrimSpace(chat.Name), true
-			}
-		}
-	}
 	k.lookup(jid)
 	if n := k.senderNames[jid]; n != "" {
 		return n, true
 	}
-	if k.isOpen && jid == k.chat.ID && validMentionName(jid, k.chat.Name) {
-		return strings.TrimSpace(k.chat.Name), true
+	if k.isOpen && jid == k.chat.ID && isRealName(k.chat.Name) {
+		return k.chat.Name, true
 	}
 	return "", false
 }
@@ -933,266 +791,28 @@ func (k *chatController) typingName(chatID, jid string) string {
 	return ""
 }
 
-// lookup starts one background name lookup per JID. Group JIDs try the
-// group namer, then group details, then the contact namer. Definitive
-// outcomes are remembered; transient failures are retried with bounded
-// backoff instead of leaving the fallback name for the whole session.
+// lookup starts one background contact lookup per JID.
 func (k *chatController) lookup(jid string) {
-	group := isGroupJID(jid)
-	var gn model.GroupNamer
-	var gs model.GroupService
-	var cn model.ContactNamer
-	if group {
-		gn, _ = k.c.Backend.(model.GroupNamer)
-		gs, _ = k.c.Backend.(model.GroupService)
-		cn, _ = k.c.Backend.(model.ContactNamer)
-		if gn == nil && gs == nil && cn == nil {
-			return
-		}
-	} else {
-		cn, _ = k.c.Backend.(model.ContactNamer)
-		if cn == nil {
-			return
-		}
-	}
-	c := k.c
-	ctx := c.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil || k.looked[jid] {
+	cn, ok := k.c.Backend.(model.ContactNamer)
+	if !ok || k.looked[jid] {
 		return
-	}
-	if r := k.nameRetries[jid]; r != nil {
-		if !r.next.IsZero() && k.now().Before(r.next) {
-			return // backoff: a render alone does not retry yet
-		}
-		if r.stop != nil {
-			r.stop()
-			r.stop = nil
-		}
-		r.next = time.Time{}
 	}
 	if k.looked == nil || len(k.looked) >= maxNames {
 		k.looked = make(map[string]bool)
 	}
 	k.looked[jid] = true
-	sess := k.session.Load()
+	c, sess := k.c, k.session.Load()
 	go func() {
-		name, outcome := resolveMentionName(ctx, jid, group, gn, gs, cn)
+		name, err := cn.ContactName(c.Ctx, jid)
+		if err != nil || !isRealName(name) {
+			return
+		}
 		c.Post(func() {
 			if sess == k.session.Load() { // else the account changed
-				k.lookupDone(jid, name, outcome)
+				k.gotName(jid, strings.TrimSpace(name))
 			}
 		})
 	}()
-}
-
-// lookupDone applies one completed name lookup on the main thread.
-func (k *chatController) lookupDone(jid, name string, outcome mentionNameOutcome) {
-	switch outcome {
-	case mentionNameFound:
-		k.dropNameRetry(jid)
-		k.gotName(jid, name)
-	case mentionNameMissing:
-		k.dropNameRetry(jid)
-		// looked stays set: the backends definitively know no display name.
-	case mentionNameTransient:
-		delete(k.looked, jid)
-		k.retryNameLookup(jid)
-	case mentionNameCanceled:
-		// The caller's context ended (logout/shutdown) or the session
-		// closed/ended: no retry.
-	}
-}
-
-// dropNameRetry forgets a JID's retry state and cancels its timer.
-func (k *chatController) dropNameRetry(jid string) {
-	r := k.nameRetries[jid]
-	if r == nil {
-		return
-	}
-	if r.stop != nil {
-		r.stop()
-	}
-	delete(k.nameRetries, jid)
-}
-
-// dropNameRetries cancels every pending retry timer and forgets retry state.
-func (k *chatController) dropNameRetries() {
-	for _, r := range k.nameRetries {
-		if r.stop != nil {
-			r.stop()
-		}
-	}
-	k.nameRetries = nil
-}
-
-// retryNameLookup schedules a transiently failed lookup after a doubling
-// backoff. Automatic timer retries are bounded; after that a later render
-// may trigger the next attempt once the capped backoff has elapsed.
-func (k *chatController) retryNameLookup(jid string) {
-	if k.nameRetries == nil || len(k.nameRetries) >= maxNames {
-		k.dropNameRetries()
-		k.nameRetries = make(map[string]*nameRetry)
-	}
-	r := k.nameRetries[jid]
-	if r == nil {
-		r = &nameRetry{autoLeft: nameAutoRetries}
-		k.nameRetries[jid] = r
-	}
-	if r.stop != nil {
-		r.stop()
-		r.stop = nil
-	}
-	r.failures++
-	delay := nameRetryDelay(r.failures)
-	r.next = k.now().Add(delay)
-	if r.autoLeft > 0 {
-		r.autoLeft--
-		r.stop = k.schedule(delay, func() {
-			if k.nameRetries[jid] != r {
-				return
-			}
-			r.stop = nil
-			r.next = time.Time{} // timer fired: due regardless of test clock
-			k.lookup(jid)
-		})
-	}
-}
-
-// nameRetryDelay returns the backoff after failures transient failures.
-func nameRetryDelay(failures int) time.Duration {
-	d := nameRetryBase
-	for i := 1; i < failures && d < nameRetryMax; i++ {
-		d *= 2
-	}
-	if d > nameRetryMax {
-		d = nameRetryMax
-	}
-	return d
-}
-
-// mentionNameOutcome classifies one completed lookup so the controller can
-// remember definitive outcomes and retry transient failures only.
-type mentionNameOutcome uint8
-
-const (
-	// mentionNameMissing is a definitive answer: every provider returned a
-	// definitive result without a usable display name, or failed permanently.
-	mentionNameMissing mentionNameOutcome = iota
-	// mentionNameFound is a usable display name.
-	mentionNameFound
-	// mentionNameTransient is a temporary failure (offline, network, rate
-	// limit, or a provider timeout while our context is live) that may
-	// succeed later.
-	mentionNameTransient
-	// mentionNameCanceled means the caller's context ended or the session
-	// closed/ended; retrying will not help.
-	mentionNameCanceled
-)
-
-// resolveMentionName resolves one mentioned JID off the main thread.
-// Caller-context cancellation and closed/ended sessions stop the chain as
-// canceled (no retry). A provider-side timeout or cancellation while our
-// context is live stops the chain as transient (retry later). Permanent
-// errors (model.ErrNotFound, ErrInvalid, ErrUnsupported, ErrNotAllowed,
-// ErrExpired) are definitive for that provider: the chain continues and,
-// if nothing is found, the outcome is a definitive miss. Offline and
-// generic network/rate-limit failures are transient and let later
-// providers try.
-func resolveMentionName(ctx context.Context, jid string, group bool, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) (string, mentionNameOutcome) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil {
-		return "", mentionNameCanceled
-	}
-	valid := func(raw string) (string, bool) {
-		name := strings.TrimSpace(raw)
-		return name, validMentionName(jid, name)
-	}
-	transient := false
-	classify := func(err error) (outcome mentionNameOutcome, stop bool) {
-		if ctx.Err() != nil {
-			return mentionNameCanceled, true
-		}
-		switch {
-		case errors.Is(err, model.ErrClosed), errors.Is(err, model.ErrSessionEnded), errors.Is(err, model.ErrRestartNeeded):
-			return mentionNameCanceled, true
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			return mentionNameTransient, true
-		case errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrInvalid),
-			errors.Is(err, model.ErrUnsupported), errors.Is(err, model.ErrNotAllowed), errors.Is(err, model.ErrExpired):
-			return mentionNameMissing, false
-		default:
-			return mentionNameTransient, false
-		}
-	}
-	handleErr := func(err error) (mentionNameOutcome, bool) {
-		outcome, stop := classify(err)
-		if stop {
-			return outcome, true
-		}
-		if outcome == mentionNameTransient {
-			transient = true
-		}
-		return mentionNameMissing, false
-	}
-	if group {
-		if gn != nil {
-			raw, err := gn.GroupName(ctx, jid)
-			if err == nil {
-				if name, ok := valid(raw); ok {
-					return name, mentionNameFound
-				}
-			} else if outcome, stop := handleErr(err); stop {
-				return "", outcome
-			}
-			if ctx.Err() != nil {
-				return "", mentionNameCanceled
-			}
-		}
-		if gs != nil {
-			info, err := gs.GroupDetails(ctx, jid)
-			if err == nil {
-				if name, ok := valid(info.Name); ok {
-					return name, mentionNameFound
-				}
-			} else if outcome, stop := handleErr(err); stop {
-				return "", outcome
-			}
-			if ctx.Err() != nil {
-				return "", mentionNameCanceled
-			}
-		}
-		if cn != nil {
-			raw, err := cn.ContactName(ctx, jid)
-			if err == nil {
-				if name, ok := valid(raw); ok {
-					return name, mentionNameFound
-				}
-			} else if outcome, stop := handleErr(err); stop {
-				return "", outcome
-			}
-		}
-	} else if cn != nil {
-		raw, err := cn.ContactName(ctx, jid)
-		if err == nil {
-			if name, ok := valid(raw); ok {
-				return name, mentionNameFound
-			}
-		} else if outcome, stop := handleErr(err); stop {
-			return "", outcome
-		}
-	}
-	if ctx.Err() != nil {
-		return "", mentionNameCanceled
-	}
-	if transient {
-		return "", mentionNameTransient
-	}
-	return "", mentionNameMissing
 }
 
 func (k *chatController) gotName(jid, name string) {

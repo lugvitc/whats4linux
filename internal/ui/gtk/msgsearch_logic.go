@@ -75,20 +75,18 @@ func buildSearchHits(msgs []model.Message, term string, now time.Time, name view
 }
 
 // searchNames resolves mentioned JIDs for result snippets off the main
-// thread: names the chat view already knows (a snapshot), else the same
-// lookup chain as chatController.nameOf (group namer, group details, then
-// contact namer), each JID asked once.
-func searchNames(ctx context.Context, known map[string]string, gn model.GroupNamer, gs model.GroupService, cn model.ContactNamer) view.NameFunc {
+// thread: names the chat view already knows (a snapshot), else a contact
+// lookup (model.ContactNamer), each JID asked once.
+func searchNames(ctx context.Context, known map[string]string, cn model.ContactNamer) view.NameFunc {
 	asked := map[string]string{}
 	return func(jid string) (string, bool) {
 		if n := known[jid]; n != "" {
 			return n, true
 		}
 		n, ok := asked[jid]
-		if !ok {
-			name, outcome := resolveMentionName(ctx, jid, isGroupJID(jid), gn, gs, cn)
-			if outcome == mentionNameFound {
-				n = name
+		if !ok && cn != nil {
+			if got, err := cn.ContactName(ctx, jid); err == nil && isRealName(got) {
+				n = strings.TrimSpace(got)
 			}
 			asked[jid] = n
 		}

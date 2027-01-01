@@ -22,7 +22,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -58,69 +57,6 @@ func (b *searchUIBackend) MessagesAround(ctx context.Context, chatID, id string,
 func newSearchUIBackend() *searchUIBackend {
 	return &searchUIBackend{windowExtBackend: windowExtBackend{newExtBackend()},
 		senders: []model.SearchSender{{JID: model.SenderSelf, Self: true}, {JID: searchChat, Name: "Alice"}}}
-}
-
-// searchMentionBackend adds group naming to searchUIBackend and records the
-// lookups search makes while rendering mention snippets.
-type searchMentionBackend struct {
-	*searchUIBackend
-
-	mmu            sync.Mutex
-	groupNameFn    func(context.Context, string) (string, error)
-	groupDetailsFn func(context.Context, string) (model.GroupInfo, error)
-	calls          []string
-}
-
-func newSearchMentionBackend() *searchMentionBackend {
-	return &searchMentionBackend{searchUIBackend: newSearchUIBackend()}
-}
-
-func (b *searchMentionBackend) record(op, jid string) {
-	b.mmu.Lock()
-	b.calls = append(b.calls, op+" "+jid)
-	b.mmu.Unlock()
-}
-
-func (b *searchMentionBackend) setGroupName(fn func(context.Context, string) (string, error)) {
-	b.mmu.Lock()
-	b.groupNameFn = fn
-	b.mmu.Unlock()
-}
-
-func (b *searchMentionBackend) setGroupDetails(fn func(context.Context, string) (model.GroupInfo, error)) {
-	b.mmu.Lock()
-	b.groupDetailsFn = fn
-	b.mmu.Unlock()
-}
-
-func (b *searchMentionBackend) GroupName(ctx context.Context, jid string) (string, error) {
-	b.record("group", jid)
-	b.mmu.Lock()
-	fn := b.groupNameFn
-	b.mmu.Unlock()
-	if fn == nil {
-		return "", nil
-	}
-	return fn(ctx, jid)
-}
-
-func (b *searchMentionBackend) GroupDetails(ctx context.Context, jid string) (model.GroupInfo, error) {
-	b.record("details", jid)
-	b.mmu.Lock()
-	fn := b.groupDetailsFn
-	b.mmu.Unlock()
-	if fn == nil {
-		return model.GroupInfo{JID: jid, SelfIsMember: true}, nil
-	}
-	return fn(ctx, jid)
-}
-
-func (b *searchMentionBackend) LeaveGroup(context.Context, string) error { return nil }
-
-func (b *searchMentionBackend) callList() []string {
-	b.mmu.Lock()
-	defer b.mmu.Unlock()
-	return slices.Clone(b.calls)
 }
 
 func (b *searchUIBackend) SearchMessages(ctx context.Context, q model.SearchQuery) ([]model.Message, error) {
@@ -408,68 +344,6 @@ func TestSearchResultsAndCapFooter(t *testing.T) {
 				failf("Up handled")
 			}
 			return p.rows[0].HasFocus() || p.rows[0].IsFocus()
-		}},
-	)...)
-}
-
-func TestSearchGroupMentionNameResolution(t *testing.T) {
-	fastSearch(t)
-	const (
-		groupA = "120363025550050100@g.us"
-		groupB = "120363025550050200@g.us"
-	)
-	b := newSearchMentionBackend()
-	b.setGroupName(func(_ context.Context, jid string) (string, error) {
-		if jid == groupB {
-			return "", errors.New("offline")
-		}
-		return "Family", nil
-	})
-	b.setGroupDetails(func(_ context.Context, jid string) (model.GroupInfo, error) {
-		if jid == groupB {
-			return model.GroupInfo{JID: jid, Name: "Neighbors"}, nil
-		}
-		return model.GroupInfo{}, model.ErrNotFound
-	})
-	mention := func(group string) (string, []model.Entity) {
-		text := "@" + strings.Split(group, "@")[0] + " groupneedle"
-		return text, []model.Entity{{Type: textfmt.Mention, Offset: 0, Length: len(strings.Split(text, " ")[0]), Data: group}}
-	}
-	textA, entsA := mention(groupA)
-	textB, entsB := mention(groupB)
-	b.mu.Lock()
-	b.msgs[searchChat] = append(b.msgs[searchChat],
-		model.Message{ID: "gm1", ChatID: searchChat, SenderID: searchChat, SenderName: "Alice",
-			Kind: model.KindText, Text: textA, Entities: entsA, At: extT0.Add(2 * time.Minute), Status: model.StatusRead},
-		model.Message{ID: "gm2", ChatID: searchChat, SenderID: searchChat, SenderName: "Alice",
-			Kind: model.KindText, Text: textB, Entities: entsB, At: extT0.Add(time.Minute), Status: model.StatusRead},
-	)
-	b.mu.Unlock()
-
-	runUISteps(t, b, Options{}, steps(
-		stepLoaded,
-		stepSearchOpen(),
-		stepType("groupneedle", isSearchDone),
-		uiStep{"resolved group mention snippets", func(u *ui) bool {
-			p := searchPanelIn(u)
-			if len(p.hits) != 2 {
-				failf("hits = %+v", p.hits)
-				return true
-			}
-			if p.hits[0].id != "gm2" || p.hits[0].snippet != "@Neighbors groupneedle" {
-				failf("group details hit = %+v", p.hits[0])
-			}
-			if p.hits[1].id != "gm1" || p.hits[1].snippet != "@Family groupneedle" {
-				failf("group namer hit = %+v", p.hits[1])
-			}
-			return true
-		}},
-		uiStep{"group lookup chain", func(u *ui) bool {
-			want := []string{"group " + groupB, "details " + groupB, "group " + groupA}
-			if got := b.callList(); !slices.Equal(got, want) {
-				failf("lookups %v, want %v", got, want)
-			}
-			return true
 		}},
 	)...)
 }

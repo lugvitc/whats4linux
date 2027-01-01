@@ -25,22 +25,10 @@ func TestErrNotReadyIsOffline(t *testing.T) {
 	if !errors.Is(wrapped, ErrNotReady) || !errors.Is(wrapped, model.ErrOffline) {
 		t.Fatalf("wrapped: %v", wrapped)
 	}
-	if ErrClosed.Error() != "backend: closed" {
-		t.Fatalf("ErrClosed text changed: %q", ErrClosed.Error())
+	if !errors.Is(errSessionEnded, model.ErrOffline) {
+		t.Fatal("an ended session matches ErrOffline")
 	}
-	var closedErr error = ErrClosed
-	if closedErr != ErrClosed || !errors.Is(closedErr, model.ErrClosed) || errors.Is(closedErr, model.ErrOffline) {
-		t.Fatalf("ErrClosed must be comparable and match model.ErrClosed, not offline: %v", closedErr)
-	}
-	if errSessionEnded.Error() != "backend: not ready: session ended (logged out)" {
-		t.Fatalf("errSessionEnded text changed: %q", errSessionEnded.Error())
-	}
-	if !errors.Is(errSessionEnded, ErrNotReady) || !errors.Is(errSessionEnded, model.ErrOffline) ||
-		!errors.Is(errSessionEnded, model.ErrSessionEnded) ||
-		errors.Is(errSessionEnded, ErrClosed) || errors.Is(errSessionEnded, model.ErrClosed) {
-		t.Fatalf("ended session must match ErrNotReady/ErrOffline/ErrSessionEnded, not closed: %v", errSessionEnded)
-	}
-	for _, other := range []error{ErrClosed, model.ErrClosed, model.ErrSessionEnded, model.ErrInvalid, model.ErrNotFound, model.ErrUnsupported, errors.New("backend: not ready")} {
+	for _, other := range []error{ErrClosed, model.ErrInvalid, model.ErrNotFound, model.ErrUnsupported, errors.New("backend: not ready")} {
 		if errors.Is(other, model.ErrOffline) {
 			t.Errorf("%v must not match ErrOffline", other)
 		}

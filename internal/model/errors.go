@@ -10,10 +10,4 @@ var (
 	ErrExpired     = errors.New("time limit passed") // e.g. revoke window, expired media
 	ErrNotFound    = errors.New("not found")         // unknown chat/message/contact
 	ErrInvalid     = errors.New("invalid input")     // validation failures (wrap with detail)
-	// ErrClosed means the backend or session was closed. Retrying will not
-	// help in this run.
-	ErrClosed = errors.New("closed")
-	// ErrSessionEnded means the account session ended (logout). Retrying
-	// will not help until a new session exists.
-	ErrSessionEnded = errors.New("session ended")
 )

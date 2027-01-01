@@ -51,7 +51,7 @@ func TestAuxSame(t *testing.T) {
 }
 
 func TestErrorsDistinct(t *testing.T) {
-	errs := []error{ErrUnsupported, ErrNotAllowed, ErrExpired, ErrNotFound, ErrInvalid, ErrClosed, ErrSessionEnded}
+	errs := []error{ErrUnsupported, ErrNotAllowed, ErrExpired, ErrNotFound, ErrInvalid}
 	seen := map[string]bool{}
 	for _, e := range errs {
 		if e == nil || seen[e.Error()] {

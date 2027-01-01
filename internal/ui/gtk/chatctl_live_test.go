@@ -352,24 +352,21 @@ func TestControllerNames(t *testing.T) {
 	if n, ok := h.k.nameOf(dadJID); !ok || n != "Dad" {
 		t.Fatalf("dad %q %v", n, ok)
 	}
-	// Unknown: looked up in the background; definitive results are remembered.
+	// Unknown: looked up in the background, once.
 	if _, ok := h.k.nameOf(unclJID); ok {
 		t.Fatal("uncle known before lookup")
 	}
 	h.k.nameOf(unclJID)
+	h.pump(1) // the lookup result
+	h.pump(1) // the coalesced names restyle
+	if n, ok := h.k.nameOf(unclJID); !ok || n != "Uncle Raj" || h.s.renames != 1 {
+		t.Fatalf("uncle %q %v renames %d", n, ok, h.s.renames)
+	}
 	// A number-only lookup result is not a name.
 	if _, ok := h.k.nameOf(momJID); ok {
 		t.Fatal("number-only name accepted")
 	}
-	// Two definitive missing outcomes (dad, mom) plus uncle's found
-	// outcome and the coalesced names restyle.
-	h.pump(4)
-	if n, ok := h.k.nameOf(unclJID); !ok || n != "Uncle Raj" || h.s.renames != 1 {
-		t.Fatalf("uncle %q %v renames %d", n, ok, h.s.renames)
-	}
-	if _, ok := h.k.nameOf(momJID); ok {
-		t.Fatal("number-only lookup result accepted as name")
-	}
+	h.noPending()
 	b.rmu.Lock()
 	lookups := slices.Clone(b.lookups)
 	b.rmu.Unlock()
@@ -386,19 +383,14 @@ func TestControllerNames(t *testing.T) {
 	if n, ok := h.k.nameOf(chatA.ID); !ok || n != "A" {
 		t.Fatalf("peer %q %v", n, ok)
 	}
-	h.pump(1) // the lookup of chatA.ID found no name
+	h.noPending() // the lookup of chatA.ID found no name
 
-	// Lookup errors are quiet and retryable; backends without lookups only
-	// use the timeline.
+	// Lookup errors are quiet; backends without lookups only use the timeline.
 	b.rmu.Lock()
 	b.nameErr = errors.New("offline")
 	b.rmu.Unlock()
 	h.k.nameOf("x@s.whatsapp.net")
-	h.pump(1) // transient failure outcome
-	if h.k.looked["x@s.whatsapp.net"] || h.k.nameRetries["x@s.whatsapp.net"] == nil {
-		t.Fatal("transient failure was not left retryable")
-	}
-	h.k.dropNameRetry("x@s.whatsapp.net")
+	h.noPending()
 	h2, _ := newLiveHarness(t, &stubBackend{})
 	if _, ok := h2.k.nameOf(dadJID); ok {
 		t.Fatal("stub named someone")
@@ -431,18 +423,12 @@ func TestControllerNameCachesBounded(t *testing.T) {
 	if len(h3.k.looked) > maxNames {
 		t.Fatalf("looked %d", len(h3.k.looked))
 	}
-	h3.pump(maxNames + 5) // drain every definitive-miss callback so lookups exit
-	h3.noPending()
 }
 
 func TestIsRealName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Dad": true, "Dadi 🙏": true, "अनन्या": true, "R2-D2": true,
-		"Family\u200b": true,
-		"":             false, "   ": false, "\u200b": false, "\u3164": false, "\u2800": false,
-		"\ufe0f": false, "\u115f\u1160\uffa0": false, "\x00\x01": false,
-		"Fam\xffily":      false,
-		"+91 98000 00002": false, "+1 (415) 555-0123": false, "12345": false,
+		"": false, "   ": false, "+91 98000 00002": false, "+1 (415) 555-0123": false, "12345": false,
 	} {
 		if got := isRealName(name); got != want {
 			t.Errorf("isRealName(%q) = %v", name, got)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"maps"
-	"strings"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -346,16 +345,13 @@ func (p *msgSearchPanel) search() {
 	p.running = cancel
 	gen, ms, post := p.gen, p.ms, hostPost(p.h)
 	known := p.knownNames()
-	backend := p.h.Backend()
-	cn, _ := backend.(model.ContactNamer)
-	gn, _ := backend.(model.GroupNamer)
-	gs, _ := backend.(model.GroupService)
+	cn, _ := p.h.Backend().(model.ContactNamer)
 	now := p.now()
 	go func() {
 		msgs, err := ms.SearchMessages(ctx, q)
 		var hits []msgSearchHit
 		if err == nil {
-			hits = buildSearchHits(msgs, q.Term, now, searchNames(ctx, known, gn, gs, cn))
+			hits = buildSearchHits(msgs, q.Term, now, searchNames(ctx, known, cn))
 		}
 		post(func() { p.searched(gen, hits, err) })
 	}()
@@ -368,26 +364,12 @@ func (p *msgSearchPanel) stopSearch() {
 	}
 }
 
-// knownNames snapshots the names the chat view and sidebar already know
-// (for mentions): sender and contact names, group chat names, and the open
-// chat's name. Off-thread lookups cover JIDs missing here.
+// knownNames snapshots the names the chat view knows (for mentions).
 func (p *msgSearchPanel) knownNames() map[string]string {
 	k := p.h.chat.ctl
 	out := maps.Clone(k.senderNames)
 	if out == nil {
 		out = map[string]string{}
-	}
-	if h := p.h; h != nil && h.sidebar != nil && h.sidebar.list != nil {
-		for _, c := range h.sidebar.list.chats {
-			if isGroupJID(c.ID) && validMentionName(c.ID, c.Name) {
-				out[c.ID] = strings.TrimSpace(c.Name)
-			}
-		}
-	}
-	if isGroupJID(p.chat.ID) && validMentionName(p.chat.ID, p.chat.Name) {
-		if _, ok := out[p.chat.ID]; !ok {
-			out[p.chat.ID] = strings.TrimSpace(p.chat.Name)
-		}
 	}
 	maps.Copy(out, k.contactNames)
 	return out

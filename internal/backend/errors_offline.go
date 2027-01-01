@@ -18,13 +18,6 @@ func (e *offlineSentinel) Error() string { return e.msg }
 // Is makes errors.Is(err, model.ErrOffline) true.
 func (e *offlineSentinel) Is(target error) bool { return target == model.ErrOffline }
 
-// closedSentinel is ErrClosed: a pointer sentinel that also matches
-// model.ErrClosed, while keeping `err == ErrClosed` working.
-type closedSentinel struct{ msg string }
-
-func (e *closedSentinel) Error() string        { return e.msg }
-func (e *closedSentinel) Is(target error) bool { return target == model.ErrClosed }
-
 // offlineError marks a transport error (whatsmeow's not-connected,
 // not-logged-in or timeout errors) as model.ErrOffline while keeping its
 // text and its own errors.Is matches.
