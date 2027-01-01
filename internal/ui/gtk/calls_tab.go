@@ -216,6 +216,7 @@ func (t *callsTab) header() {
 	t.menu.SetAlwaysShowArrow(false)
 	t.menu.SetChild(newIcon(iconMenu, headerIconSize, ""))
 	t.menu.SetTooltipText(i18n.T("Menu"))
+	setAccessibleLabel(t.menu, i18n.T("Menu"))
 	t.menu.SetVAlign(gtk.AlignCenter)
 	pop := gtk.NewPopover()
 	pop.SetHasArrow(false)

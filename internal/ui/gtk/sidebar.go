@@ -427,6 +427,7 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	mb := gtk.NewMenuButton()
 	mb.AddCSSClass("header-button")
 	mb.SetTooltipText(i18n.T("Menu"))
+	setAccessibleLabel(mb, i18n.T("Menu"))
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetAlwaysShowArrow(false)
 	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))

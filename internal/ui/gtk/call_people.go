@@ -63,6 +63,7 @@ func newCallPeople(h *Host) *callPeople {
 	p.toggle.AddCSSClass("call-people")
 	p.toggle.SetChild(head)
 	p.toggle.SetTooltipText(i18n.T("People in the call"))
+	setAccessibleLabel(p.toggle, i18n.T("People in the call"))
 	callA11yExpanded(p.toggle, false)
 	p.toggle.ConnectClicked(func() { p.setOpen(!p.open) })
 
