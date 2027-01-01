@@ -3,19 +3,20 @@ package i18n
 import (
 	"errors"
 	"fmt"
-	"maps"
+	"slices"
 	"sync"
 	"testing"
 )
 
-// reset snapshots the registry and the current language and restores both
-// after the test, whatever it registered or selected.
+// reset gives the test a registry with English only, whatever catalogs the
+// app has, and restores the registry and the current language after it.
 func reset(t *testing.T) {
 	t.Helper()
 	mu.Lock()
-	saved := maps.Clone(langs)
+	saved, cur := langs, current.Load()
+	langs = map[string]*language{english.Tag: english}
+	current.Store(english)
 	mu.Unlock()
-	cur := current.Load()
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -55,26 +56,9 @@ func TestRegisterSetLanguage(t *testing.T) {
 	})
 	Register("ar", "العربية", map[string]string{"Settings": "الإعدادات"})
 	Register("de-AT", "Deutsch (Österreich)", nil)
-	got := Languages()
-	if got[0] != (Language{"en", "English"}) {
-		t.Fatalf("Languages = %v; want English first", got)
-	}
-	var mine []Language
-	for _, l := range got[1:] {
-		if l.Tag == "en" {
-			t.Fatalf("English listed twice: %v", got)
-		}
-		if l.Tag == "ar" || l.Tag == "de" || l.Tag == "de-AT" {
-			mine = append(mine, l)
-		}
-	}
-	if fmt.Sprint(mine) != fmt.Sprint([]Language{{"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}) {
+	want := []Language{{"en", "English"}, {"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}
+	if got := Languages(); !slices.Equal(got, want) { // English first, then by tag
 		t.Fatalf("Languages = %v", got)
-	}
-	for i := 2; i < len(got); i++ {
-		if got[i-1].Tag >= got[i].Tag {
-			t.Fatalf("not sorted by tag after en: %v", got)
-		}
 	}
 	if err := SetLanguage("de"); err != nil {
 		t.Fatal(err)
