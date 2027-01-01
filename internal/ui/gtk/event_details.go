@@ -147,7 +147,7 @@ func newEventDetails(h *Host, ev model.CalendarEvent) *eventDetails {
 		}
 	}
 	if model.ValidCallLink(ev.JoinLink) && !ev.Canceled {
-		main.Append(eventAction(i18n.T("Join call"), "event-link", func() { openLinkFn(ev.JoinLink) }))
+		main.Append(eventAction(i18n.T("Join call"), "event-link", func() { openChatLink(h, ev.JoinLink, openLinkFn) }))
 	}
 	d.summary = eventLabel("", "event-muted")
 	d.summary.SetMarginTop(14)

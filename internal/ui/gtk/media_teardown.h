@@ -17,6 +17,11 @@ int w4l_media_file_clear(uintptr_t mf_ptr);
 int w4l_media_file_guardable(uintptr_t mf_ptr);
 int w4l_media_file_set_rate(uintptr_t mf_ptr, double rate);
 double w4l_media_file_get_rate(uintptr_t mf_ptr);
+int w4l_media_file_silence(uintptr_t mf_ptr);
+int w4l_media_file_sound(uintptr_t mf_ptr);
+int w4l_media_file_server_muted(uintptr_t mf_ptr);
+double w4l_media_file_server_volume(uintptr_t mf_ptr);
+void w4l_media_file_server_repair(uintptr_t mf_ptr, double volume);
 
 int w4l_play_drains_pending(void);
 int w4l_play_offthread_disposals(void);

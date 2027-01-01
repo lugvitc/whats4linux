@@ -161,6 +161,24 @@ func TestToastXMLCallButtons(t *testing.T) {
 			t.Errorf("%v: %+v", join, d.Actions)
 		}
 	}
+	d := parseToast(t, Options{Session: "s", Title: "t", Body: "b", ChatID: "1@g.us", CallID: "c1", Take: "End call & answer"})
+	if len(d.Actions) != 2 || d.Actions[0].Content != "End call & answer" {
+		t.Errorf("%+v", d.Actions)
+	}
+}
+
+// A voice chat that nobody rings us into can only be joined.
+func TestToastXMLQuietCall(t *testing.T) {
+	d := parseToast(t, Options{Session: "s", Title: "t", Body: "b", ChatID: "1@g.us", CallID: "c1", Join: true, Quiet: true})
+	if d.Duration != "" || len(d.Actions) != 1 || d.Actions[0].Content != "Join" {
+		t.Fatalf("%+v", d)
+	}
+	if a, ok := parseActivation(d.Actions[0].Args, ""); !ok || a.Kind != JoinCall || a.CallID != "c1" || a.ChatID != "1@g.us" {
+		t.Errorf("%+v %v", a, ok)
+	}
+	if d := parseToast(t, Options{Title: "t", Body: "b", ChatID: "1@g.us", Quiet: true}); len(d.Actions) != 1 || d.Actions[0].Content != "Open" {
+		t.Errorf("not to be joined here: %+v", d.Actions)
+	}
 }
 
 func TestToastXMLHostileText(t *testing.T) {
@@ -194,7 +212,9 @@ func TestParseActivation(t *testing.T) {
 		{"action=open", "", false},                             // no chat
 		{"action=call-answer&call=c1", "", true},
 		{"action=call-reject&call=c1", "", true},
+		{"action=call-join&call=c1", "", true},
 		{"action=call-answer", "", false}, // no call
+		{"action=call-join", "", false},
 		{"action=nope&chat=1", "", false}, // unknown action
 		{"", "", false},
 		{"%zz", "", false}, // malformed query

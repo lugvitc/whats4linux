@@ -68,7 +68,11 @@ type Backend struct {
 	contacts   contactSource            // test override of the client's contact store
 	tray       traySocket
 	window     atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
-	notify     func(model.Event)                         // delivers EventNotify (publish; tests record)
+
+	windowVisible atomic.Bool // the main window is shown (SetWindowVisible)
+	windowStateMu sync.Mutex  // orders the window states sent to the tray
+
+	notify func(model.Event) // delivers EventNotify (publish; tests record)
 
 	handlerID uint32
 	hasClient bool
@@ -213,8 +217,11 @@ func (b *Backend) openSession() (*session, error) {
 	// reconnect to the supervisor, which retries it (loginReconnect).
 	client.DisableLoginAutoReconnect = true
 	sess.voip = voip.Attach(client)
+	b.useSavedCamera(sess.voip)
 	sess.voip.SetOnChange(b.emitCall)
 	sess.voip.SetOnNotice(b.emitCallNotice)
+	sess.voip.SetOnMissed(b.emitMissedCall)
+	sess.voip.SetOnReaction(b.emitCallReaction)
 	sess.voip.SetHistory(&callHistory{s: sess.store, log: b.log, b: b})
 	// Both databases are open in WAL mode now: tighten any -wal/-shm left
 	// with a broader mode by an earlier run.

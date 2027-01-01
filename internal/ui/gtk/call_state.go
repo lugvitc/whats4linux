@@ -57,7 +57,7 @@ func callStatusText(c model.Call) string {
 	case model.CallStateEnded:
 		return i18n.T("Ended")
 	case model.CallStateWaitingRoom:
-		return i18n.T("Waiting room")
+		return i18n.T("Waiting to be let in")
 	}
 	s := strings.ReplaceAll(c.State, "_", " ")
 	r, n := utf8.DecodeRuneInString(s)
@@ -73,6 +73,9 @@ func callStatusText(c model.Call) string {
 // it.
 func callDisplayName(c model.Call, chatName string) string {
 	if g := c.Group; g != nil {
+		if g.Link {
+			return callLinkName(c, chatName)
+		}
 		c.Group = nil
 		if g.JID == "" {
 			name := callDisplayName(c, chatName)
@@ -140,6 +143,8 @@ const (
 	callAnswer callButton = iota
 	callReject
 	callHangUp
+	callAnswerSecond // Call.Second (call_waiting.go)
+	callRejectSecond
 )
 
 // callButtons lists the overlay's buttons: Answer and Reject while an

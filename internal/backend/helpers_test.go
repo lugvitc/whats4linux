@@ -140,13 +140,13 @@ func TestCallsOffline(t *testing.T) {
 	if st := b.CurrentCall().State; st != "idle" {
 		t.Fatalf("current call state %q", st)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatalf("HangUp without call: %v", err)
 	}
-	if err := b.AnswerCall(); err == nil {
+	if err := b.AnswerCall(""); err == nil {
 		t.Fatal("AnswerCall without call")
 	}
-	if err := b.RejectCall(); err == nil {
+	if err := b.RejectCall(""); err == nil {
 		t.Fatal("RejectCall without call")
 	}
 	if err := b.PlaceCall(context.Background(), dm); err == nil {
@@ -164,11 +164,11 @@ func TestCallsOffline(t *testing.T) {
 	h.CallStarted("", "", "", "", "", 0, false) // invalid: logged
 
 	nb := &Backend{}
-	if nb.CurrentCall().State != "idle" || nb.HangUp() != nil {
+	if nb.CurrentCall().State != "idle" || nb.HangUp("") != nil {
 		t.Fatal("voip-less backend")
 	}
-	for _, err := range []error{nb.AnswerCall(), nb.RejectCall(), nb.PlaceCall(context.Background(), dm),
-		nb.PlaceVideoCall(context.Background(), dm), nb.SetCallMuted(true), nb.SetCallCamera(true),
+	for _, err := range []error{nb.AnswerCall(""), nb.RejectCall(""), nb.PlaceCall(context.Background(), dm),
+		nb.PlaceVideoCall(context.Background(), dm), nb.SetCallMuted("", true), nb.SetCallCamera("", true),
 		nb.SetAudioInput("x"), nb.SetAudioOutput("x")} {
 		if err != ErrNotReady {
 			t.Fatalf("voip-less call op: %v", err)

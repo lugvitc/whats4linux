@@ -60,6 +60,7 @@ type Sidebar struct {
 	inbox, archive *sidebarPage
 	drawer         *gtk.Stack // the inbox and, slid over it, the archive
 	beside         bool       // a call card shares the sidebar's height (makeRoom)
+	tabsArea       *gtk.Box   // the tab shown, between the header and the footers
 	search         *gtk.Text
 	self           *Avatar
 	menu           *chatMenu
@@ -174,10 +175,12 @@ func NewSidebar(c *Context) *Sidebar {
 		strip, stack := s.newTabStrip(specs, chats)
 		s.tabStrip = strip
 		root.Append(s.newRail(strip))
-		box.Append(stack)
+		s.tabsArea = newGiveWay(stack)
+		box.Append(s.tabsArea)
 	} else {
 		root.Append(s.newRail(nil))
-		box.Append(chats)
+		s.tabsArea = newGiveWay(chats)
+		box.Append(s.tabsArea)
 	}
 	s.composeStack = gtk.NewStack()
 	s.composeStack.SetHhomogeneous(false)
@@ -199,9 +202,10 @@ func NewSidebar(c *Context) *Sidebar {
 
 // makeRoom lets the chat list get lower than the hidden note about an
 // empty one while a call card shares the sidebar's height: 35 px for the
-// video in a low window.
+// video in a low window. What the card cannot do without comes first.
 func (s *Sidebar) makeRoom(on bool) {
 	s.beside = on
+	setGivesWay(s.tabsArea, on)
 	for _, p := range []*sidebarPage{s.inbox, s.archive} {
 		if p != nil {
 			p.body.SetVhomogeneous(!on)
@@ -386,7 +390,9 @@ func (s *Sidebar) updateArchived() {
 			s.archive.syncRows()
 		}
 	}
-	s.archivedCount.SetText(strconv.Itoa(n))
+	unread := s.list.archivedUnreadChatCount()
+	s.archivedCount.SetText(strconv.Itoa(unread))
+	s.archivedCount.SetVisible(unread > 0)
 	// The entry stays in the inbox under the archive drawer (hiding it
 	// would shift the covered rows up while the drawer slides).
 	s.archivedEntry.SetVisible(n > 0)

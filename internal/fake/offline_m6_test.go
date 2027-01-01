@@ -55,8 +55,8 @@ func m6fixServices(b *Backend, chatID, pollID string) map[string]error {
 		"SendPollVote":    b.SendPollVote(ctx, chatID, pollID, nil),
 		"SendContactCard": card,
 		"PlaceCall":       b.PlaceCall(ctx, M6CallPeerID),
-		"AnswerCall":      b.AnswerCall(),
-		"RejectCall":      b.RejectCall(),
+		"AnswerCall":      b.AnswerCall(""),
+		"RejectCall":      b.RejectCall(""),
 		"SaveSettings":    b.SaveSettings(ctx, s),
 	}
 }

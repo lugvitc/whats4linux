@@ -234,6 +234,17 @@ func (l *chatList) setArchivedView(on bool) { l.archived = on }
 // archivedCount is the number of archived chats (the "Archived" entry).
 func (l *chatList) archivedCount() int { return view.ArchivedCount(l.chats) }
 
+// archivedUnreadChatCount is the number of archived chats with unread messages.
+func (l *chatList) archivedUnreadChatCount() int {
+	n := 0
+	for _, c := range l.chats {
+		if c.Archived && c.Unread > 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // setPinned, setArchived and setMute apply an optimistic chat-menu change.
 func (l *chatList) setPinned(id string, pinned bool, at time.Time) {
 	l.replace(view.ApplyPinned(l.chats, id, pinned, at))

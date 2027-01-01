@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -228,7 +229,7 @@ func TestM6CallScenario(t *testing.T) {
 	if c.State != model.CallStateRinging || c.Direction != model.CallIncoming || c.PeerJID != M6CallPeerID || c.Name == "" || c.OutputID != M6OutputID {
 		t.Fatalf("call %+v", c)
 	}
-	if b.CurrentCall() != *c {
+	if !reflect.DeepEqual(b.CurrentCall(), *c) {
 		t.Fatal("current call")
 	}
 }
@@ -250,8 +251,8 @@ func TestCalls(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	wantErr(t, b.PlaceCall(bg, AliceChatID), model.ErrNotAllowed)
-	wantErr(t, b.AnswerCall(), model.ErrNotAllowed)
-	wantErr(t, b.RejectCall(), model.ErrNotAllowed)
+	wantErr(t, b.AnswerCall(""), model.ErrNotAllowed)
+	wantErr(t, b.RejectCall(""), model.ErrNotAllowed)
 	b.SimulateIncomingCall(AliceChatID) // ignored while busy
 	if b.CurrentCall().ID != c.ID {
 		t.Fatal("incoming replaced a call in progress")
@@ -263,7 +264,7 @@ func TestCalls(t *testing.T) {
 	if ev := waitFor(t, b, isType(model.EventCall)); ev.Call.InputID == "" || ev.Call.State != model.CallStateActive {
 		t.Fatalf("device switch %+v", ev.Call)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateEnded {
@@ -272,7 +273,7 @@ func TestCalls(t *testing.T) {
 	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateIdle {
 		t.Fatal(s)
 	}
-	if err := b.HangUp(); err != nil { // no call: no-op
+	if err := b.HangUp(""); err != nil { // no call: no-op
 		t.Fatal(err)
 	}
 	noEvent(t, b)
@@ -282,7 +283,7 @@ func TestCalls(t *testing.T) {
 	if ev := waitFor(t, b, isType(model.EventCall)); ev.Call.State != model.CallStateRinging || ev.Call.Name != "Alice Johnson" {
 		t.Fatalf("ringing %+v", ev.Call)
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateConnecting {
@@ -291,13 +292,13 @@ func TestCalls(t *testing.T) {
 	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateActive {
 		t.Fatal(s)
 	}
-	_ = b.HangUp()
+	_ = b.HangUp("")
 	waitFor(t, b, func(ev model.Event) bool { return ev.Type == model.EventCall && ev.Call.State == model.CallStateIdle })
 
 	// incoming: reject
 	b.SimulateIncomingCall(AliceChatID)
 	waitFor(t, b, isType(model.EventCall))
-	if err := b.RejectCall(); err != nil {
+	if err := b.RejectCall(""); err != nil {
 		t.Fatal(err)
 	}
 	if s := waitFor(t, b, isType(model.EventCall)).Call.State; s != model.CallStateEnded {
@@ -321,7 +322,7 @@ func TestCallWalkStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, b, isType(model.EventCall)) // calling
-	_ = b.HangUp()                         // before ringing: the outgoing walk stops
+	_ = b.HangUp("")                       // before ringing: the outgoing walk stops
 	var states []string
 	timeout := time.After(300 * time.Millisecond)
 loop:
@@ -340,14 +341,14 @@ loop:
 	}
 	// a new call before the idle step: the old idle step is dropped
 	_ = b.PlaceCall(bg, M6CallPeerID)
-	_ = b.HangUp()
+	_ = b.HangUp("")
 	_ = b.PlaceCall(bg, M6CallPeerID)
 	time.Sleep(100 * time.Millisecond)
 	if c := b.CurrentCall(); c.State != model.CallStateActive {
 		t.Fatalf("second call %+v", c)
 	}
 	// Close stops a walk
-	_ = b.HangUp()
+	_ = b.HangUp("")
 	b.Close()
 }
 
