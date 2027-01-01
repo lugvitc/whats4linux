@@ -64,5 +64,16 @@ func (p *privacyPage) rows() []settingsRow {
 			func(s model.Settings) bool { return s.DisableLinkPreviews },
 			func(s *model.Settings, on bool) { s.DisableLinkPreviews = on },
 			settingsToggleOpts{}),
+		settingsLinkRow("blocked-contacts", iconSettingsLock, i18n.T("Blocked contacts"), func(sc *settingsCtx) {
+			sc.Push(i18n.T("Blocked contacts"), newSettingsBlockedContacts())
+		}),
 	}
+}
+
+func newSettingsBlockedContacts() gtk.Widgetter {
+	col := newSettingsColumn("settings-blocked-contacts")
+	col.Append(newSettingsHeading(i18n.T("Blocked contacts")))
+	col.Append(newSettingsParagraph(i18n.T("To block or unblock a contact, open their chat and use the Block option in Chat Info.")))
+	col.Append(newSettingsParagraph(i18n.T("To view your full block list, open WhatsApp on your primary phone under Settings → Privacy → Blocked contacts.")))
+	return col
 }

@@ -20,7 +20,15 @@ import (
 
 func newSettingsChats(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-chats")
-	sc.build(col, settingsChatsRows(sc.Host))
+	rows := settingsChatsRows(sc.Host)
+	col.Append(newSettingsHeading(i18n.T("Display")))
+	if len(rows) > 0 {
+		sc.build(col, rows[:1])
+	}
+	col.Append(newSettingsHeading(i18n.T("Chat settings")))
+	if len(rows) > 1 {
+		sc.build(col, rows[1:])
+	}
 	return col
 }
 

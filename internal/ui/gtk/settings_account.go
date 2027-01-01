@@ -15,6 +15,7 @@ import (
 // Account links (React).
 const (
 	settingsDeleteAccountURL = "https://faq.whatsapp.com/2138577903196467/?cms_platform=android&lang=en"
+	settingsAccountInfoURL   = "https://faq.whatsapp.com/526463418847093"
 	settingsSecurityURL      = "https://www.whatsapp.com/security/?lg=en"
 )
 
@@ -32,9 +33,27 @@ func settingsAccountRows(*Host) []settingsRow {
 	sw := settingsSecurityToggle()
 	security.Keywords = []string{sw.Title, sw.Desc}
 	return []settingsRow{
-		settingsLinkRow("delete", iconMsgDelete, i18n.T("How to delete my account"), func(*settingsCtx) { openLinkFn(settingsDeleteAccountURL) }),
 		security,
+		settingsLinkRow("request-info", iconSettingsHelp, i18n.T("Request account info"), func(sc *settingsCtx) {
+			sc.Push(i18n.T("Request account info"), newSettingsAccountInfo())
+		}),
+		settingsLinkRow("delete", iconMsgDelete, i18n.T("How to delete my account"), func(*settingsCtx) { openLinkFn(settingsDeleteAccountURL) }),
 	}
+}
+
+func newSettingsAccountInfo() gtk.Widgetter {
+	col := newSettingsColumn("settings-account-info")
+	col.Append(newSettingsHeading(i18n.T("Request account info")))
+	col.Append(newSettingsParagraph(i18n.T("Create a report of your WhatsApp account information and settings, which you can access or port to another app. This report does not include your messages.")))
+	col.Append(newSettingsParagraph(i18n.T("To request and download your account report, open WhatsApp on your primary phone under Settings → Account → Request account info.")))
+	learn := gtk.NewButton()
+	learn.AddCSSClass("settings-learn-more")
+	learn.AddCSSClass("flat")
+	learn.SetHAlign(gtk.AlignStart)
+	learn.SetLabel(i18n.T("Learn more"))
+	learn.ConnectClicked(func() { openLinkFn(settingsAccountInfoURL) })
+	col.Append(learn)
+	return col
 }
 
 // newSettingsSecurity is the nested Security Notifications screen.
