@@ -309,6 +309,9 @@ func TestJoinedVoiceChatEnds(t *testing.T) {
 			if got := s.h.ends(); !slices.Equal(got, []string{tc.history}) {
 				t.Errorf("%s: history %q", tc.reason, got)
 			}
+			// Another goroutine may be telling the listener something: it tells
+			// this, too, when it gets there.
+			voipTestWait(t, "the listener", func() bool { s.m.mu.Lock(); defer s.m.mu.Unlock(); return !s.m.notifying })
 			mu.Lock()
 			if tc.want != "" && !slices.Contains(reasons, tc.want) || tc.want == "" && slices.ContainsFunc(reasons, func(r string) bool { return r != "" }) {
 				t.Errorf("%s: %q", tc.reason, reasons)
