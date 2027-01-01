@@ -111,7 +111,9 @@ func TestThemeSelDefaultsMatchCSS(t *testing.T) {
 	if e := themeSelDefaults(); e["Button"]["toggle bg"] != "#1daa61" || e["DropDown"] == nil {
 		t.Fatal("defaults were shared")
 	}
-	if err := (model.Settings{Theme: "system", FontScale: 100, Language: "en", Renderer: "auto", ThemeColors: themeSelDefaults()}).Validate(); err != nil {
+	settings := model.DefaultSettings()
+	settings.ThemeColors = themeSelDefaults()
+	if err := settings.Validate(); err != nil {
 		t.Fatalf("defaults do not validate: %v", err)
 	}
 }
@@ -314,7 +316,9 @@ func TestThemeSelMerge(t *testing.T) {
 	if r := themeSelMerge(odd, "Button", nil); r["Old"]["x"] != "#000000" {
 		t.Fatalf("unknown saved group dropped: %v", r)
 	}
-	if err := (model.Settings{Theme: "system", FontScale: 100, Language: "en", Renderer: "auto", ThemeColors: got}).Validate(); err != nil {
+	settings := model.DefaultSettings()
+	settings.ThemeColors = got
+	if err := settings.Validate(); err != nil {
 		t.Fatalf("merged colours do not validate: %v", err)
 	}
 }
