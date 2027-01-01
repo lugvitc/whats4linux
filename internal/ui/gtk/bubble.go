@@ -21,6 +21,7 @@ const (
 	senderBubbleGap    = 12
 	announcementWidth  = 480 // every bubble of an announcement group, as on WhatsApp Web
 	photoRim           = 3   // media.css .bubble.photo
+	bubblePadX         = 9   // chat.css .bubble
 )
 
 // timelineRow renders one timeline row: a date separator or a message bubble.
@@ -339,12 +340,10 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// every received one headed by its sender (no avatar column).
 	announcement := isGroup && w.boundChat().IsDefaultSub
 	setClass(&w.row.Widget, "announcement", announcement)
-	rowW, mediaW := 0, 0
+	mediaW := 0
 	if announcement {
-		rowW = scaleSize(announcementWidth, uiScalePercent) + 2*bubbleMargin
 		mediaW = scaleSize(announcementWidth-2*photoRim, uiScalePercent)
 	}
-	setRowDesignWidth(w.row, w.bubbleSide, rowW)
 	switch {
 	case announcement:
 		w.content.SetHAlign(gtk.AlignCenter)
@@ -426,6 +425,15 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	isPoll := content != nil && content.BubbleClass == "poll"
 	bareSticker := w.bubble.HasCSSClass("sticker") && !w.bubble.HasCSSClass("quoted")
 	w.showTail(r.FirstInGroup && !announcement && !bareSticker, m.FromMe)
+	rowW := 0
+	switch {
+	case announcement && bareSticker:
+		// No bubble to see: sender, sticker and time stay together.
+		rowW = view.StickerSize + scaleSize(2*bubblePadX, uiScalePercent) + 2*bubbleMargin
+	case announcement:
+		rowW = scaleSize(announcementWidth, uiScalePercent) + 2*bubbleMargin
+	}
+	setRowDesignWidth(w.row, w.bubbleSide, rowW)
 	extra += w.layoutPoll(isPoll || content != nil && content.BubbleClass == "event", m.FromMe)
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // annSceneBackend is the fake backend with the group M4GroupID as the
@@ -127,7 +128,8 @@ func TestAnnouncementCardsOneWidth(t *testing.T) {
 	poll := &model.Poll{Question: "Which day?", Options: []string{"Sat", "Sun"}, SelectableCount: 1}
 	msgs := []model.Message{
 		{Kind: model.KindImage, Media: photo(1600, 400)}, {Kind: model.KindImage, Media: photo(1600, 400), Text: "Ours"},
-		{Kind: model.KindVideo, Media: photo(1600, 400)}, {Kind: model.KindSticker, Media: photo(512, 512)},
+		{Kind: model.KindVideo, Media: photo(1600, 400)},
+		{Kind: model.KindSticker, Media: photo(512, 512), ReplyToID: "0", Quote: &model.Quote{MessageID: "0", Text: "A picture"}},
 		{Kind: model.KindAudio, Media: &model.Media{Voice: true, Duration: 7 * time.Second, State: model.MediaRemote}},
 		{Kind: model.KindDocument, Media: &model.Media{FileName: "a.pdf", State: model.MediaRemote}},
 		{Kind: model.KindPoll, Text: "Which day?", Poll: poll}, {Kind: model.KindPoll, Text: "Which day?", Poll: poll},
@@ -140,11 +142,7 @@ func TestAnnouncementCardsOneWidth(t *testing.T) {
 					return false
 				}
 				inner := w.parts.box(SlotContent)
-				part := gtk.BaseWidget(inner.FirstChild())
-				for !part.Visible() {
-					part = gtk.BaseWidget(part.NextSibling())
-				}
-				if i != 4 && inner.Width() != want || part.Width() != inner.Width() {
+				if i != 4 && inner.Width() != want || shownPart(w).Width() != inner.Width() {
 					return false
 				}
 			}
@@ -158,20 +156,54 @@ func TestAnnouncementCardsOneWidth(t *testing.T) {
 		stepUIScale(100), stepAnnBubbles("cards at 100% again", len(msgs), 480), filled("pictures again", 474))...)
 }
 
+// TestAnnouncementStickers: a sticker has no bubble around it, so the sender,
+// the sticker and the time stay together instead of at the ends of 480 px. It
+// has the size it has in every chat.
+func TestAnnouncementStickers(t *testing.T) {
+	sticker := model.Message{Kind: model.KindSticker, Media: &model.Media{Width: 512, Height: 512, State: model.MediaRemote}}
+	stickers := func(percent int) []uiStep {
+		return steps(stepUIScale(percent), patient(stepAnnBubbles(fmt.Sprintf("stickers at %d%%", percent), 2, view.StickerSize+scaleSize(2*bubblePadX, percent)), 2),
+			uiStep{"whole stickers", func(u *ui) bool {
+				for _, id := range []string{"m_0", "m_1"} {
+					if got := shownPart(u.chatView.bound[id]).Width(); got < view.StickerSize || got > view.StickerSize+1 {
+						failf("sticker %s is %d px wide at %d%%, want %d", id, got, percent, view.StickerSize)
+					}
+				}
+				return true
+			}})
+	}
+	t.Setenv("W4L_TEST_WINDOW", "1100x900")
+	runUISteps(t, newAnnScene(t, sticker, sticker), Options{}, steps(patient(stepLoaded, 3), stepUIScale(100),
+		stepOpenSlow(fake.M4GroupID), stickers(100), stickers(150), stickers(80))...)
+}
+
+// shownPart is the widget of the content part w shows.
+func shownPart(w *timelineRow) *gtk.Widget {
+	part := gtk.BaseWidget(w.parts.box(SlotContent).FirstChild())
+	for !part.Visible() {
+		part = gtk.BaseWidget(part.NextSibling())
+	}
+	return part
+}
+
 // TestAnnouncementWidthRecycled: a row that showed an announcement is an
 // ordinary one again in the next chat, and the other way round.
 func TestAnnouncementWidthRecycled(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
+	registerStickerPart()
 	w := annRow(annChat)
 	m := msgRow(model.Message{ID: "1", Kind: model.KindText, Text: "x", SenderID: "a@s.whatsapp.net", SenderName: "Ann"})
+	sticker := msgRow(model.Message{ID: "2", Kind: model.KindSticker, SenderID: "a@s.whatsapp.net", SenderName: "Ann", Media: &model.Media{Width: 512, Height: 512}})
 	for range 2 {
 		for _, c := range []struct {
 			chat model.Chat
+			row  view.Row
 			want int
-		}{{annChat, announcementWidth + 2*bubbleMargin}, {groupChat, 0}, {model.Chat{ID: "a@s.whatsapp.net"}, 0}} {
+		}{{annChat, m, announcementWidth + 2*bubbleMargin}, {annChat, sticker, view.StickerSize + 2*bubblePadX + 2*bubbleMargin},
+			{groupChat, m, 0}, {annChat, m, announcementWidth + 2*bubbleMargin}, {model.Chat{ID: "a@s.whatsapp.net"}, m, 0}} {
 			w.chat = func() model.Chat { return c.chat }
-			w.bind(m, c.chat.Kind == model.ChatGroup)
+			w.bind(c.row, c.chat.Kind == model.ChatGroup)
 			if got := designWidth(w.row); got != c.want {
 				t.Fatalf("%s: the row is made for %d px, want %d", c.chat.ID, got, c.want)
 			}
