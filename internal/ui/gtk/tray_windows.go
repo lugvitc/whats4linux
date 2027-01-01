@@ -100,7 +100,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"golang.org/x/sys/windows"
 
-	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -111,8 +110,9 @@ func windowsTray(u *ui) func() {
 		p, _ := windows.UTF16PtrFromString(s)
 		return (*C.WCHAR)(unsafe.Pointer(p))
 	}
+	menu := trayMenu()
 	tray := C.w4l_tray_new(C.uintptr_t(coreglib.InternObject(u.app).Native()),
-		label(i18n.T("Show")), label(i18n.T("Hide")), label(i18n.T("Quit")))
+		label(menu.Open), label(menu.Hide), label(menu.Quit))
 	if tray == nil {
 		log.Print("Windows notification icon unavailable, closing the window will quit")
 		return nil

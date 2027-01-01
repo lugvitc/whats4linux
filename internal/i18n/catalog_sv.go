@@ -1159,7 +1159,6 @@ func init() {
 		"Share your whole screen?":       "Dela hela skärmen?",
 		"Sharing status…":                "Delar status…",
 		"Shorten the event description.": "Förkorta händelsebeskrivningen.",
-		"Show":                           "Visa",
 		"Show desktop notifications for incoming messages": "Visa skrivbordsaviseringar för inkommande meddelanden",
 		"Show more":                                                      "Visa mer",
 		"Show notifications for incoming calls":                          "Visa aviseringar för inkommande samtal",

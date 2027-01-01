@@ -25,6 +25,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/notify"
 	"github.com/lugvitc/whats4linux/internal/updater"
 	"github.com/lugvitc/whats4linux/internal/view"
+	"github.com/lugvitc/whats4linux/shared/socket"
 )
 
 // The separate AppIndicator process and XDG login entry are Linux integrations.
@@ -493,11 +494,16 @@ type windowHost interface {
 	SetWindowVisible(visible bool)
 }
 
+// trayMenu is the text of the tray menu, on every system.
+func trayMenu() socket.MenuTexts {
+	return socket.MenuTexts{Open: i18n.T("Open"), Hide: i18n.T("Hide"), Notifications: i18n.T("Notifications"), Quit: i18n.T("Quit")}
+}
+
 // startTray routes the tray's show/hide/quit to the window and starts the
-// tray helper off the main thread. The helper gets an explicit environment
-// without the variables set only for this process's GTK (TransientEnv,
-// InitEnv): it would otherwise inherit them whenever it starts before
-// scrubEnv/scrubInitEnv unset them.
+// tray helper off the main thread. The helper gets an explicit environment:
+// the texts of its menu, and none of the variables set only for this
+// process's GTK (TransientEnv, InitEnv), which it would otherwise inherit
+// whenever it starts before scrubEnv/scrubInitEnv unset them.
 func (u *ui) startTray() {
 	h, ok := u.b.(windowHost)
 	if !ok {
@@ -507,6 +513,7 @@ func (u *ui) startTray() {
 		u.poster.post(func() { u.windowCommand(cmd) })
 	})
 	env := helperEnv(os.Environ(), append(slices.Clone(u.opts.TransientEnv), u.opts.InitEnv...))
+	env = append(env, trayMenu().Env())
 	go func() {
 		err := h.StartTray(env)
 		if err != nil {

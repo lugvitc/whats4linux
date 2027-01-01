@@ -10,6 +10,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/shared/socket"
 )
 
 // trayBackend is a stubBackend with the windowHost tray hooks.
@@ -91,6 +92,31 @@ func TestTrayHelperEnvironment(t *testing.T) {
 	}
 	if !slices.Contains(b.env, "W4L_USER_VAR=kept") {
 		t.Fatalf("user variable dropped: %v", b.env)
+	}
+}
+
+// The tray speaks the app's language, from the app's own catalogs.
+func TestTrayMenuInTheAppsLanguage(t *testing.T) {
+	useTestLanguage(t, "x-traytest", map[string]string{"Open": "Öffnen", "Hide": "Ausblenden", "Quit": "Beenden"})
+	t.Setenv(socket.EnvMenu, "from the user's shell")
+	b := &trayBackend{started: make(chan struct{})}
+	p, _ := queuePoster()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	(&ui{b: b, ctx: ctx, poster: p}).startTray()
+	<-b.started
+	got, err := socket.HelperMenuTexts(func(k string) string { // as the helper sees it: the last one counts
+		v := ""
+		for _, kv := range b.env {
+			if name, value, _ := strings.Cut(kv, "="); name == k {
+				v = value
+			}
+		}
+		return v
+	})
+	want := socket.MenuTexts{Open: "Öffnen", Hide: "Ausblenden", Notifications: "Notifications", Quit: "Beenden"}
+	if err != nil || got != want {
+		t.Fatalf("menu %q, %v; want %q", got, err, want)
 	}
 }
 
