@@ -36,20 +36,21 @@ var (
 	// call: WhatsApp has no way to turn that into a video call.
 	ErrGroupVoice = errors.New("voip: a group voice call has no video")
 
-	errAskForVideo = errors.New("voip: could not ask the other side for video")
-	errNoPicture   = errors.New("no picture from the camera")
-	errCameraEnded = errors.New("the camera stream ended")
+	errAskForVideo  = errors.New("voip: could not ask the other side for video")
+	errVoiceByNow   = errors.New("voip: it became a voice call meanwhile")
+	errNotAnnounced = errors.New("voip: our video could not be announced once more")
+	errNoPicture    = errors.New("no picture from the camera")
+	errCameraEnded  = errors.New("the camera stream ended")
 )
 
 // Seams (tests replace them): the camera and what we tell the other side.
 var (
-	openCameraFn   = openCamera
-	startVideoFn   = func(c *meowcaller.Call) error { return c.StartVideo() }
-	stopVideoFn    = func(c *meowcaller.Call) error { return c.StopVideo() }
-	enableVideoFn  = func(c *meowcaller.Call) error { return c.SetVideoEnabled(true) }
-	disableVideoFn = func(c *meowcaller.Call) error { return c.SetVideoEnabled(false) }
-	sendVideoFn    = func(c *meowcaller.Call, au []byte, d time.Duration) error { return c.SendVideoWithDuration(au, d) }
-	callSendingFn  = func(c *meowcaller.Call) bool { return c.IsSendingVideo() }
+	openCameraFn  = openCamera
+	startVideoFn  = func(c *meowcaller.Call) error { return c.StartVideo() }
+	stopVideoFn   = func(c *meowcaller.Call) error { return c.StopVideo() }
+	enableVideoFn = func(c *meowcaller.Call) error { return c.SetVideoEnabled(true) }
+	sendVideoFn   = func(c *meowcaller.Call, au []byte, d time.Duration) error { return c.SendVideoWithDuration(au, d) }
+	callSendingFn = func(c *meowcaller.Call) bool { return c.IsSendingVideo() }
 )
 
 // cameraRun is one period in which the local user wants the camera on, from
@@ -59,8 +60,17 @@ type cameraRun struct {
 	call *meowcaller.Call
 	ctx  context.Context
 	stop context.CancelCauseFunc
-	// asked: our request for video waits for the other side (Manager.mu).
-	asked bool
+	// asked: we requested video for it; agreed: the other side said yes
+	// (Manager.mu).
+	asked, agreed bool
+	// opened: a device was chosen for it; next: the run with another device
+	// that took its place (Manager.mu).
+	opened bool
+	next   *cameraRun
+	share  *screenShare // its pictures show the screen (screen_control.go)
+	// before is the released of the run before this one, which was stopped but
+	// may still be closing the device; nil for the first one.
+	before <-chan struct{}
 
 	settled   chan struct{} // closed once the outcome is known
 	err       error         // the outcome, nil when the camera is on
@@ -78,31 +88,35 @@ func (r *cameraRun) settle(err error) {
 	close(r.settled)
 }
 
-// SetCamera turns the local camera on or off in the current call.
+// SetCamera turns the local camera on or off in the call id.
 //
 // Turning it on returns when the outcome is known: nil once our video goes
-// out, else why it does not. In a voice call the other side is asked first
-// and the device stays closed until they accept. Before the call connects it
-// waits for that. Turning it off never waits for a running "on": it ends it,
-// and when it returns the device is closed and stays so.
-func (m *Manager) SetCamera(on bool) error {
+// out, else why it does not. In a voice call, which a video call is too once
+// both cameras are off, the other side is asked first and the device stays
+// closed until they accept. Before the call connects it waits for that.
+// Turning it off never waits for a running "on": it ends it, and when it
+// returns the device is closed and stays so.
+func (m *Manager) SetCamera(id string, on bool) error {
 	if m == nil {
 		return errors.New("voip is not ready")
 	}
 	m.mu.Lock()
-	call := m.call
-	if call == nil || callEndedFn(call) {
+	call := m.namedLocked(id)
+	if call == nil {
 		m.mu.Unlock()
 		return ErrNoActiveCall
 	}
 	m.cameraChosen = true
 	m.cameraFailed = false
+	if behind, err := m.cameraBehindScreenLocked(on); behind {
+		m.mu.Unlock()
+		return err
+	}
 	if on {
 		run := m.wantCameraLocked(call)
 		m.mu.Unlock()
 		m.notify()
-		<-run.settled
-		return run.err
+		return run.outcome()
 	}
 	run := m.camera
 	if run != nil {
@@ -122,9 +136,14 @@ func (m *Manager) wantCameraLocked(call *meowcaller.Call) *cameraRun {
 	if m.cameraWantedLocked() {
 		return m.camera
 	}
-	run := &cameraRun{call: call, settled: make(chan struct{}), released: make(chan struct{})}
+	return m.startRunLocked(call, nil)
+}
+
+// startRunLocked starts the next cameraRun; the latest one must be stopped.
+func (m *Manager) startRunLocked(call *meowcaller.Call, share *screenShare) *cameraRun {
+	run := &cameraRun{call: call, share: share, before: m.cameraLast, settled: make(chan struct{}), released: make(chan struct{})}
 	run.ctx, run.stop = context.WithCancelCause(context.Background())
-	m.camera = run
+	m.camera, m.cameraLast = run, run.released
 	m.cameraFailed = false
 	go m.runCamera(run)
 	return run
@@ -151,10 +170,11 @@ func (m *Manager) runCamera(run *cameraRun) {
 	stopped := run.ctx.Err() != nil // turned off, or the call ended
 	if stopped {
 		err = context.Cause(run.ctx)
+		m.cameraFailed = m.cameraFailed || current && run.share == nil && errors.Is(err, errNotAnnounced)
 	} else {
 		run.stop(err)
 		// The other side not wanting video is no fault of the camera.
-		m.cameraFailed = current && !errors.Is(err, ErrVideoDeclined) && !errors.Is(err, errAskForVideo)
+		m.cameraFailed = current && run.share == nil && !errors.Is(err, ErrVideoDeclined) && !errors.Is(err, errAskForVideo)
 	}
 	run.asked = false
 	if m.cameraLive == run {
@@ -162,12 +182,17 @@ func (m *Manager) runCamera(run *cameraRun) {
 	}
 	m.mu.Unlock()
 	run.settle(err)
+	if run.before != nil {
+		<-run.before
+	}
 	close(run.released)
 	if !stopped {
-		log.Printf("voip: our camera is off: %v", err)
+		log.Printf("voip: our %s is off: %v", run.what(), err)
 	}
 	if current {
-		m.tellCameraOff(run.call)
+		if run.share == nil { // else runScreen sees to it
+			m.tellCameraOff(run.call)
+		}
 		m.notifyAsync()
 	}
 }
@@ -181,12 +206,24 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 	if err := m.await(run.ctx, func() bool { return m.media == call && m.mediaReady }); err != nil {
 		return err
 	}
-	if err := m.askForVideo(run); err != nil {
-		return err
+	for {
+		if err := m.askForVideo(run); err != nil {
+			return err
+		}
+		if err := m.filmFor(run); !errors.Is(err, errVoiceByNow) {
+			return err
+		}
+		if run.share != nil { // which opens only once
+			return ErrVideoDeclined
+		}
 	}
-	// A run that was just stopped may still be closing the device.
-	m.cameraDev.Lock()
-	defer m.cameraDev.Unlock()
+}
+
+// filmFor is cameraSession once it is a video call.
+func (m *Manager) filmFor(run *cameraRun) error {
+	if run.before != nil {
+		<-run.before
+	}
 	if err := run.ctx.Err(); err != nil {
 		return err
 	}
@@ -194,7 +231,9 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 	defer cancel(nil)
 	starting := time.AfterFunc(cameraStartTimeout, func() { cancel(errNoPicture) })
 	defer starting.Stop()
-	cam, err := openCameraFn(ctx)
+	showOwn, done := m.showOwn(run)
+	defer done() // after the camera was closed
+	cam, err := m.openVideo(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -221,38 +260,59 @@ func (m *Manager) cameraSession(run *cameraRun) error {
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-			if err := sendVideoFn(call, au, cameraFrameDur); err != nil && !logged {
+			if err := sendVideoFn(run.call, au, run.frameDur()); err != nil && !logged {
 				logged = true
-				log.Printf("voip: send camera video: %v", err)
+				log.Printf("voip: send %s video: %v", run.what(), err)
 			}
+			showOwn(au)
 		}
 	}
 }
 
 // askForVideo makes sure the call is a video call, asking the other side if
-// it is a voice call so far.
+// it is a voice call (by now).
 func (m *Manager) askForVideo(run *cameraRun) error {
 	// If they are asking us at this moment, our own request is not needed.
 	if err := m.await(run.ctx, func() bool { return !m.videoAccepting }); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	video, group := m.video, m.group != nil
-	run.asked = !video && !group
-	m.mu.Unlock()
-	if video {
-		return nil
-	}
-	if group { // nobody would answer
-		return fmt.Errorf("%w: %w", errAskForVideo, ErrGroupVoice)
-	}
-	if err := m.tellPeer(run.ctx, func() error { return startVideoFn(run.call) }); err != nil {
+	ask := false
+	err := m.tellPeer(run.ctx, func() error { // after all that they were told before
+		m.mu.Lock()
+		current, video, group := m.call == run.call, m.video, m.group != nil
+		ask = current && !group && !m.videoCallLocked()
+		if ask {
+			run.asked, run.agreed = true, false
+		}
+		m.mu.Unlock()
+		switch {
+		case !current:
+			return ErrNoActiveCall
+		case group && !video: // nobody would answer
+			return ErrGroupVoice
+		case !ask:
+			return nil
+		}
+		return startVideoFn(run.call)
+	})
+	if err != nil {
 		return fmt.Errorf("%w: %w", errAskForVideo, err)
+	}
+	if !ask {
+		return nil
 	}
 	ctx, cancel := context.WithTimeoutCause(run.ctx, videoAnswerTimeout, ErrVideoDeclined)
 	defer cancel()
-	// onVideoState marks the call as video, or stops the run on a refusal.
-	return m.await(ctx, func() bool { return m.video })
+	// What they say or show marks it, or a refusal stops the run.
+	voice := false
+	err = m.await(ctx, func() bool {
+		voice = m.group != nil && !m.video // by now, and nobody would answer
+		return run.agreed || m.group != nil
+	})
+	if err == nil && voice {
+		return ErrGroupVoice
+	}
+	return err
 }
 
 // cameraWorks is called with the first encoded picture, so a camera that
@@ -260,13 +320,23 @@ func (m *Manager) askForVideo(run *cameraRun) error {
 // is on and reports it to the user before anything is sent.
 func (m *Manager) cameraWorks(ctx context.Context, run *cameraRun) error {
 	err := m.tellPeer(ctx, func() error {
+		sending := callSendingFn(run.call)
 		m.mu.Lock()
-		unanswered := run.asked // both sides asked at once: ours is still held back
+		// The library says it after a yes, but that may have been the answer
+		// to an older request. Twice does no harm.
+		unannounced := run.asked || m.group == nil && !m.announced
+		voice := m.group == nil && !m.videoCallLocked()
 		m.mu.Unlock()
-		if callSendingFn(run.call) && !unanswered {
-			return nil
+		if voice { // their camera went off while ours opened
+			return errVoiceByNow
 		}
-		return enableVideoFn(run.call)
+		if !sending || unannounced {
+			if err := m.announceCamera(run); err != nil {
+				return err
+			}
+		}
+		m.tellShare(run)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("announce our video: %w", err)
@@ -276,11 +346,16 @@ func (m *Manager) cameraWorks(ctx context.Context, run *cameraRun) error {
 		m.mu.Unlock()
 		return run.ctx.Err()
 	}
-	run.asked = false
+	upgraded, hist := !m.video, m.history // else whoever said yes did it
+	m.video = true
+	m.videoHad = true
 	m.cameraLive = run
 	m.mu.Unlock()
+	if vh, ok := hist.(historyVideo); ok && upgraded {
+		m.saveVideo(run.call, vh)
+	}
 	run.settle(nil)
-	log.Printf("voip: our camera is on")
+	log.Printf("voip: our %s is on", run.what())
 	m.notifyAsync()
 	return nil
 }
@@ -307,8 +382,64 @@ func (m *Manager) tellPeer(ctx context.Context, send func() error) error {
 	}
 }
 
+// announceCamera says that our video is on; m.wireMu is held. It says so again if
+// they asked, or ended the video, while it was being sent: then the first one may
+// have counted for nothing.
+func (m *Manager) announceCamera(run *cameraRun) error {
+	for {
+		m.mu.Lock()
+		gen := m.videoUpgradeGen
+		m.mu.Unlock()
+		if err := enableVideoFn(run.call); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		changed := m.call == run.call && m.videoUpgradeGen != gen
+		m.mu.Unlock()
+		if !changed {
+			m.videoAnnounced(run.call, true)
+			return nil
+		}
+		if err := context.Cause(run.ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// tellCameraOn says it once more if our camera is on: accepting their request
+// does not tell them so.
+func (m *Manager) tellCameraOn(call *meowcaller.Call) {
+	m.wireMu.Lock()
+	defer m.wireMu.Unlock()
+	m.mu.Lock()
+	live := m.cameraLive
+	m.mu.Unlock()
+	if live == nil || live.call != call || live.ctx.Err() != nil {
+		return
+	}
+	if err := m.announceCamera(live); err != nil {
+		// The library sends no more of it, and they wait for it since our yes.
+		log.Printf("voip: announce our video once more: %v", err)
+		live.stop(fmt.Errorf("%w: %w", errNotAnnounced, err))
+		if err := stopVideoFn(call); err != nil {
+			log.Printf("voip: announce that our video is off: %v", err)
+		}
+	}
+}
+
+// videoAnnounced notes what the other side thinks of our camera; m.wireMu is held.
+func (m *Manager) videoAnnounced(call *meowcaller.Call, on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.call == call {
+		m.announced = on
+	}
+}
+
 // tellCameraOff tells the other side that we send no video, if they were led
-// to believe otherwise and the camera is not wanted (again) by then.
+// to believe otherwise and the camera is not wanted (again) by then. It says
+// "stopped", never "disabled": that ends the video of both sides, and a phone
+// turns its own camera off.
 func (m *Manager) tellCameraOff(call *meowcaller.Call) {
 	go func() {
 		m.wireMu.Lock()
@@ -317,16 +448,15 @@ func (m *Manager) tellCameraOff(call *meowcaller.Call) {
 		// Before media flows there is nothing to correct yet; OnReady and
 		// startAudio come back here.
 		skip := m.call != call || m.media != call || !m.mediaReady || m.cameraWantedLocked()
-		video := m.video
 		m.mu.Unlock()
-		if skip || callEndedFn(call) || !callSendingFn(call) {
+		if skip || callEndedFn(call) {
 			return
 		}
-		off := disableVideoFn
-		if !video { // withdraw our request: it stays a voice call
-			off = stopVideoFn
+		defer m.videoAnnounced(call, false)
+		if !callSendingFn(call) {
+			return
 		}
-		if err := off(call); err != nil {
+		if err := stopVideoFn(call); err != nil {
 			log.Printf("voip: announce that our video is off: %v", err)
 		}
 	}()

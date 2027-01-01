@@ -13,6 +13,9 @@ import (
 const joinPanelID = "group-join"
 
 func openChatLink(h *Host, url string, external func(string)) {
+	if openCallLink(h, url) {
+		return
+	}
 	code := model.GroupInviteCode(url, false)
 	if _, ok := h.Backend().(model.GroupJoinService); code != "" && ok {
 		showGroupJoin(h, model.GroupInvite{Code: code}, nil)

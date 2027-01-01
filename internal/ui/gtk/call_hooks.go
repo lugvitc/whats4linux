@@ -9,6 +9,7 @@ package gtkui
 import (
 	"errors"
 	"log"
+	"reflect"
 	"strings"
 	"time"
 
@@ -68,6 +69,15 @@ func registerCallExtensions() {
 			ctl.updateNotification(*ev.Call)
 		}
 	})
+	// It also stands for events that were too many, an EventCall among them.
+	registerEventHandler(model.EventChatListRefresh, "call-state", func(h *Host, _ model.Event) {
+		if ctl := callCtls[h]; ctl != nil {
+			ctl.catchUp()
+		}
+	})
+	registerMissedCalls()
+	registerCallWaiting()
+	registerCallStatus()
 	registerEventHandler(model.EventCallNotice, "call-notice", func(h *Host, ev model.Event) {
 		if ctl := callCtls[h]; ctl != nil && ev.CallNotice != nil {
 			ctl.notice(*ev.CallNotice)
@@ -81,9 +91,14 @@ func registerCallExtensions() {
 			ctl.reset()
 		}
 	})
+	registerChatBanner(ChatBannerSpec{ID: "voice-chat", Order: 5, New: newVoiceChatBar})
 	registerStartup("call-state", callStartup)
+	registerCallWindow()
 	registerScreenshotAction("call-devices", callShotDevices)
 	registerScreenshotAction("call-active", callShotActive)
+	registerCallPeople()
+	registerCallGestures()
+	registerCallLinkExtensions()
 }
 
 // callHeaderVisible: the header's call buttons are for direct chats with
@@ -177,8 +192,14 @@ type callCtl struct {
 	gen   uint64     // bumps on logout/shutdown: in-flight results are dropped
 	down  bool       // the app shut down
 
-	busy     bool   // Answer/Reject/Hang up in flight
-	busyID   string // ... for this call
+	busy       bool   // Answer/Reject/Hang up in flight
+	busyID     string // ... for this call
+	busySecond bool   // ... which waited beside another: it is not over with that one
+	secondID   string // the last call that waited beside another
+	freshID    string // the last call that took another one's place on the card
+	// secondAt and freshAt: since when their buttons are there (noteFresh).
+	secondAt time.Time
+	freshAt  time.Time
 	handled  string // the ringing call answered or rejected (no ring, no notification until its state moves on)
 	muteBusy bool   // SetCallMuted in flight
 	muteID   string // ... for this call
@@ -193,18 +214,33 @@ type callCtl struct {
 	pendIn, pendOut *string
 	placing         bool // PlaceCall in flight
 
-	ringStop  func() // stops the ringtone (nil: silent)
-	ringID    string // the call the ringtone is for
-	ringCap   func() // cancels the ring safety cap
-	ringOver  string // the call whose ring hit callRingMax
-	hold      func() // cancels the ended hold
-	heldID    string
-	notified  string            // the call with a shown notification
-	notices   map[string]func() // calls elsewhere with a shown notification; cancels its end (call_notice.go)
-	reasonFor string            // the call whose end was explained (sayEndReason)
-	pausedFor string            // the call that paused media playback
-	activeID  string
-	activeAt  time.Time // when activeID became active (UI clock)
+	ringStop     func() // stops the ringtone (nil: silent)
+	ringID       string // the call the ringtone is for
+	ringSound    soundKind
+	ringPath     string
+	ringCap      func() // cancels the ring safety cap
+	ringOver     string // the call whose ring hit callRingMax
+	hold         func() // cancels the ended hold
+	heldID       string
+	notified     string            // the call with a shown notification
+	notifiedEnds string            // ... and its callNotice.Ends
+	notices      map[string]func() // calls elsewhere with a shown notification; cancels its end (call_notice.go)
+	voice        callVoiceJoin     // others' voice chats (call_voice_join.go)
+	reasonFor    string            // the call whose end was explained (sayEndReason)
+	pausedFor    string            // the call that paused media playback
+	win          *callWindow       // the call's own window (nil: not open)
+	pics         callPictures
+	activeID     string
+	activeAt     time.Time // when activeID became active (UI clock)
+
+	missed   map[string]callMissedNote // by chat: the shown notifications about missed calls (call_missed.go)
+	missedID string                    // the last missed call
+
+	screen     callScreen      // our shared screen (call_screen.go)
+	screenPill *callCameraPill // says so over a page that covers the card
+
+	camWish bool          // our camera goes on in the call of a link being joined (call_links.go)
+	guests  callGuestNews // who waits to be let in (call_guests.go)
 }
 
 var callCtls = map[*Host]*callCtl{}
@@ -226,14 +262,19 @@ func (ctl *callCtl) apply(c model.Call) {
 	}
 	ctl.seq++
 	ctl.dropNotice(c.ID) // it rings here after all
+	ctl.noteFresh(c)
 	if c.ID != ctl.call.ID {
-		ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID = false, "", false, ""
+		if !ctl.busySecond {
+			ctl.busy, ctl.busyID = false, ""
+		}
+		ctl.muteBusy, ctl.muteID = false, ""
 	}
 	if ctl.pendID != "" && ctl.pendID != c.ID {
 		ctl.clearPending()
 	}
 	ctl.call = c
 	ctl.cam = ctl.cam.track(c)
+	ctl.followScreen(c)
 	if ctl.pendID == c.ID && !callInProgress(c) {
 		ctl.clearPending() // ended before the picks were used
 	}
@@ -255,6 +296,7 @@ func (ctl *callCtl) apply(c model.Call) {
 		ctl.cancelHold()
 		ctl.shown = c
 	}
+	ctl.forgetEnded(c)
 	if callInProgress(c) && ctl.pausedFor != c.ID {
 		ctl.pausedFor = c.ID
 		pauseActivePlayback() // a call silences voice notes and videos
@@ -269,6 +311,23 @@ func (ctl *callCtl) apply(c model.Call) {
 	ctl.updateRing()
 	ctl.render()
 }
+
+// forgetEnded drops what belongs to a call that is over: a voice chat can ring
+// here or be joined again, and has the same ID then.
+func (ctl *callCtl) forgetEnded(c model.Call) {
+	if callInProgress(c) {
+		ctl.reasonFor = ""
+		return
+	}
+	for _, id := range []*string{&ctl.handled, &ctl.ringOver, &ctl.activeID, &ctl.pausedFor} {
+		if *id == c.ID {
+			*id = ""
+		}
+	}
+}
+
+// goesOn reports whether id is the current call, and not over.
+func (ctl *callCtl) goesOn(id string) bool { return ctl.call.ID == id && callInProgress(ctl.call) }
 
 // endHold hides the held ended call.
 func (ctl *callCtl) endHold() {
@@ -288,23 +347,30 @@ func (ctl *callCtl) cancelHold() {
 
 // render shows ctl.shown in the overlay.
 func (ctl *callCtl) render() {
+	ctl.updateWindow() // first: the card has no pictures while the window has them
 	if ctl.overlay != nil {
 		ctl.overlay.apply(ctl.shown)
 		ctl.updatePill()
 	}
+	ctl.renderVoice()
 }
 
-// updateRing starts or stops the ringtone for the current call.
+// updateRing starts or stops the ringtone for the current call, or the tone for
+// one that waits beside it.
 func (ctl *callCtl) updateRing() {
 	c := ctl.call
+	kind, path := selectedSound(ctl.h.Prefs(), soundRing)
+	if s, ok := callSecond(c); ok && !callRinging(c) {
+		c, kind, path = s, soundWaiting, ""
+	}
 	want := !ctl.down && callShouldRing(c, ctl.h.Prefs()) && ctl.ringOver != c.ID && !ctl.quiet(c.ID)
-	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID) {
+	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID || ctl.ringSound != kind || ctl.ringPath != path) {
 		ctl.stopRing()
 	}
 	if want && ctl.ringStop == nil {
 		id := c.ID
-		ctl.ringID = id
-		ctl.ringStop = callRingLoop(ctl.h, soundRing)
+		ctl.ringID, ctl.ringSound, ctl.ringPath = id, kind, path
+		ctl.ringStop = callRingLoop(ctl.h, kind, path)
 		ctl.ringCap = callAfter(callRingMax, func() {
 			ctl.ringCap = nil
 			ctl.ringOver = id
@@ -314,9 +380,9 @@ func (ctl *callCtl) updateRing() {
 }
 
 // quiet reports whether call id must neither ring nor notify: the user
-// is answering or rejecting it, or did.
+// is answering, rejecting or joining it, or did.
 func (ctl *callCtl) quiet(id string) bool {
-	return ctl.busy && ctl.busyID == id || ctl.handled == id && id != ""
+	return ctl.busy && ctl.busyID == id || (ctl.handled == id || ctl.voice.asking == id) && id != ""
 }
 
 func (ctl *callCtl) stopRing() {
@@ -328,7 +394,7 @@ func (ctl *callCtl) stopRing() {
 		ctl.ringStop()
 		ctl.ringStop = nil
 	}
-	ctl.ringID = ""
+	ctl.ringID, ctl.ringSound, ctl.ringPath = "", soundRing, ""
 }
 
 // reconsider re-checks the ring and the notification (preferences or
@@ -336,7 +402,9 @@ func (ctl *callCtl) stopRing() {
 func (ctl *callCtl) reconsider() {
 	if callWindowActive(ctl.h) || !ctl.h.Prefs().CallNotifications {
 		ctl.dropNotices()
+		ctl.takeGuestNotice()
 	}
+	ctl.reconsiderMissed()
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call)
 }
@@ -350,9 +418,16 @@ func (ctl *callCtl) reset() {
 	ctl.cancelHold()
 	ctl.withdrawNotification()
 	ctl.dropNotices()
+	ctl.resetMissed()
+	ctl.dropGuestNews()
+	ctl.camWish = false
 	ctl.busy, ctl.busyID, ctl.muteBusy, ctl.muteID, ctl.placing, ctl.handled = false, "", false, "", false, ""
+	ctl.busySecond, ctl.secondID, ctl.freshID = false, "", ""
+	ctl.secondAt, ctl.freshAt = time.Time{}, time.Time{}
 	ctl.clearPending()
 	ctl.cam = callCamera{}
+	ctl.forgetVoiceChats()
+	ctl.resetScreen()
 	ctl.call = model.Call{State: model.CallStateIdle}
 	ctl.shown = ctl.call
 	ctl.pausedFor, ctl.activeID, ctl.ringOver, ctl.reasonFor = "", "", "", ""
@@ -401,11 +476,22 @@ func (ctl *callCtl) act(b callButton) {
 		return
 	}
 	id, gen := ctl.call.ID, ctl.gen
-	ctl.busy, ctl.busyID = true, id
+	second := b == callAnswerSecond || b == callRejectSecond
+	if second {
+		s, ok := callSecond(ctl.call)
+		if !ok || callWaitingService(ctl.h) == nil {
+			return
+		}
+		id = s.ID
+	}
+	if id == "" {
+		return // no call is shown, and nobody means one that they do not see
+	}
+	ctl.busy, ctl.busyID, ctl.busySecond = true, id, second
 	ctl.updateRing()
 	ctl.updateNotification(ctl.call) // answered from the overlay: no notification
 	ctl.render()
-	op := cs.HangUp
+	op, ws := cs.HangUp, callWaitingService(ctl.h)
 	var setIn, setOut *string // picks made while it rang: used from the start
 	switch b {
 	case callAnswer:
@@ -418,6 +504,10 @@ func (ctl *callCtl) act(b callButton) {
 		}
 	case callReject:
 		op = cs.RejectCall
+	case callAnswerSecond:
+		op = ws.AnswerSecondCall
+	case callRejectSecond:
+		op = ws.RejectSecondCall
 	}
 	go func() {
 		// The picks go first: while the call rings they are only stored,
@@ -429,22 +519,30 @@ func (ctl *callCtl) act(b callButton) {
 		if setOut != nil {
 			devErr = errors.Join(devErr, cs.SetAudioOutput(*setOut))
 		}
-		err := op()
+		err := op(id) // another call may be the current one by now
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen {
 				return
 			}
 			if ctl.busyID == id {
-				ctl.busy, ctl.busyID = false, ""
+				ctl.busy, ctl.busyID, ctl.busySecond = false, "", false
 			}
 			switch {
+			case b == callHangUp && errors.Is(err, model.ErrNotAllowed): // over already, as they wished
 			case err != nil:
 				log.Printf("call: %v", err)
-				if ctl.call.ID == id && callInProgress(ctl.call) { // not for a call already gone
+				s, waits := callSecond(ctl.call)
+				if ctl.call.ID == id && callInProgress(ctl.call) || waits && s.ID == id { // not for a call already gone
 					ctl.h.Toast(callActionError(b, err))
+				} else if b == callAnswerSecond { // or the user wonders where it went
+					ctl.h.Toast(i18n.T("The other call is over"))
 				}
-			case b == callAnswer:
+			case second:
 				ctl.handled = id
+			case b == callAnswer:
+				if ctl.goesOn(id) {
+					ctl.handled = id
+				}
 				ctl.dropSent(id, setIn, setOut)
 				if devErr != nil {
 					log.Printf("call: audio device: %v", devErr)
@@ -454,7 +552,9 @@ func (ctl *callCtl) act(b callButton) {
 					o.devices.load() // show what the backend uses now
 				}
 			case b == callReject:
-				ctl.handled = id
+				if ctl.goesOn(id) { // else its end was faster
+					ctl.handled = id
+				}
 				ctl.clearPending()
 			}
 			ctl.maybeApplyPending()
@@ -462,6 +562,25 @@ func (ctl *callCtl) act(b callButton) {
 			ctl.updateNotification(ctl.call)
 			ctl.render()
 		})
+	}()
+}
+
+// callOff hangs up the call that a dialog began which was closed as the answer
+// came. The answer does not name the call: mine tells it from another one that is
+// the current one by now. Main thread.
+func callOff(h *Host, mine func(model.Call) bool) {
+	cs := callService(h)
+	if cs == nil {
+		return
+	}
+	go func() {
+		c := cs.CurrentCall()
+		if !callInProgress(c) || !mine(c) {
+			return
+		}
+		if err := cs.HangUp(c.ID); err != nil {
+			log.Printf("call: call off: %v", err)
+		}
 	}()
 }
 
@@ -481,7 +600,7 @@ func (ctl *callCtl) toggleMute() {
 	ctl.muteBusy, ctl.muteID = true, id
 	ctl.render()
 	go func() {
-		err := vs.SetCallMuted(want)
+		err := vs.SetCallMuted(id, want)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen {
 				return
@@ -615,9 +734,9 @@ func callActionError(b callButton, err error) string {
 		return i18n.T("You're offline")
 	}
 	switch b {
-	case callAnswer:
+	case callAnswer, callAnswerSecond:
 		return i18n.T("Couldn't answer the call")
-	case callReject:
+	case callReject, callRejectSecond:
 		return i18n.T("Couldn't decline the call")
 	}
 	return i18n.T("Couldn't end the call")
@@ -629,6 +748,7 @@ func callActionError(b callButton, err error) string {
 func callStartup(h *Host) {
 	ctl := callCtlOf(h)
 	installCallActions(h)
+	installMissedActions(h)
 	h.OnPrefsChanged(func(model.Settings) { ctl.reconsider() })
 	if w := h.Window(); w != nil {
 		w.NotifyProperty("is-active", ctl.reconsider)
@@ -639,19 +759,24 @@ func callStartup(h *Host) {
 	if app := callApp(h); app != nil {
 		app.ConnectShutdown(ctl.shutdown)
 	}
-	cs := callService(h)
-	if cs == nil {
+	ctl.catchUp()
+}
+
+// catchUp asks for the current call and has everything follow it as if an
+// EventCall had come. Main thread.
+func (ctl *callCtl) catchUp() {
+	cs := callService(ctl.h)
+	if cs == nil || ctl.down {
 		return
 	}
 	seq, gen := ctl.seq, ctl.gen
 	go func() {
 		c := cs.CurrentCall()
-		hostPost(h)(func() {
-			if ctl.seq != seq || ctl.gen != gen {
-				return // an event already brought newer state
+		hostPost(ctl.h)(func() {
+			if ctl.down || ctl.seq != seq || ctl.gen != gen || reflect.DeepEqual(c, ctl.call) {
+				return // an event already brought newer state, or nothing is new
 			}
-			ctl.apply(c)
-			ctl.updateNotification(c)
+			ctl.h.u.handle(model.Event{Type: model.EventCall, Call: &c})
 		})
 	}()
 }

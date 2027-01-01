@@ -22,5 +22,6 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
          gstreamer1.0-plugins-base, gstreamer1.0-plugins-good,
          gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk4,
          libgtk-4-media-gstreamer | libgtk-4-1 (>= 4.24)
+Recommends: gstreamer1.0-pipewire, gstreamer1.0-tools
 Description: desktop messaging and calling client built with GTK 4
  Whats4Linux links to your phone for chats, media sharing and calls.

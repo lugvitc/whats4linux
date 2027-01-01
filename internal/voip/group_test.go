@@ -170,7 +170,7 @@ func TestGroupCallRings(t *testing.T) {
 	if got := h.started(); len(got) != 1 || got[0].chat != groupTestJID || got[0].direction != "incoming" {
 		t.Fatalf("history %+v", got)
 	}
-	if err := m.Answer(); err != nil || s.answers != 1 {
+	if err := m.Answer(""); err != nil || s.answers != 1 {
 		t.Fatalf("answer: %v, %d", err, s.answers)
 	}
 }
@@ -464,7 +464,7 @@ func TestRingingGroupCallIsNotTimed(t *testing.T) {
 	if s.hangups() != 0 {
 		t.Fatal("hung up a call that still rings")
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "the empty call to end", func() bool { return s.hangups() == 1 })
@@ -476,8 +476,7 @@ func TestRingingGroupCallIsNotTimed(t *testing.T) {
 }
 
 // A group call that comes in during a call is left alone: rejecting it would
-// end the ringing on the user's phone. A second call between two is refused as
-// before.
+// end the ringing on the user's phone. A second call between two waits.
 func TestGroupCallDuringACall(t *testing.T) {
 	s := groupTestInstall(t)
 	noticeDelay = time.Millisecond
@@ -509,8 +508,8 @@ func TestGroupCallDuringACall(t *testing.T) {
 		t.Fatalf("rejected %d", s.rejected)
 	}
 	m.onIncoming(&meowcaller.Call{})
-	if s.rejected != 1 {
-		t.Fatalf("second call: rejected %d", s.rejected)
+	if s.rejected != 0 || m.call != one || m.Info().Second == nil {
+		t.Fatalf("second call: rejected %d, %+v", s.rejected, m.Info())
 	}
 }
 
@@ -552,7 +551,7 @@ func TestOfferOfTheCurrentCallIsRepeated(t *testing.T) {
 			}
 		}
 		if !answered {
-			if err := m.Answer(); err != nil {
+			if err := m.Answer(""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -635,14 +634,18 @@ func TestGroupCallRingsAgain(t *testing.T) {
 	}
 }
 
-// Quitting or logging out while a group call rings must not end the ringing on
-// the user's phone. Every other call is hung up.
+// Quitting or logging out while somebody calls must not end the ringing on the
+// user's phone. A call that we placed or answered is hung up.
 func TestLeave(t *testing.T) {
 	s := groupTestInstall(t)
 	noticeDelay = 20 * time.Millisecond
-	m := groupTestManager()
 	h := &groupHistoryStub{}
-	m.SetHistory(h)
+	manager := func() *Manager {
+		m := groupTestManager()
+		m.SetHistory(h)
+		return m
+	}
+	m := manager()
 	told := &groupTestNotices{}
 	m.SetOnNotice(told.add)
 	m.onCallEvent(groupTestNotice("N"))
@@ -658,23 +661,42 @@ func TestLeave(t *testing.T) {
 		t.Fatalf("a notice after leaving: %+v", n)
 	}
 
+	m = manager()
 	s.ring(t, m, groupTestAna, "connected")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Leave(); err != nil || s.hangups() != 1 {
 		t.Fatalf("%v, hung up %d", err, s.hangups())
 	}
 	m.endCall(m.call)
-	one := &meowcaller.Call{}
+	if err := m.Leave(); err != nil || s.hangups() != 1 {
+		t.Fatalf("without a call: %v, hung up %d", err, s.hangups())
+	}
+
+	callGroupStateFn = func(*meowcaller.Call) (meowcaller.GroupCallState, bool) { return meowcaller.GroupCallState{}, false }
+	m = manager()
+	h.mu.Lock()
+	h.ended = nil
+	h.mu.Unlock()
+	one := missedTestCall("one")
 	m.onIncoming(one)
 	voipTestEnd(t, m, one)
-	if err := m.Leave(); err != nil || s.hangups() != 2 {
-		t.Fatalf("%v, hung up %d", err, s.hangups())
+	if err := m.Leave(); err != nil || s.hangups() != 1 || s.rejected != 0 || groupTestCurrent(m) != nil {
+		t.Fatalf("%v, hung up %d, rejected %d, %+v", err, s.hangups(), s.rejected, m.Info())
 	}
-	m.endCall(one)
+	missedTestEnd(one, "remote hangup") // told all the same
+	h.mu.Lock()
+	if !slices.Equal(h.ended, []string{"missed"}) {
+		t.Fatalf("history %v", h.ended)
+	}
+	h.mu.Unlock()
+	m = manager()
+	if err := m.adopt(missedTestCall("placed"), "outgoing", groupTestAna); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Leave(); err != nil || s.hangups() != 2 {
-		t.Fatalf("without a call: %v, hung up %d", err, s.hangups())
+		t.Fatalf("a call that we placed: %v, hung up %d", err, s.hangups())
 	}
 	var none *Manager
 	if err := none.Leave(); err != nil {
@@ -706,7 +728,7 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 		}
 		return nil
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	if m.stopRinging(call, "timeout") || m.call != call {
@@ -721,7 +743,7 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 	// An answer that failed leaves it ringing.
 	call = s.ring(t, m, groupTestAna, "connected")
 	answerFn = func(*meowcaller.Call) error { return errors.New("offline") }
-	if err := m.Answer(); err == nil {
+	if err := m.Answer(""); err == nil {
 		t.Fatal("no error")
 	}
 	if !m.stopRinging(call, "timeout") {
@@ -729,19 +751,19 @@ func TestGroupCallRingsOnlySoLong(t *testing.T) {
 	}
 }
 
-// A call between two that rings becomes a group call.
+// A call between two that becomes a group call while it rings stops by itself
+// like any other.
 func TestCallThatBecomesAGroupCallRingsOnlySoLong(t *testing.T) {
 	groupTestInstall(t)
-	groupRingMax = 10 * time.Millisecond
+	groupRingMax = 50 * time.Millisecond
 	m := groupTestManager()
 	call := &meowcaller.Call{}
 	m.onIncoming(call)
 	voipTestEnd(t, m, call)
-	time.Sleep(3 * groupRingMax)
-	if groupTestCurrent(m) != call {
-		t.Fatal("a call between two is not timed here")
-	}
 	m.onGroupState(call, groupTestState(1, groupTestAna, "connected", groupTestBen, "receipt"))
+	if i := m.Info(); i.Group == nil {
+		t.Fatalf("%+v", i)
+	}
 	voipTestWait(t, "the ringing to stop", func() bool { return groupTestCurrent(m) == nil })
 }
 
@@ -793,11 +815,11 @@ func TestCameraInAGroupVoiceCall(t *testing.T) {
 	s := groupTestInstall(t)
 	m := groupTestManager()
 	call := s.ring(t, m, groupTestAna, "connected")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
-	if err := m.SetCamera(true); !errors.Is(err, ErrGroupVoice) {
+	if err := m.SetCamera("", true); !errors.Is(err, ErrGroupVoice) {
 		t.Fatal(err)
 	}
 	if n, _ := s.opens(); n != 0 || len(s.told()) != 0 || m.Info().CameraError {

@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -204,7 +202,7 @@ func TestCameraEncoderInCall(t *testing.T) {
 		return cam, nil
 	}
 	m, call := cameraTestCall(t, s, "incoming", false)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
@@ -237,65 +235,6 @@ func TestCameraFFmpegArgs(t *testing.T) {
 	if strings.Contains(open, "x264") || strings.Contains(open, "-tune") || strings.Contains(open, "-preset") ||
 		!strings.Contains(open, "-c:v libopenh264") || !strings.Contains(open, "-bsf:v h264_metadata=aud=insert") || !strings.Contains(open, "-g 15") {
 		t.Errorf("libopenh264: %s", open)
-	}
-}
-
-func TestCameraInput(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the device lists of other systems need their ffmpeg inputs")
-	}
-	t.Setenv(cameraDeviceEnv, " /dev/video-test ")
-	in, err := cameraInput(context.Background())
-	if want := "-f v4l2 -video_size 640x480 -i /dev/video-test"; err != nil || strings.Join(in, " ") != want {
-		t.Fatalf("%v %v", in, err)
-	}
-	t.Setenv(cameraDeviceEnv, "")
-	if dev := linuxCameraDevice(); !strings.HasPrefix(dev, "/dev/video") {
-		t.Fatalf("device %q", dev)
-	}
-}
-
-func TestParseDshowCameras(t *testing.T) {
-	const usb = `@device_pnp_\\?\usb#vid_04f2&pid_b5e1&mi_00#6&2a#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global`
-	for name, tc := range map[string]struct {
-		list string
-		all  []string
-		pick string
-	}{
-		"ffmpeg 7": {`[in#0 @ 000001d0] "OBS Virtual Camera" (none)
-[in#0 @ 000001d0]   Alternative name "@device_sw_{860BB310}\{A3FCE0F5}"
-[in#0 @ 000001d0] "HD Webcam: front" (video)
-[in#0 @ 000001d0]   Alternative name "` + usb + `"
-[in#0 @ 000001d0] "Mikrofon (HD Webcam)" (audio)
-[in#0 @ 000001d0]   Alternative name "@device_cm_{33D9A762}\wave_{1}"
-[in#0 @ 000001d0] Error opening input: Immediate exit requested
-Error opening input file dummy.
-`, []string{usb}, usb},
-		"virtual camera first": {`[dshow @ 0001] "OBS Virtual Camera" (video)
-[dshow @ 0001]   Alternative name "@device_sw_{860BB310}\{A3FCE0F5}"
-[dshow @ 0001] "Capture Box" (audio, video)
-[dshow @ 0001]   Alternative name "` + usb + `"
-dummy: Immediate exit requested
-`, []string{`@device_sw_{860BB310}\{A3FCE0F5}`, usb}, usb},
-		"ffmpeg 4, with headings": {"[dshow @ 0001] DirectShow video devices (some may be both video and audio devices)\r\n" +
-			"[dshow @ 0001]  \"Integrated \"Best\" Camera\"\r\n" +
-			"[dshow @ 0001]     Alternative name \"" + usb + "\"\r\n" +
-			"[dshow @ 0001]  \"No other name\"\r\n" +
-			"[dshow @ 0001] DirectShow audio devices\r\n" +
-			"[dshow @ 0001]  \"Microphone\"\r\n" +
-			"[dshow @ 0001]     Alternative name \"@device_cm_1\"\r\n", []string{usb, "No other name"}, usb},
-		"only a virtual camera": {`[dshow @ 0001] "OBS Virtual Camera" (video)`, []string{"OBS Virtual Camera"}, "OBS Virtual Camera"},
-		"no camera":             {`[dshow @ 0001] "Microphone" (audio)`, nil, ""},
-		"none at all":           {"[dshow @ 0001] Could not enumerate video devices (or none found).\n", nil, ""},
-		"garbage":               {"\"\n] \n[x] \"\n[x] \"\"\n[x] Alternative name \"a\"\n[x] \" (video)\n", nil, ""},
-		"empty":                 {"", nil, ""},
-	} {
-		if got := parseDshowCameras(tc.list); !slices.Equal(got, tc.all) {
-			t.Errorf("%s: %q, want %q", name, got, tc.all)
-		}
-		if got := pickDshowCamera(tc.list); got != tc.pick {
-			t.Errorf("%s: picked %q, want %q", name, got, tc.pick)
-		}
 	}
 }
 

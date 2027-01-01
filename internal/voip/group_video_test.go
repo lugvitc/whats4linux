@@ -19,6 +19,7 @@ type groupTestDecoders struct {
 	mu   sync.Mutex
 	list []*fakeVideoDecoder
 	err  error
+	errs int // how often err was returned
 }
 
 func (d *groupTestDecoders) at(i int) *fakeVideoDecoder {
@@ -48,6 +49,7 @@ func groupTestDecoder(t *testing.T) *groupTestDecoders {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.err != nil {
+			d.errs++
 			return nil, d.err
 		}
 		x := &fakeVideoDecoder{onPicture: f}
@@ -360,7 +362,7 @@ func TestEndedGroupCallIsQuiet(t *testing.T) {
 	groupTestDecoder(t)
 	s, m, call := groupTestVideoCall(t, groupTestAna, "receipt")
 	personQuiet, groupAloneAfter = 30*time.Millisecond, 10*time.Millisecond
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.onPersonVideo(call, groupTestUnit(groupTestAna, keyUnit))
@@ -458,7 +460,7 @@ func TestGroupIsToldThatOurCameraIsOff(t *testing.T) {
 			}
 		}
 		call := s.ring(t, m, groupTestAna, "connected")
-		if err := m.Answer(); err != nil {
+		if err := m.Answer(""); err != nil {
 			t.Fatal(err)
 		}
 		believe()

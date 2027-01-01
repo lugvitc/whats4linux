@@ -48,7 +48,7 @@ func TestCallStatusText(t *testing.T) {
 		{model.CallStateConnecting, model.CallIncoming, "Connecting"},
 		{model.CallStateActive, model.CallIncoming, "Active"},
 		{model.CallStateEnded, model.CallOutgoing, "Ended"},
-		{model.CallStateWaitingRoom, model.CallOutgoing, "Waiting room"},
+		{model.CallStateWaitingRoom, model.CallOutgoing, "Waiting to be let in"},
 		{model.CallStateIdle, "", "Idle"},
 		{"on_hold", "", "On hold"},
 		{"some_odd_state", "", "Some odd state"},
