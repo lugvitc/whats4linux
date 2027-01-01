@@ -21,8 +21,9 @@ const maxMentionQuery = 40
 // shows without a number (LID-addressed groups) — their LID user digits;
 // the backend maps the token back to the member's JID.
 const (
-	pnServer  = "s.whatsapp.net"
-	lidServer = "lid"
+	pnServer    = "s.whatsapp.net"
+	lidServer   = "lid"
+	groupServer = "g.us"
 )
 
 // Member is a group participant that can be @mentioned.
@@ -98,6 +99,13 @@ func MentionUser(jid string) string {
 		return u
 	}
 	return serverUser(jid, lidServer)
+}
+
+// MentionGroup reports whether jid is the JID of a group, as a group mention
+// holds it. A group has no profile to open, so MentionUser is "" for it.
+func MentionGroup(jid string) bool {
+	end, group := textfmt.MentionToken("@"+jid, 0)
+	return group && end == len(jid)+1
 }
 
 // ParseMarkup reads outgoing markup the way the message sent with it is
