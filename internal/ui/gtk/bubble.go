@@ -69,6 +69,7 @@ type timelineRow struct {
 	highlighted func(key string) bool // JumpToMessage highlight
 	msg         *model.Message        // bound message (nil: separator)
 	bubbleWrap  *gtk.Overlay          // bubble + menu chevron and unmeasured tail
+	bubbleCol   *gtk.Box              // bubble + overhang column
 	bubbleSide  *gtk.Box              // bubble column + side slot
 	system      *gtk.Box              // system/notice pill (registerSystemRow)
 	systemShown *model.Message        // message the system pill renders
@@ -244,6 +245,7 @@ func (w *timelineRow) buildBubbleColumn() gtk.Widgetter {
 	col.AddCSSClass("bubble-column")
 	col.Append(top)
 	appendIf(col, over)
+	w.bubbleCol = col
 	if side == nil {
 		return col
 	}
@@ -337,9 +339,13 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	// one headed by its sender (no avatar column).
 	announcement := isGroup && w.boundChat().IsDefaultSub
 	setClass(&w.row.Widget, "announcement", announcement)
+	w.setAnnouncementWidth(announcement)
 	switch {
 	case announcement:
-		w.content.SetHAlign(gtk.AlignCenter)
+		// The row layout centres the full-width announcement content; a
+		// Center alignment here would let GTK shrink short content to its
+		// natural width instead of the fixed cap.
+		w.content.SetHAlign(gtk.AlignFill)
 	case m.FromMe:
 		w.content.SetHAlign(gtk.AlignEnd)
 	default:
@@ -705,9 +711,39 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 	if key != w.annShown || w.annDark != w.dark() {
 		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
-		w.annName.SetAttributes(senderAttrs(m.SenderID, w.annDark))
+		w.annName.SetAttributes(announcementSenderAttrs(m.SenderID, w.annDark, name, phone))
 		w.annRole.SetText(role)
 		w.annRole.SetVisible(role != "")
+	}
+}
+
+// setAnnouncementWidth makes the bubble fill the fixed announcement width
+// while on (the row layout gives an announcement row the full bubble cap);
+// recycled rows back in an ordinary chat shrink to their content again.
+func (w *timelineRow) setAnnouncementWidth(on bool) {
+	w.bubble.SetHExpand(on)
+	// Wrappers follow their child's expand flag by default (so a poll still
+	// expands through them); an announcement sets it explicitly, and a
+	// recycled row clears the override rather than forcing it off.
+	setWrapperExpand := func(widget *gtk.Widget) {
+		if widget == nil {
+			return
+		}
+		if on {
+			widget.SetHExpand(true)
+		} else {
+			widget.SetHExpand(false)
+			widget.SetHExpandSet(false)
+		}
+	}
+	if w.bubbleWrap != nil {
+		setWrapperExpand(&w.bubbleWrap.Widget)
+	}
+	if w.bubbleCol != nil {
+		setWrapperExpand(&w.bubbleCol.Widget)
+	}
+	if w.bubbleSide != nil {
+		setWrapperExpand(&w.bubbleSide.Widget)
 	}
 }
 
@@ -722,6 +758,56 @@ func senderName(name string) string {
 func senderAttrs(id string, dark bool) *pango.AttrList {
 	list := pango.NewAttrList()
 	list.Insert(pango.NewAttrForeground(rgb16(view.SenderTextColor(id, dark))))
+	return list
+}
+
+// The phone suffix on an announcement sender line uses the same muted ink
+// as the role line below it (chat.css .announcement-role: #6b7280 light,
+// @muted #8696a0 dark), so the name stays in the sender's color while the
+// number is secondary text, as on WhatsApp.
+const (
+	announcementSecondaryLight = "#6b7280"
+	announcementSecondaryDark  = "#8696a0"
+)
+
+func announcementSecondaryColor(dark bool) string {
+	if dark {
+		return announcementSecondaryDark
+	}
+	return announcementSecondaryLight
+}
+
+// announcementPhoneRange returns the byte range of phone at the end of
+// label when it follows a separate sender name. A phone-only label is a
+// name itself and gets no suffix styling.
+func announcementPhoneRange(label, phone string) (start, end int, ok bool) {
+	if phone == "" || label == phone || !strings.HasSuffix(label, " "+phone) {
+		return 0, 0, false
+	}
+	return len(label) - len(phone), len(label), true
+}
+
+// announcementSenderAttrs colors the sender name and dims the phone suffix
+// (muted color, normal weight) within the single plain-text label.
+func announcementSenderAttrs(id string, dark bool, label, phone string) *pango.AttrList {
+	list := pango.NewAttrList()
+	color := pango.NewAttrForeground(rgb16(view.SenderTextColor(id, dark)))
+	start, end, ok := announcementPhoneRange(label, phone)
+	if !ok {
+		list.Insert(color)
+		return list
+	}
+	color.SetStartIndex(0)
+	color.SetEndIndex(uint(start))
+	list.Insert(color)
+	phoneColor := pango.NewAttrForeground(rgb16(announcementSecondaryColor(dark)))
+	phoneColor.SetStartIndex(uint(start))
+	phoneColor.SetEndIndex(uint(end))
+	list.Insert(phoneColor)
+	weight := pango.NewAttrWeight(pango.WeightNormal)
+	weight.SetStartIndex(uint(start))
+	weight.SetEndIndex(uint(end))
+	list.Insert(weight)
 	return list
 }
 

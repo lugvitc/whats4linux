@@ -9,12 +9,16 @@ package gtkui
 //    column), and is placed by its halign. Copies the web UI's
 //    "max-w-[85%] lg:max-w-[65%]" bubble: 85% while the window is narrower
 //    than Tailwind's lg breakpoint (1024px at 100% UI scale), else 65%.
-//    Bubble parts made for a width (a 330 px photo, a document card, an
-//    audio player) say so (setDesignWidth) and keep that width while the
-//    row has it; in a narrower row (a 400 px chat with the avatar column
-//    of a group) they get narrower. Only content that cannot get as
-//    narrow as the row is drawn scaled down to the row's width, so a row
-//    never makes the list wider than the chat.
+//    Community announcement bubbles always take that full cap, so every
+//    announcement has the same width whatever its content; the hover side
+//    slot fits beside that width when there is room and is left out
+//    otherwise. Bubble parts
+//    made for a width (a 330 px photo, a document card, an audio player)
+//    say so (setDesignWidth) and keep that width while the row has it; in
+//    a narrower row (a 400 px chat with the avatar column of a group)
+//    they get narrower. Only content that cannot get as narrow as the row
+//    is drawn scaled down to the row's width, so a row never makes the
+//    list wider than the chat.
 //  - bubble side layout: the bubble column and the hover side slot (quick
 //    react). The slot is left out while the two do not fit side by side.
 //  - design box: a childless box of a design size that keeps its aspect
@@ -40,6 +44,7 @@ package gtkui
 // #define W4L_SIDE_CLASS "bubble-slot-side"
 // #define W4L_SLOT_KEY "w4l-row-slot"
 // #define W4L_BUBBLE_KEY "w4l-row-bubble"
+// #define W4L_COL_CAP_KEY "w4l-col-cap"
 // #define W4L_DESIGN_KEY "w4l-design-width"
 // #define W4L_BOX_W_KEY "w4l-box-width"
 // #define W4L_BOX_H_KEY "w4l-box-height"
@@ -127,20 +132,32 @@ package gtkui
 // 	gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &cmin, &cnat, NULL, NULL);
 // 	int design = cmin + w4l_design_delta(row);
 // 	if (cnat < design) cnat = design; /* a card with little in it is still as wide as it is made */
-// 	if (gtk_widget_has_css_class(row, "photo-row")) {
+// 	int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
+// 	int percent = w4l_row_scale(row);
+// 	int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row), percent)) + extra;
+// 	if (gtk_widget_has_css_class(row, "announcement")) {
+// 		/* Every announcement bubble is as wide as the cap, whatever it holds:
+// 		 * WhatsApp gives the announcement group one fixed width (not shrink-to-fit
+// 		 * per message), so a short post and a longer one line up exactly. The
+// 		 * side slot sits beside that width while both fit; it does not take
+// 		 * width from the bubble. */
+// 		cw = cap + w4l_row_side_width(row);
+// 		if (cw > width) cw = cap;
+// 	} else if (gtk_widget_has_css_class(row, "photo-row")) {
 // 		/* Keep captions and quoted text within the reserved photo width.
 // 		 * The side slot comes on top of it while both fit. */
 // 		cw = design + w4l_row_side_width(row);
 // 		if (cw > width) cw = design;
 // 	} else {
-// 		int extra = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), W4L_EXTRA_KEY));
-// 		int percent = w4l_row_scale(row);
 // 		/* Polls prefer a consistent card width, subject to the normal row cap. */
 // 		if (gtk_widget_has_css_class(row, "poll-row")) cnat = (W4L_POLL_WIDTH * percent + 50) / 100 + extra;
-// 		int cap = (int)(width * w4l_bubble_fraction(w4l_window_width(row), percent)) + extra;
 // 		cw = cnat < cap ? cnat : cap;
 // 		if (cw < design) cw = design;
 // 	}
+// 	/* Announcement rows keep their column at the cap even when the side slot
+// 	 * does not fit beside it (w4l_bside_split). */
+// 	g_object_set_data(G_OBJECT(child), W4L_COL_CAP_KEY,
+// 		GINT_TO_POINTER(gtk_widget_has_css_class(row, "announcement") ? cap : 0));
 // 	if (cw > width) cw = width;
 // 	if (cw < cmin) cw = cmin;
 // 	return cw;
@@ -189,9 +206,13 @@ package gtkui
 // 	int shown = cw > width ? width : cw; /* width the content covers */
 // 	int x = 0;
 // 	GtkAlign align = gtk_widget_get_halign(child);
-// 	if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-row")) {
-// 		if (gtk_widget_has_css_class(w, "announcement")) align = GTK_ALIGN_CENTER;
-// 		else if (gtk_widget_has_css_class(w, "poll-out")) align = GTK_ALIGN_END;
+// 	if (gtk_widget_has_css_class(w, "announcement")) {
+// 		/* Announcement content fills its fixed-width allocation and is
+// 		 * centred here (a non-fill alignment would let GTK shrink it to
+// 		 * the content's natural width). */
+// 		align = GTK_ALIGN_CENTER;
+// 	} else if (align == GTK_ALIGN_FILL && gtk_widget_has_css_class(w, "poll-row")) {
+// 		if (gtk_widget_has_css_class(w, "poll-out")) align = GTK_ALIGN_END;
 // 	}
 // 	switch (align) {
 // 	case GTK_ALIGN_END: x = width - shown; break;
@@ -256,8 +277,14 @@ package gtkui
 // 		return;
 // 	}
 // 	/* The column asks for its design width at least: a card whose text is
-// 	 * short is still as wide as it is made. */
+// 	 * short is still as wide as it is made. An announcement column asks for
+// 	 * its fixed cap, so the slot gives way instead of narrowing the bubble. */
 // 	int design = cmin + w4l_design_delta(box);
+// 	GtkWidget *parent = gtk_widget_get_parent(box);
+// 	if (parent) {
+// 		int cap = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(parent), W4L_COL_CAP_KEY));
+// 		if (cap > design) design = cap;
+// 	}
 // 	if (cnat < design) cnat = design;
 // 	if (width - *sw < design) *sw = 0;
 // 	*cw = width - *sw;

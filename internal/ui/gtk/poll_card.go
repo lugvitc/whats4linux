@@ -107,12 +107,17 @@ type pollOptionRow struct {
 func (w *timelineRow) layoutPoll(poll, outgoing bool) int {
 	setClass(&w.row.Widget, "poll-row", poll)
 	setClass(&w.row.Widget, "poll-out", poll && outgoing)
-	w.bubble.SetHExpand(poll)
+	w.bubble.SetHExpand(poll || w.row.HasCSSClass("announcement"))
 	if poll {
 		w.content.SetHAlign(gtk.AlignFill)
-		if side := w.parts.box(SlotSide); side != nil && side.Visible() {
-			_, width, _, _ := side.Measure(gtk.OrientationHorizontal, -1)
-			return width
+		// An announcement already gives its fixed cap plus the side slot
+		// room in the row layout; counting the slot in the extra width too
+		// would widen the card beyond the cap.
+		if !w.row.HasCSSClass("announcement") {
+			if side := w.parts.box(SlotSide); side != nil && side.Visible() {
+				_, width, _, _ := side.Measure(gtk.OrientationHorizontal, -1)
+				return width
+			}
 		}
 	}
 	return 0

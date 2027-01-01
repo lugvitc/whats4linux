@@ -41,7 +41,7 @@ func TestAnnouncementBubblesCentred(t *testing.T) {
 	out := model.Message{ID: "2", Kind: model.KindText, Text: "Update", FromMe: true}
 	for _, m := range []model.Message{in, out} {
 		w.bind(msgRow(m), true)
-		if w.content.HAlign() != gtk.AlignCenter {
+		if w.content.HAlign() != gtk.AlignFill {
 			t.Fatalf("%s: halign %v", m.ID, w.content.HAlign())
 		}
 		if w.avatarSlot.Visible() {
@@ -220,7 +220,7 @@ func TestAnnouncementTimelineGTK(t *testing.T) {
 				if w == nil {
 					return false
 				}
-				if w.content.HAlign() != gtk.AlignCenter || w.annHeader == nil || !w.annHeader.Visible() {
+				if w.content.HAlign() != gtk.AlignFill || w.annHeader == nil || !w.annHeader.Visible() {
 					failf("%s not an announcement bubble", id)
 				}
 			}
