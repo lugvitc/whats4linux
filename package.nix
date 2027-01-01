@@ -37,6 +37,7 @@ let
       ./internal
       ./shared
       ./systray
+      ./packaging/packaging.go
       ./packaging/AppImage/AppDir
     ];
   };
