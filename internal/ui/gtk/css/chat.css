@@ -296,11 +296,13 @@ listview.message-list > row:selected {
   font-weight: 600;
 }
 
+.announcement-phone,
 .announcement-role {
   font-size: 11px;
   color: #6b7280;
 }
 
+.dark .announcement-phone,
 .dark .announcement-role {
   color: @muted;
 }

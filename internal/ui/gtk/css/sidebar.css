@@ -624,7 +624,7 @@ list.events-list > row.events-row:selected .events-card {
 
 /* The timeline supplies the shared 336px card width and delivery footer. */
 .bubble.event { padding: 0; border-radius: 7px; }
-.bubble.event .bubble-sender, .bubble.event .bubble-forwarded, .bubble.event button.quote { margin: 6px 10px 2px; }
+.bubble.event .announcement-header, .bubble.event .bubble-sender, .bubble.event .bubble-forwarded, .bubble.event button.quote { margin: 6px 10px 2px; }
 button.event-summary, button.event-action, button.event-response,
 button.event-chat, button.event-link, button.event-date-button,
 button.event-emoji, button.event-submit, button.event-end,

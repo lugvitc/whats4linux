@@ -147,6 +147,7 @@ button.media-activator.keyboard-activating {
 }
 .bubble.photo .bubble-sender,
 .bubble.photo .bubble-forwarded { margin: 4px 6px 6px; }
+.bubble.photo .announcement-header { margin: 4px 6px 8px; }
 .bubble.photo .bubble-body { padding: 5px 6px 3px; }
 .bubble.photo button.quote { margin: 0 0 3px; }
 .bubble.photo.has-menu button.media-download-corner { margin-right: 30px; }

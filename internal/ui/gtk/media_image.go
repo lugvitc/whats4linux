@@ -183,7 +183,7 @@ func (p *mediaPart) Bind(b BubbleBinding) bool {
 	if p.chat.ID == "" {
 		p.chat.ID = b.Msg.ChatID
 	}
-	p.boxW, p.boxH = view.MediaBox(p.kind, md.GIF, md.Width, md.Height)
+	p.boxW, p.boxH = view.MediaBoxIn(b.mediaW, p.kind, md.GIF, md.Width, md.Height)
 	if b.tileW > 0 {
 		p.boxW, p.boxH = b.tileW, b.tileH
 	}

@@ -436,6 +436,9 @@ func applyFontScale(h *Host, percent int) {
 	if h != nil && h.u != nil && h.u.chatRelayout != nil {
 		h.u.chatRelayout()
 	}
+	if h != nil && h.chat != nil {
+		h.chat.restyle() // rows of a width of their own (announcements) set it when bound
+	}
 	css := fontScaleSheet(percent)
 	if css == "" {
 		css = fontScaleIdle
