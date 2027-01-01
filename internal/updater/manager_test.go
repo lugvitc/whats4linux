@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -12,9 +13,11 @@ import (
 
 // stub is a Source whose answers the test sets.
 type stub struct {
+	mu         sync.Mutex // guards version and err where a test changes them beside Run
 	packaged   bool
 	version    string
 	err        error
+	checkErr   error // of Latest alone
 	restartErr error
 	asked      atomic.Int32
 	gate       chan struct{} // if set, every action waits for it
@@ -24,6 +27,12 @@ type stub struct {
 func (s *stub) CanInstall() bool { return !s.packaged }
 func (s *stub) Started() bool    { return true }
 
+func (s *stub) set(version string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version, s.err = version, err
+}
+
 func (s *stub) wait(ctx context.Context) error {
 	if s.gate != nil {
 		select {
@@ -32,12 +41,20 @@ func (s *stub) wait(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.err
 }
 
 func (s *stub) Latest(ctx context.Context, ch Channel) (Release, error) {
 	s.asked.Add(1)
-	return Release{Channel: ch, Version: s.version}, s.wait(ctx)
+	if s.checkErr != nil {
+		return Release{}, s.checkErr
+	}
+	s.mu.Lock()
+	rel := Release{Channel: ch, Version: s.version}
+	s.mu.Unlock()
+	return rel, s.wait(ctx)
 }
 
 func (s *stub) Download(ctx context.Context, rel Release, progress func(done, total int64)) (string, error) {
@@ -83,7 +100,7 @@ func TestUpdateFromCheckToRestart(t *testing.T) {
 	if s := m.Snapshot(); s.State != Ready || s.Total != 2000 {
 		t.Fatalf("downloaded: %+v", s)
 	}
-	if want := []int64{0, 500, 100, 2000}; !slices.Equal(seen, want) {
+	if want := []int64{0, 0, 500, 100, 2000}; !slices.Equal(seen, want) {
 		t.Errorf("progress %v, want %v", seen, want)
 	}
 	stop()
@@ -134,6 +151,53 @@ func TestUpToDateAndErrors(t *testing.T) {
 	m.Download(t.Context())
 	if s := m.Snapshot(); s.State != Ready || s.Failed != NoStep || s.Err != nil {
 		t.Fatalf("second try: %+v", s)
+	}
+}
+
+// Between the check and the click on Download the release can change.
+func TestDownloadLooksAgain(t *testing.T) {
+	for _, c := range []struct {
+		name, now string
+		err       error
+		state     State
+		version   string
+	}{
+		{"newer", "0.3.0", nil, Ready, "0.3.0"},
+		{"withdrawn", "0.1.0", nil, Current, "0.1.0"},
+		{"older than ours", "0.0.9", nil, Current, "0.0.9"},
+		{"too many requests", "", &RateLimitError{}, Ready, "0.2.0"},
+		{"offline", "", errors.New("offline"), Available, "0.2.0"},
+	} {
+		src := &stub{version: "0.2.0"}
+		m := NewManager(src, "0.1.0", Stable)
+		m.Check(t.Context())
+		src.version, src.checkErr = c.now, c.err
+		m.Download(t.Context())
+		s := m.Snapshot()
+		if s.State != c.state || s.Release.Version != c.version || (s.Failed == DownloadStep) != (c.name == "offline") {
+			t.Errorf("%s: %+v", c.name, s)
+		}
+		if s.State == Ready && m.file != "file of "+c.version {
+			t.Errorf("%s: downloaded %q", c.name, m.file)
+		}
+	}
+}
+
+func TestDamagedSinceTheDownload(t *testing.T) {
+	src := &stub{version: "0.2.0", restartErr: ErrChecksum}
+	m := NewManager(src, "0.1.0", Stable)
+	m.Check(t.Context())
+	m.Download(t.Context())
+	if m.Restart() {
+		t.Error("restarted")
+	}
+	if s := m.Snapshot(); s.State != Available || s.Err == nil {
+		t.Fatalf("%+v", s)
+	}
+	src.restartErr = nil
+	m.Download(t.Context())
+	if !m.Restart() {
+		t.Errorf("downloaded again: %+v", m.Snapshot())
 	}
 }
 
@@ -188,40 +252,45 @@ func TestDailyCheck(t *testing.T) {
 		m := NewManager(src, "0.1.0", Stable)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		on, last, found := true, time.Time{}, 0
+		var on atomic.Bool
+		var last atomic.Value
+		var found atomic.Int32
+		on.Store(true)
+		last.Store(time.Time{})
 		go m.Run(ctx, Schedule{
-			Enabled: func() bool { return on },
-			Last:    func() time.Time { return last },
-			Checked: func(at time.Time) { last = at },
-			Found:   func(Snapshot) { found++ },
+			Enabled: on.Load,
+			Last:    func() time.Time { return last.Load().(time.Time) },
+			Checked: func(at time.Time) { last.Store(at) },
+			Found:   func(Snapshot) { found.Add(1) },
 		})
-		after := func(d time.Duration, asked int32, toasts int, what string) {
+		after := func(d time.Duration, asked, toasts int32, what string) {
 			t.Helper()
 			time.Sleep(d)
 			synctest.Wait()
-			if src.asked.Load() != asked || found != toasts {
-				t.Fatalf("%s: asked %d times (want %d), told %d times (want %d)", what, src.asked.Load(), asked, found, toasts)
+			if src.asked.Load() != asked || found.Load() != toasts {
+				t.Fatalf("%s: asked %d times (want %d), told %d times (want %d)", what, src.asked.Load(), asked, found.Load(), toasts)
 			}
 		}
 		after(time.Second, 0, 0, "just started")
 		after(time.Minute, 1, 1, "first check")
 		after(22*time.Hour, 1, 1, "same day")
 		after(3*time.Hour, 2, 2, "next day, still open")
-		on = false
+		on.Store(false)
 		after(72*time.Hour, 2, 2, "switched off")
-		on, src.err = true, errors.New("offline")
+		src.set("0.2.0", errors.New("offline"))
+		on.Store(true)
 		after(time.Hour+time.Minute, 3, 2, "offline")
-		src.err = nil
+		src.set("0.2.0", nil)
 		after(time.Hour, 4, 3, "online an hour later")
-		src.version = "0.1.0"
+		src.set("0.1.0", nil)
 		after(25*time.Hour, 5, 3, "up to date")
-		last = time.Now().Add(1000 * time.Hour) // the clock was wrong
+		last.Store(time.Now().Add(1000 * time.Hour)) // the clock was wrong
 		after(time.Hour, 6, 3, "last check in the future")
-		src.version = "0.2.0"
+		src.set("0.2.0", nil)
 		m.Check(ctx)
 		m.Download(ctx) // ready: nothing to look for
-		after(72*time.Hour, 7, 3, "update waits for the restart")
+		after(72*time.Hour, 8, 3, "update waits for the restart")
 		cancel()
-		after(72*time.Hour, 7, 3, "app closed")
+		after(72*time.Hour, 8, 3, "app closed")
 	})
 }

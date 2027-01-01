@@ -39,7 +39,8 @@ not there yet. For the newest changes, take a [nightly build](https://github.com
 | macOS · Apple Silicon | **Coming soon** | — |
 
 The AppImage and the Windows installer can update themselves: open **Settings → Help and feedback**.
-An AppImage update downloads only the parts that changed. The other packages are updated by your
+The app asks GitHub once a day whether there is a new version; you can switch that off there. An
+AppImage update downloads only the parts that changed. The other packages are updated by your
 package manager. In v0.1.0 this is not there yet, so update from it by hand once.
 
 **Upgrading from the old Linux client?** Back up your data first. The first launch

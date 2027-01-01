@@ -36,13 +36,16 @@ func parseKey(text string) []byte {
 	return nil
 }
 
-// verify checks the signature (base64) of sums.
-func verify(key, sums, signature []byte) error {
+// verify checks the signature (base64) of rel's checksums. Its channel and
+// version are signed too: nobody can offer an old release again as a new one.
+// scripts/sign-checksums.sh signs the same text.
+func verify(key []byte, rel Release, sums, signature []byte) error {
 	sig, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(signature)))
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSignature, err)
 	}
-	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, sums, sig) {
+	text := append(fmt.Appendf(nil, "whats4linux %s %s\n", rel.Channel, rel.Version), sums...)
+	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, text, sig) {
 		return ErrSignature
 	}
 	return nil

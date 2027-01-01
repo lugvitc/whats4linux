@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -74,19 +75,27 @@ func isOurAppImage(path string) bool {
 
 // restartScript waits for this process to end and runs the new version. If
 // that fails before it is up (Client.Started), the old version returns and
-// starts. It runs in the host's shell: this program's own files are gone once
-// the old AppImage is unmounted.
+// starts. Versions up to 0.1.0 never say that they are up, so after five
+// minutes a failure is an ordinary crash. The script runs in the host's shell:
+// this program's own files are gone once the old AppImage is unmounted.
 const restartScript = `pid=$1 app=$2 old=$3 up=$4
-shift 4
+patience=$5
+shift 5
 n=0
 while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 600 ]; do
 	n=$((n + 1))
 	sleep 0.1
 done
+start=$(date +%s)
 ` + envUpdated + `="$up" "$app" "$@"
 code=$?
-if [ "$code" -eq 0 ] || [ -e "$up" ] || [ ! -e "$old" ]; then
+if [ -e "$up" ]; then
+	# It tidied up itself. What is at $old now belongs to its own update.
 	rm -f "$up"
+	exit "$code"
+fi
+if [ "$code" -eq 0 ] || [ $(($(date +%s) - start)) -ge "$patience" ] || [ ! -e "$old" ]; then
+	rm -f "$old"
 	exit "$code"
 fi
 mv -f "$old" "$app"
@@ -100,16 +109,23 @@ func (c *Client) Restart(file string) error {
 		return errors.New("updater: this installation is not an AppImage")
 	}
 	app, old := c.Target.Path, previousPath(c.Target.Path)
-	if err := exchange(file, app, old); err != nil {
+	if err := exchange(file, c.sum, app, old); err != nil {
 		return fmt.Errorf("updater: %w", err)
 	}
 	up := filepath.Join(c.Dir, startedPrefix+strconv.Itoa(ownPID()))
 	_ = os.Remove(up)
-	args := append([]string{"-c", restartScript, "whats4linux-update", strconv.Itoa(ownPID()), app, old, up}, restartArgs()...)
+	args := append([]string{"-c", restartScript, "whats4linux-update", strconv.Itoa(ownPID()), app, old, up, strconv.Itoa(int(goBackWithin.Seconds()))}, restartArgs()...)
 	cmd := exec.Command(hostShell, args...)
-	cmd.Env = withoutBundle(os.Environ(), os.Getenv("APPDIR"))
+	bundle := os.Getenv("APPDIR")
+	cmd.Env = withoutBundle(os.Environ(), bundle)
+	if bundle != "" && !isMount(bundle) {
+		// Started with --appimage-extract-and-run, which the program is not
+		// told: this computer may have no FUSE to mount the new version.
+		cmd.Env = append(cmd.Env, "APPIMAGE_EXTRACT_AND_RUN=1")
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	closeOnExec()
 	if err := cmd.Start(); err != nil {
 		if back := os.Rename(old, app); back != nil {
 			c.logf("updater: %v", back)
@@ -119,8 +135,28 @@ func (c *Client) Restart(file string) error {
 	return cmd.Process.Release()
 }
 
+// closeOnExec keeps our open files from the programs we start. Go's own are
+// marked already; the pipe with which the AppImage runtime notices that we
+// ended is not, and the old version would stay mounted while the new one runs.
+func closeOnExec() {
+	files, _ := os.ReadDir("/proc/self/fd")
+	for _, f := range files {
+		if fd, err := strconv.Atoi(f.Name()); err == nil && fd > 2 {
+			syscall.CloseOnExec(fd)
+		}
+	}
+}
+
+// isMount reports whether another file system starts at dir.
+func isMount(dir string) bool {
+	var in, above unix.Stat_t
+	return unix.Stat(dir, &in) == nil && unix.Stat(filepath.Dir(filepath.Clean(dir)), &above) == nil && in.Dev != above.Dev
+}
+
 // Seams for tests.
 var (
+	goBackWithin = 5 * time.Minute
+
 	ownPID      = os.Getpid
 	restartArgs = func() []string { return os.Args[1:] }
 	hostShell   = "/bin/sh"
@@ -128,8 +164,9 @@ var (
 )
 
 // exchange puts file in the place of app and keeps app as old. At every
-// moment app is a complete program.
-func exchange(file, app, old string) error {
+// moment app is a complete program. The copy must have the SHA-256 sum: the
+// download may have waited for days.
+func exchange(file, sum, app, old string) error {
 	fi, err := os.Stat(app)
 	if err != nil {
 		return err
@@ -139,6 +176,9 @@ func exchange(file, app, old string) error {
 		return err
 	}
 	defer os.Remove(next) // gone already after the rename
+	if err := checkFile(next, sum); err != nil {
+		return err
+	}
 	if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -167,7 +207,7 @@ func copyBeside(src, app string, mode os.FileMode) (_ string, err error) {
 		return "", err
 	}
 	defer in.Close()
-	out, err := os.CreateTemp(filepath.Dir(app), ".whats4linux-update-*")
+	out, err := os.CreateTemp(filepath.Dir(app), copyPrefix+"*")
 	if err != nil {
 		return "", err
 	}

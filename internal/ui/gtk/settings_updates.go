@@ -107,7 +107,6 @@ func newSettingsUpdates(sc *settingsCtx) gtk.Widgetter {
 
 	buttons := gtk.NewBox(gtk.OrientationHorizontal, 10)
 	s.action = gtk.NewButton()
-	s.action.AddCSSClass("themesel-save")
 	s.action.ConnectClicked(s.act)
 	buttons.Append(s.action)
 	s.notes = gtk.NewButtonWithLabel(i18n.T("Release notes"))
@@ -164,6 +163,13 @@ func (s *updatesSection) render() {
 	if s.action.Label() != v.Label {
 		s.action.SetLabel(v.Label)
 	}
+	// Cancel is not what the section asks for.
+	on, off := "themesel-save", "themesel-reset"
+	if v.Action == cancelUpdate {
+		on, off = off, on
+	}
+	s.action.RemoveCSSClass(off)
+	s.action.AddCSSClass(on)
 	s.action.SetSensitive(!v.Off)
 	s.notes.SetVisible(v.Notes)
 }

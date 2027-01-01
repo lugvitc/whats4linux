@@ -2,8 +2,10 @@ package updater
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -143,6 +146,7 @@ func TestWithoutBundle(t *testing.T) {
 // (its name, its arguments, what it was told) and does body.
 func program(name, body string) []byte {
 	return []byte("#!/bin/sh\n" +
+		`[ ! -e "/proc/self/fd/$KEEP" ] || echo leaked >>"$RAN"` + "\n" +
 		`echo "` + name + ` [$*] updated=${` + envUpdated + `:+yes} restored=$` + envRestored + ` appdir=$APPDIR" >>"$RAN"` + "\n" + body + "\n")
 }
 
@@ -159,6 +163,7 @@ func TestRestart(t *testing.T) {
 		{"works, crashes later", up + "\nexit 3", []string{"new [--tray a b] updated=yes restored= appdir="}, false},
 		{"closed before it was up", "exit 0", []string{"new [--tray a b] updated=yes restored= appdir="}, false},
 		{"does not start", "exit 1", []string{"new [--tray a b] updated=yes restored= appdir=", "old [--tray a b] updated= restored=1 appdir="}, true},
+		{"crashes long after it came up, without a word", "sleep 2\nexit 1", []string{"new [--tray a b] updated=yes restored= appdir="}, false},
 		{"killed", "kill -9 $$", []string{"new [--tray a b] updated=yes restored= appdir=", "old [--tray a b] updated= restored=1 appdir="}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -177,12 +182,28 @@ func TestRestart(t *testing.T) {
 			if err := running.Start(); err != nil {
 				t.Fatal(err)
 			}
+			// Like the pipe of the AppImage runtime: open in whatever we start.
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			keep, err := syscall.Dup(int(w.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Close(keep)
+			t.Setenv("KEEP", strconv.Itoa(keep))
+			patience := goBackWithin
+			goBackWithin = time.Second
+			t.Cleanup(func() { goBackWithin = patience })
 			pid, args := ownPID, restartArgs
 			ownPID = func() int { return running.Process.Pid }
 			restartArgs = func() []string { return []string{"--tray", "a b"} }
 			t.Cleanup(func() { ownPID, restartArgs = pid, args })
 
-			cl := &Client{Target: Target{Method: AppImage, Path: app}, Dir: dir, Log: t.Logf}
+			cl := &Client{Target: Target{Method: AppImage, Path: app}, Dir: dir, Log: t.Logf, sum: sumOfBytes(next)}
 			if err := cl.Restart(file); err != nil {
 				t.Fatal(err)
 			}
@@ -213,10 +234,56 @@ func TestRestart(t *testing.T) {
 			if got, _ := os.ReadFile(app); !bytes.Equal(got, wantNow) {
 				t.Error("wrong version in place")
 			}
+			if c.name == "crashes long after it came up, without a word" {
+				waitGone(t, previousPath(app))
+				if again := waitFor(t, ran, len(c.want)); !slices.Equal(again, c.want) {
+					t.Errorf("after the crash: %q", again)
+				}
+			}
 			if rest, _ := filepath.Glob(filepath.Join(filepath.Dir(app), ".whats4linux-update-*")); len(rest) != 0 {
 				t.Errorf("left behind: %v", rest)
 			}
 		})
+	}
+}
+
+func sumOfBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func waitGone(t *testing.T, path string) {
+	t.Helper()
+	for range 100 {
+		if _, err := os.Stat(path); err != nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("%s stays", filepath.Base(path))
+}
+
+// A program that unpacked itself does so again: there may be no FUSE.
+func TestRestartWithoutFUSE(t *testing.T) {
+	for dir, want := range map[string]string{t.TempDir(): "1", "/proc": "", "": ""} {
+		ran := filepath.Join(t.TempDir(), "ran")
+		t.Setenv("RAN", ran)
+		t.Setenv("APPDIR", dir)
+		app, next := filepath.Join(t.TempDir(), "app"), []byte("#!/bin/sh\necho \"extract=$APPIMAGE_EXTRACT_AND_RUN\" >>\"$RAN\"\n")
+		file := filepath.Join(t.TempDir(), "download")
+		if err := errors.Join(os.WriteFile(app, []byte("old"), 0o755), os.WriteFile(file, next, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		pid := ownPID
+		ownPID = func() int { return 1 << 30 } // ended already
+		t.Cleanup(func() { ownPID = pid })
+		cl := &Client{Target: Target{Method: AppImage, Path: app}, Dir: t.TempDir(), Log: t.Logf, sum: sumOfBytes(next)}
+		if err := cl.Restart(file); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitFor(t, ran, 1); got[0] != "extract="+want {
+			t.Errorf("APPDIR %q: %q", dir, got)
+		}
 	}
 }
 
@@ -255,7 +322,12 @@ func TestRestartFails(t *testing.T) {
 	if err := (&Client{Dir: dir}).Restart(file); err == nil {
 		t.Error("replaced a package")
 	}
-	c := &Client{Target: Target{Method: AppImage, Path: app}, Dir: dir, Log: t.Logf}
+	c := &Client{Target: Target{Method: AppImage, Path: app}, Dir: dir, Log: t.Logf, sum: sumOfBytes([]byte("something else"))}
+	if err := c.Restart(file); !errors.Is(err, ErrChecksum) {
+		t.Errorf("the download changed: %v", err)
+	}
+	same("the download changed")
+	c.sum = sumOfBytes([]byte("new"))
 	if err := c.Restart(filepath.Join(dir, "gone")); err == nil {
 		t.Error("no download: no error")
 	}
@@ -299,7 +371,7 @@ func TestExchangeWithoutHardLinks(t *testing.T) {
 	prev := hardLink
 	t.Cleanup(func() { hardLink = prev })
 	hardLink = func(string, string) error { return os.ErrPermission }
-	if err := exchange(file, app, old); err != nil {
+	if err := exchange(file, sumOfBytes([]byte("new")), app, old); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := os.ReadFile(app)
@@ -326,14 +398,27 @@ func TestStarted(t *testing.T) {
 		}
 	}
 
+	half, other := filepath.Join(dir, copyPrefix+"123"), filepath.Join(dir, ".another-file")
+	if err := errors.Join(os.WriteFile(half, nil, 0o600), os.WriteFile(other, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if CanGoBack() || WentBack() {
+		t.Error("an ordinary start")
+	}
 	prepare()
 	mark := filepath.Join(c.Dir, startedPrefix+strconv.Itoa(1))
 	t.Setenv(envUpdated, mark)
 	t.Setenv(envRestored, "")
+	if !CanGoBack() || WentBack() {
+		t.Error("first start of a new version: no way back")
+	}
 	if c.Started() || !exists(mark) || exists(previousPath(app)) || exists(filepath.Join(c.Dir, "download")) {
 		t.Error("first start of a new version: no mark, or something is left")
 	}
-	if os.Getenv(envUpdated) != "" {
+	if exists(half) || !exists(other) {
+		t.Error("half a copy stays, or a file of somebody else is gone")
+	}
+	if os.Getenv(envUpdated) != "" || CanGoBack() {
 		t.Error("programs we start inherit the mark")
 	}
 	prepare()
@@ -341,14 +426,14 @@ func TestStarted(t *testing.T) {
 		t.Error("ordinary start: an old mark stays, or the download is gone")
 	}
 	t.Setenv(envRestored, "1")
-	if !c.Started() || os.Getenv(envRestored) != "" || c.Started() {
+	if !WentBack() || !c.Started() || os.Getenv(envRestored) != "" || c.Started() {
 		t.Error("the returned version is not told, or twice")
 	}
 	if exists(filepath.Join(c.Dir, "download")) {
 		t.Error("the version that did not start is kept")
 	}
 	t.Setenv(envUpdated, "-")
-	if c.Started() || exists("-") {
+	if CanGoBack() || c.Started() || exists("-") {
 		t.Error("a file for a start without a mark")
 	}
 	t.Setenv(envUpdated, filepath.Join(dir, "no", "folder"))

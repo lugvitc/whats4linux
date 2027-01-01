@@ -28,6 +28,14 @@ func TestDetectInstalled(t *testing.T) {
 	if err := (&Client{}).Restart("x"); err == nil {
 		t.Error("ran a Setup without an installation")
 	}
+	damaged := filepath.Join(dir, "setup.exe")
+	if err := os.WriteFile(damaged, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Target: Target{Method: Setup, Path: exe}, sum: "another"}
+	if err := c.Restart(damaged); !errors.Is(err, ErrChecksum) {
+		t.Errorf("a Setup that changed after the download: %v", err)
+	}
 }
 
 // noteSource is a program that notes its arguments and what it was told, and
@@ -112,5 +120,37 @@ func TestRestartAfterSetup(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// A program that hangs while it ends still uses its files: no Setup.
+func TestNoSetupWhileRunning(t *testing.T) {
+	dir, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	setup, app := filepath.Join(dir, "setup.exe"), filepath.Join(dir, "app.exe")
+	build(t, "setup", setup)
+	build(t, "app", app)
+	t.Setenv("RAN", ran)
+	before := endWithin
+	endWithin = 2 * time.Second
+	t.Cleanup(func() { endWithin = before })
+	running := exec.Command("powershell.exe", "-NoProfile", "-Command", "Start-Sleep 60")
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer running.Wait()
+	defer running.Process.Kill()
+	if out, err := restartCommand(running.Process.Pid, setup, app).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var got string
+	for range 100 {
+		raw, _ := os.ReadFile(ran)
+		if got = string(raw); strings.Contains(got, "\n") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.HasPrefix(got, "app [] updated= restored=1 wait=") {
+		t.Errorf("ran %q", got)
 	}
 }

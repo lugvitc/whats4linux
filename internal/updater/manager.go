@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -194,14 +195,22 @@ func (m *Manager) Check(ctx context.Context) bool {
 			*s = Snapshot{Channel: ch, Failed: CheckStep, Err: err}
 			return
 		}
-		*s = Snapshot{State: Current, Channel: ch, Release: rel, Offer: offerFor(m.version, m.build, rel)}
-		if s.Offer != NoOffer {
-			s.State = Available
-		}
+		*s = m.found(ch, rel)
 	})
 }
 
-// Download fetches the release that Check found and returns when it is done.
+// found is the state after rel was found on ch.
+func (m *Manager) found(ch Channel, rel Release) Snapshot {
+	s := Snapshot{State: Current, Channel: ch, Release: rel, Offer: offerFor(m.version, m.build, rel)}
+	if s.Offer != NoOffer {
+		s.State = Available
+	}
+	return s
+}
+
+// Download fetches the release that Check found, or the one that replaced it
+// since (the files of a nightly release are exchanged every day), and returns
+// when it is done. If that is no longer the same offer, it only shows it.
 func (m *Manager) Download(ctx context.Context) {
 	if !m.src.CanInstall() {
 		return
@@ -210,8 +219,31 @@ func (m *Manager) Download(ctx context.Context) {
 	if !ok {
 		return
 	}
+	known := m.Snapshot()
+	rel, err := m.src.Latest(ctx, known.Channel)
+	if _, ok := errors.AsType[*RateLimitError](err); ok {
+		rel, err = known.Release, nil // downloads do not count
+	}
+	if err != nil {
+		m.during(op, func(s *Snapshot) {
+			m.stop()
+			s.State, s.Failed, s.Err = Available, DownloadStep, err
+		})
+		return
+	}
+	now := m.found(known.Channel, rel)
+	if !m.during(op, func(s *Snapshot) {
+		if now.Offer != known.Offer {
+			m.stop()
+			*s = now
+			return
+		}
+		s.Release = rel
+	}) || now.Offer != known.Offer {
+		return
+	}
 	var told int64
-	file, err := m.src.Download(ctx, m.Snapshot().Release, func(done, total int64) {
+	file, err := m.src.Download(ctx, rel, func(done, total int64) {
 		if done >= told && done-told < total/200 && done != total {
 			return // the bar would not move
 		}
@@ -255,6 +287,9 @@ func (m *Manager) Restart() bool {
 		m.during(op, func(s *Snapshot) {
 			m.stop()
 			s.State, s.Failed, s.Err = Ready, RestartStep, err
+			if errors.Is(err, ErrChecksum) {
+				s.State = Available // the file broke since: download it again
+			}
 		})
 	}
 	return err == nil

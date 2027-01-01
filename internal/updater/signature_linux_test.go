@@ -19,7 +19,7 @@ func TestSigningScripts(t *testing.T) {
 	// A copy of the repository's layout, and a gh that keeps the secret here.
 	dir := t.TempDir()
 	repo, bin := filepath.Join(dir, "repo"), filepath.Join(dir, "bin")
-	secret := filepath.Join(dir, "secret")
+	secret, calls := filepath.Join(dir, "secret"), filepath.Join(dir, "calls")
 	for _, d := range []string{filepath.Join(repo, "scripts"), filepath.Join(repo, "internal", "updater"), bin} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -34,7 +34,7 @@ func TestSigningScripts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat >\""+secret+"\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho \"$*\" >>\""+calls+"\"\n[ \"$1\" != secret ] || cat >\""+secret+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
@@ -49,7 +49,7 @@ func TestSigningScripts(t *testing.T) {
 	if err := errors.Join(os.WriteFile(pub, []byte("# no key\n"), 0o644), os.WriteFile(sums, []byte("abc  file\n"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	if err := run("", "sign-checksums.sh", pub, sums); err != nil {
+	if err := run("", "sign-checksums.sh", pub, "nightly", "1.2", sums); err != nil {
 		t.Errorf("without a key: %v", err)
 	}
 	if _, err := os.Stat(sums + ".sig"); err == nil {
@@ -75,21 +75,34 @@ func TestSigningScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run("", "sign-checksums.sh", pub, sums); err == nil {
+	// Only workflows on master may read the key.
+	asked, _ := os.ReadFile(calls)
+	for _, want := range []string{"environments/release --silent", "-f name=master -f type=branch", "secret set UPDATE_SIGNING_KEY --repo lugvitc/whats4linux --env release"} {
+		if !strings.Contains(string(asked), want) {
+			t.Errorf("gh was not asked for %q: %s", want, asked)
+		}
+	}
+	if err := run("", "sign-checksums.sh", pub, "nightly", "1.2", sums); err == nil {
 		t.Error("a release stays unsigned although the app wants a signature")
 	}
-	if err := run(strings.TrimSpace(string(pem)), "sign-checksums.sh", pub, sums); err != nil {
+	if err := run(strings.TrimSpace(string(pem)), "sign-checksums.sh", pub, "nightly", "1.2", sums); err != nil {
 		t.Fatal(err)
 	}
 	sig, err := os.ReadFile(sums + ".sig")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(key, []byte("abc  file\n"), sig); err != nil {
+	rel := Release{Channel: Nightly, Version: "1.2"}
+	if err := verify(key, rel, []byte("abc  file\n"), sig); err != nil {
 		t.Errorf("the app refuses the signature: %v", err)
 	}
-	if err := verify(key, []byte("abd  file\n"), sig); !errors.Is(err, ErrSignature) {
+	if err := verify(key, rel, []byte("abd  file\n"), sig); !errors.Is(err, ErrSignature) {
 		t.Errorf("other checksums: %v", err)
+	}
+	for _, other := range []Release{{Channel: Nightly, Version: "1.3"}, {Channel: Stable, Version: "1.2"}} {
+		if err := verify(key, other, []byte("abc  file\n"), sig); !errors.Is(err, ErrSignature) {
+			t.Errorf("offered as %s %s: %v", other.Channel, other.Version, err)
+		}
 	}
 
 	// Another private key than the published one.
@@ -98,7 +111,7 @@ func TestSigningScripts(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	wrong, _ := os.ReadFile(other)
-	if err := run(string(wrong), "sign-checksums.sh", pub, sums); err == nil {
+	if err := run(string(wrong), "sign-checksums.sh", pub, "nightly", "1.2", sums); err == nil {
 		t.Error("signed with a key the app does not know")
 	}
 }

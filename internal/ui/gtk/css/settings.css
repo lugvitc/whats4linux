@@ -258,8 +258,11 @@ textview.customcss-text, textview.customcss-text > text {
 .advanced-section { padding-top: 20px; border-top: 1px solid @divider; }
 .dark .advanced-section { border-top-color: @divider_dark; }
 .settings-updates { margin-top: 16px; }
+.settings-updates .settings-dropdown { margin-top: 8px; }
 progressbar.settings-update-progress trough {
   min-height: 6px;
+  border: none;
+  box-shadow: none;
   border-radius: 999px;
   background-color: @light_secondary;
 }
@@ -268,6 +271,8 @@ progressbar.settings-update-progress trough {
 }
 progressbar.settings-update-progress progress {
   min-height: 6px;
+  border: none;
+  box-shadow: none;
   border-radius: 999px;
   background-color: @action;
 }

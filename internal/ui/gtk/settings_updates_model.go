@@ -6,6 +6,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/updater"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // updateAction is what the main button of the updates section does.
@@ -80,7 +81,7 @@ func updateErrorText(step updater.Step, err error) string {
 		if limit.Until.IsZero() {
 			return i18n.T("GitHub allows no more requests from your network right now. Try again later.")
 		}
-		return i18n.Tf("GitHub allows no more requests from your network right now. Try again after %s.", limit.Until.Local().Format("15:04"))
+		return i18n.Tf("GitHub allows no more requests from your network right now. Try again after %s.", view.Clock(limit.Until.Local()))
 	}
 	switch {
 	case errors.Is(err, updater.ErrNoRelease):

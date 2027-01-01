@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/updater"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 func TestUpdatesView(t *testing.T) {
@@ -55,7 +56,7 @@ func TestUpdateErrorTexts(t *testing.T) {
 		err  error
 		want string // part of the text
 	}{
-		{updater.CheckStep, &updater.RateLimitError{Until: until}, "Try again after 15:04."},
+		{updater.CheckStep, &updater.RateLimitError{Until: until}, "Try again after " + view.Clock(until) + "."},
 		{updater.CheckStep, &updater.RateLimitError{}, "Try again later."},
 		{updater.CheckStep, fmt.Errorf("x: %w", updater.ErrNoRelease), "no release on this channel"},
 		{updater.DownloadStep, updater.ErrNoPackage, "no download for your installation"},

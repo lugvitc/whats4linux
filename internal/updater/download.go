@@ -50,12 +50,9 @@ func (c *Client) Download(ctx context.Context, rel Release, progress func(done, 
 		return "", fmt.Errorf("updater: %w", err)
 	}
 	dest := filepath.Join(c.Dir, filepath.Base(rel.File.Name))
-	if f, err := os.Open(dest); err == nil {
-		got, err := sumOf(f)
-		f.Close()
-		if err == nil && got == want {
-			return dest, nil // downloaded earlier, not installed yet
-		}
+	if checkFile(dest, want) == nil {
+		c.sum = want
+		return dest, nil // downloaded earlier, not installed yet
 	}
 	c.clean()
 
@@ -92,6 +89,7 @@ func (c *Client) Download(ctx context.Context, rel Release, progress func(done, 
 	if err := os.Rename(tmp.Name(), dest); err != nil {
 		return "", fmt.Errorf("updater: %w", err)
 	}
+	c.sum = want
 	return dest, nil
 }
 
@@ -109,7 +107,7 @@ func (c *Client) checksums(ctx context.Context, rel Release) (map[string]string,
 		if err != nil {
 			return nil, err
 		}
-		if err := verify(c.key, raw, sig); err != nil {
+		if err := verify(c.key, rel, raw, sig); err != nil {
 			return nil, err
 		}
 	}
@@ -224,6 +222,16 @@ func sumOf(f io.ReadSeeker) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// checkFile is checkSum for a path.
+func checkFile(path, want string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("updater: %w", err)
+	}
+	defer f.Close()
+	return checkSum(f, want)
 }
 
 func checkSum(f io.ReadSeeker, want string) error {

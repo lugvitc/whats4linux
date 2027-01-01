@@ -3,6 +3,7 @@ package updater
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Method is how an update replaces this installation.
@@ -49,17 +50,37 @@ const (
 	// envRestored: the new version did not start, this is the old one.
 	envRestored = "W4L_UPDATE_RESTORED"
 
+	// copyPrefix begins the names of the files an update writes beside the
+	// AppImage.
+	copyPrefix = ".whats4linux-update-"
 	// startedPrefix begins the names of the files envUpdated asks for.
 	startedPrefix = "started-"
 )
 
+// CanGoBack reports whether this is the first start of a new version and the
+// old one returns if this one fails. True until Started.
+func CanGoBack() bool { v := os.Getenv(envUpdated); return v != "" && v != "-" }
+
+// WentBack reports whether this version returned because the new one failed.
+// True until Started.
+func WentBack() bool { return os.Getenv(envRestored) != "" }
+
 // Started tells the process that waits for a new version (Restart) that this
 // one is up, and tidies up after the update.
-func (c *Client) Started() (restored bool) {
-	updated := os.Getenv(envUpdated)
-	restored = os.Getenv(envRestored) != ""
+func (c *Client) Started() bool {
+	updated, restored := os.Getenv(envUpdated), WentBack()
 	os.Unsetenv(envUpdated)
 	os.Unsetenv(envRestored)
+	if c.Target.Method == AppImage {
+		// Copies that an interrupted update left behind.
+		dir := filepath.Dir(c.Target.Path)
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			if strings.HasPrefix(f.Name(), copyPrefix) {
+				_ = os.Remove(filepath.Join(dir, f.Name()))
+			}
+		}
+	}
 	if restored {
 		c.clean() // that download does not work
 		return true

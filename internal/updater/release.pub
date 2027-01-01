@@ -1,2 +1,2 @@
-# Public half of the key that signs SHA256SUMS (Ed25519, base64).
+# Public half of the key that signs the releases (Ed25519, base64).
 # scripts/update-signing-key.sh writes it. No key yet: releases are not signed.

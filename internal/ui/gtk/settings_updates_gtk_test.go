@@ -149,6 +149,37 @@ func TestUpdateFromSettings(t *testing.T) {
 	}
 }
 
+// The bar is ours alone, whatever the system's theme paints, and Cancel does
+// not look like the thing to do.
+func TestUpdateProgressLook(t *testing.T) {
+	updTestInit(t)
+	themeLeakProbe(t, "progressbar > trough { border: 1px solid "+themeLeakColor+"; box-shadow: inset 0 0 0 1px "+themeLeakColor+"; }"+
+		"progressbar > trough > progress { border: 1px solid "+themeLeakColor+"; box-shadow: inset 0 0 0 1px "+themeLeakColor+"; background-image: none; }")
+	m := updater.NewManager(&fake.Updates{Step: 100 * time.Millisecond, Steps: 30}, "0.1.0", updater.Stable)
+	primary := func(name, label string, want bool) uiStep {
+		return uiStep{name, func(u *ui) bool {
+			_, b := updTestButtons(u)
+			return b[label] != nil && b[label].HasCSSClass("themesel-save") == want && b[label].HasCSSClass("themesel-reset") != want
+		}}
+	}
+	runUISteps(t, newExtBackend(), Options{Version: "0.1.0", Updates: m}, steps(stepLoaded,
+		uiStep{"open", stepUpdOpen}, stepUpdClick("Check for updates"),
+		primary("found", "Download update", true), stepUpdClick("Download update"),
+		primary("downloading", "Cancel", false), stepSettled(30),
+		uiStep{"paint", func(u *ui) bool {
+			p, err := paintedNRGBA(setTestFind(setTestPage(u).body, "settings-update-progress")[0], t.TempDir())
+			if err != nil {
+				return false // between two frames: the bar moves all the time
+			}
+			if n := p.leak(); n != 0 {
+				failf("%d pixels of the system's theme", n)
+			}
+			return true
+		}},
+		primary("ready", "Restart now", true),
+	)...)
+}
+
 // A failed check is explained, also after leaving the page.
 func TestUpdateErrorStays(t *testing.T) {
 	updTestInit(t)

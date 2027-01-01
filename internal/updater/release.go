@@ -55,13 +55,14 @@ func BuildChannel(buildType string) (Channel, bool) {
 }
 
 const (
-	repo       = "lugvitc/whats4linux"
-	githubAPI  = "https://api.github.com"
-	userAgent  = "Whats4Linux-Updater"
-	sumsName   = "SHA256SUMS"
-	sigName    = sumsName + ".sig"
-	indexExt   = ".zsync"
-	nightlyTag = "nightly"
+	repo        = "lugvitc/whats4linux"
+	githubAPI   = "https://api.github.com"
+	githubFiles = "https://github.com/" + repo + "/releases/download/"
+	userAgent   = "Whats4Linux-Updater"
+	sumsName    = "SHA256SUMS"
+	sigName     = sumsName + ".sig"
+	indexExt    = ".zsync"
+	nightlyTag  = "nightly"
 
 	// The release workflow titles nightly releases "Nightly Build <version>".
 	nightlyTitle = "Nightly Build "
@@ -119,18 +120,33 @@ type Client struct {
 	// Log receives details the user does not see (nil = none).
 	Log func(format string, args ...any)
 
-	api  string
-	http *http.Client
-	key  []byte        // release signing key (nil = not signed yet)
-	idle time.Duration // longest silence of a server
+	api   string
+	files string // where the files of our releases are
+	http  *http.Client
+	key   []byte        // release signing key (nil = not signed yet)
+	idle  time.Duration // longest silence of a server
+	sum   string        // SHA-256 of the file Download returned last
 }
 
 // NewClient returns the client for this installation.
 func NewClient(target Target, dir string, log func(string, ...any)) *Client {
 	return &Client{
 		Target: target, Dir: dir, Log: log,
-		api: githubAPI, http: &http.Client{}, key: releaseKey(), idle: 30 * time.Second,
+		api: githubAPI, files: githubFiles, http: &http.Client{CheckRedirect: staySecure},
+		key: releaseKey(), idle: 30 * time.Second,
 	}
+}
+
+// staySecure refuses to go from HTTPS to an address anyone on the way can
+// answer for.
+func staySecure(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("updater: too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("updater: redirected to an insecure address")
+	}
+	return nil
 }
 
 func (c *Client) logf(format string, args ...any) {
@@ -173,6 +189,9 @@ func (c *Client) Latest(ctx context.Context, ch Channel) (Release, error) {
 	}
 	file := c.Target.Method.asset()
 	for _, a := range gh.Assets {
+		if !strings.HasPrefix(a.URL, c.files) {
+			continue
+		}
 		switch a.Name {
 		case "":
 		case file:

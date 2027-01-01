@@ -45,6 +45,21 @@ func newGitHub(t *testing.T) *github {
 	return g
 }
 
+func (g *github) asked() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.requests)
+}
+
+// sentBytes returns how much of the AppImage went out, and starts over.
+func (g *github) sentBytes() int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := g.sent
+	g.sent = 0
+	return n
+}
+
 func (g *github) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.requests = append(g.requests, r.URL.Path)
@@ -96,11 +111,10 @@ type counter struct {
 }
 
 func (c *counter) Write(p []byte) (int, error) {
-	n, err := c.ResponseWriter.Write(p)
 	c.g.mu.Lock()
-	c.g.sent += int64(n)
+	c.g.sent += int64(len(p))
 	c.g.mu.Unlock()
-	return n, err
+	return c.ResponseWriter.Write(p)
 }
 
 // release puts data into the release as AppImage, with the files beside it.
@@ -126,7 +140,7 @@ func (g *github) client(t *testing.T, old []byte) *Client {
 	t.Helper()
 	dir := t.TempDir()
 	c := NewClient(Target{}, filepath.Join(dir, "updates"), t.Logf)
-	c.api, c.idle, c.key = g.URL, 5*time.Second, nil
+	c.api, c.files, c.idle, c.key = g.URL, g.URL+"/file/", 5*time.Second, nil
 	if old != nil {
 		c.Target = Target{Method: AppImage, Path: filepath.Join(dir, "W4L.AppImage")}
 		if err := os.WriteFile(c.Target.Path, old, 0o755); err != nil {
@@ -275,29 +289,31 @@ func TestDownloadChangedBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFile(t, path, next)
-	if g.sent > 400<<10 {
-		t.Errorf("downloaded %d of %d bytes", g.sent, len(next))
+	sent := g.sentBytes()
+	if sent > 400<<10 {
+		t.Errorf("downloaded %d of %d bytes", sent, len(next))
 	}
-	if n := len(steps); n == 0 || steps[n-2] != g.sent || steps[n-1] != g.sent {
-		t.Errorf("progress ended at %v, sent %d", steps[max(0, n-2):], g.sent)
+	if n := len(steps); n == 0 || steps[n-2] != sent || steps[n-1] != sent {
+		t.Errorf("progress ended at %v, sent %d", steps[max(0, n-2):], sent)
 	}
 	// github.com is asked once for the address of the file, not per part.
-	if n := len(slices.DeleteFunc(slices.Clone(g.requests), func(r string) bool { return r != "/file/"+appImageName })); n != 1 {
+	if n := len(slices.DeleteFunc(g.asked(), func(r string) bool { return r != "/file/"+appImageName })); n != 1 {
 		t.Errorf("%d redirects", n)
 	}
 
 	// Downloaded already: nothing is fetched again.
-	g.sent = 0
-	if path, _, err = download(t, g, c); err != nil || g.sent != 0 {
-		t.Errorf("again: %v, %d bytes", err, g.sent)
+	path, _, err = download(t, g, c)
+	if sent := g.sentBytes(); err != nil || sent != 0 {
+		t.Errorf("again: %v, %d bytes", err, sent)
 	}
 	wantFile(t, path, next)
 	// Damaged on the disk: it is.
 	if err := os.WriteFile(path, next[:100], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if path, _, err = download(t, g, c); err != nil || g.sent == 0 {
-		t.Errorf("after damage: %v, %d bytes", err, g.sent)
+	path, _, err = download(t, g, c)
+	if sent := g.sentBytes(); err != nil || sent == 0 {
+		t.Errorf("after damage: %v, %d bytes", err, sent)
 	}
 	wantFile(t, path, next)
 }
@@ -360,9 +376,11 @@ func TestDownloadRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sign := func(g *github) {
-		g.files[sigName] = []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, g.files[sumsName])) + "\n")
+	signAs := func(g *github, release string) {
+		text := append([]byte("whats4linux "+release+"\n"), g.files[sumsName]...)
+		g.files[sigName] = []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, text)) + "\n")
 	}
+	sign := func(g *github) { signAs(g, "stable 0.2.0") }
 	for _, c2 := range []struct {
 		name    string
 		prepare func(g *github, c *Client)
@@ -374,6 +392,9 @@ func TestDownloadRefused(t *testing.T) {
 		{"no package", func(g *github, _ *Client) { delete(g.files, appImageName) }, ErrNoPackage},
 		{"empty package", func(g *github, _ *Client) { g.files[appImageName] = nil }, ErrNoPackage},
 		{"signed", func(g *github, c *Client) { c.key = pub; sign(g) }, nil},
+		{"an old release offered as a new one", func(g *github, c *Client) { c.key = pub; signAs(g, "stable 0.1.0") }, ErrSignature},
+		{"a nightly release offered as a stable one", func(g *github, c *Client) { c.key = pub; signAs(g, "nightly 0.2.0") }, ErrSignature},
+		{"files of somebody else", func(_ *github, c *Client) { c.files = "https://github.com/lugvitc/" }, ErrNoPackage},
 		{"key, no signature", func(_ *github, c *Client) { c.key = pub }, ErrSignature},
 		{"signature of other sums", func(g *github, c *Client) {
 			c.key = pub
@@ -522,13 +543,11 @@ func TestDownloadGivesUp(t *testing.T) {
 			g := newGitHub(t)
 			g.release(next)
 			c := g.client(t, old)
-			c.idle = 50 * time.Millisecond
-			n := 0
+			if c2.want == ErrStalled {
+				c.idle = 300 * time.Millisecond
+			}
 			g.file = func(w http.ResponseWriter, r *http.Request, name string) bool {
 				if name == appImageName {
-					g.mu.Lock()
-					n++
-					g.mu.Unlock()
 					c2.answer(w, r)
 				}
 				return name == appImageName
@@ -536,6 +555,12 @@ func TestDownloadGivesUp(t *testing.T) {
 			_, _, err := download(t, g, c)
 			if err == nil || c2.want != nil && !errors.Is(err, c2.want) {
 				t.Errorf("%v", err)
+			}
+			n := 0
+			for _, path := range g.asked() {
+				if path == "/file/"+appImageName {
+					n++
+				}
 			}
 			// A lost connection must not start the big download.
 			if want := map[bool]int{true: maxTries, false: 2}[c2.name != "gone" && c2.name != "wrong part"]; n != want {
@@ -623,5 +648,57 @@ func TestSigningKey(t *testing.T) {
 	// What ships: no key, or a complete one.
 	if k := releaseKey(); k != nil && len(k) != ed25519.PublicKeySize {
 		t.Error("release.pub is damaged")
+	}
+}
+
+// The files of a nightly release are exchanged every night, under the same
+// addresses.
+func TestNightlyReplacedAfterTheCheck(t *testing.T) {
+	old, next := versions()
+	g := newGitHub(t)
+	g.tag, g.title = "nightly", "Nightly Build 2027.01.05.131"
+	g.release(next)
+	c := g.client(t, old)
+	m := NewManager(c, "2027.01.04.130", Nightly)
+	m.Check(t.Context())
+	if s := m.Snapshot(); s.State != Available || s.Release.Version != "2027.01.05.131" {
+		t.Fatalf("%+v", s)
+	}
+	newer := next[:len(next)-100<<10] // smaller, too
+	g.title = "Nightly Build"         // being replaced
+	g.release(newer)
+	m.Download(t.Context())
+	if s := m.Snapshot(); s.State != Available || !errors.Is(s.Err, ErrNoRelease) {
+		t.Fatalf("while the files are replaced: %+v", s)
+	}
+	g.title = "Nightly Build 2027.01.06.132"
+	m.Download(t.Context())
+	if s := m.Snapshot(); s.State != Ready || s.Release.Version != "2027.01.06.132" {
+		t.Fatalf("%+v", s)
+	}
+	wantFile(t, m.file, newer)
+}
+
+func TestStaySecure(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("x")) }))
+	defer plain.Close()
+	var to string
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/end" {
+			w.Write([]byte("x"))
+			return
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	}))
+	defer secure.Close()
+	c := NewClient(Target{}, t.TempDir(), nil)
+	c.http.Transport = secure.Client().Transport
+	for _, c2 := range []struct {
+		name, to, want string
+	}{{"secure", secure.URL + "/end", ""}, {"insecure", plain.URL, "insecure address"}, {"circle", secure.URL + "/again", "too many redirects"}} {
+		to = c2.to
+		if _, err := c.small(t.Context(), secure.URL, 10); (err == nil) != (c2.want == "") || err != nil && !strings.Contains(err.Error(), c2.want) {
+			t.Errorf("%s: %v", c2.name, err)
+		}
 	}
 }

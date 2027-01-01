@@ -30,7 +30,18 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       variant: ${{ steps.version.outputs.variant }}
+      signed: ${{ steps.key.outputs.signed }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: See whether the app expects signed releases
+        id: key
+        run: |
+          set -euo pipefail
+          signed=false
+          if grep -qv -e '^#' -e '^[[:space:]]*$' internal/updater/release.pub; then signed=true; fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
       - name: Validate release version
         id: version
         env:
@@ -115,9 +126,44 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  publish:
+  # Once internal/updater/release.pub has a key, the app refuses releases
+  # without this signature. Only this job can read the private key: the
+  # environment "release" is limited to master (scripts/update-signing-key.sh).
+  sign:
     needs: [prepare, verify]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: SHA256SUMS
+          path: dist
+          skip-decompress: true
+      - name: Sign the checksums
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          channel=stable
+          if [[ "$TAG" == nightly ]]; then channel=nightly; fi
+          scripts/sign-checksums.sh internal/updater/release.pub "$channel" "$VERSION" dist/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/SHA256SUMS.sig
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, verify, sign]
+    if: >-
+      !cancelled() && !inputs.dry_run && needs.verify.result == 'success' &&
+      (needs.sign.result == 'success' || needs.prepare.outputs.signed == 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -127,15 +173,6 @@ jobs:
           path: dist
           merge-multiple: true
           skip-decompress: true
-      - uses: actions/checkout@v6
-        with:
-          path: source
-          persist-credentials: false
-      # The app checks this signature once internal/updater/release.pub has a key.
-      - name: Sign the checksums
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: source/scripts/sign-checksums.sh source/internal/updater/release.pub dist/SHA256SUMS
       - name: Publish all packages
         working-directory: dist
         env:
@@ -160,6 +197,9 @@ jobs:
 
           notes=$(printf '%s\n\nAutomated nightly build of %s. See the README for installation instructions.' "$platforms" "$GITHUB_SHA")
           if gh release view nightly --json assets --jq '.assets[].name' > old-assets; then
+            # The app offers no release without a version: none while the
+            # files are being replaced.
+            gh release edit nightly --title "Nightly Build"
             gh release upload nightly --clobber "${files[@]}"
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
               -f sha="$GITHUB_SHA" -F force=true --silent
@@ -179,7 +219,7 @@ jobs:
     name: Request Fedora COPR build
     needs: [prepare, verify, publish]
     if: >-
-      github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
+      !cancelled() && github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
       needs.publish.result == 'success' && needs.verify.outputs.srpm_sha256 != ''
     runs-on: ubuntu-latest
     permissions: {}
