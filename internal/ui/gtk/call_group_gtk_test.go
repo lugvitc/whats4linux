@@ -757,7 +757,7 @@ func TestGroupCallWithFakeBackend(t *testing.T) {
 		camDo("call", func(u *ui) { groupTestDialog(u).call.Emit("clicked") }),
 		uiStep{"they join", func(u *ui) bool {
 			o := callTestOverlay(u)
-			return groupTestDialog(u) == nil && o.call.State == model.CallStateActive && !strings.Contains(o.people.line.Text(), "Ringing") && pictures(o) == 3 // the others have no camera or declined
+			return groupTestDialog(u) == nil && o.call.State == model.CallStateActive && !strings.Contains(o.people.line.Text(), "Ringing") && pictures(o) == 4 // ours among them; the others have no camera or declined
 		}},
 		camDo("leave", func(u *ui) {
 			o := callTestOverlay(u)

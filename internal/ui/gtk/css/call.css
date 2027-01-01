@@ -38,6 +38,12 @@
   border-radius: 12px;
 }
 
+/* Ours, over a corner of it. */
+.call-own-picture {
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
 .call-video-hint {
   font-size: 12px;
   color: @secondary;

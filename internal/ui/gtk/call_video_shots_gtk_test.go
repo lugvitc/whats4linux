@@ -31,6 +31,11 @@ type callSheetBackend struct {
 
 func (b callSheetBackend) CallVideo() (model.VideoFrame, uint64) { return *b.frame, *b.seq }
 
+// CallOwnVideo always has a picture: the call says whether our camera is on.
+func (b callSheetBackend) CallOwnVideo() (model.VideoFrame, uint64) {
+	return callSheetFrame(640, 480), 1
+}
+
 // callSheetFrame is a w×h picture with a frame line, a circle in the
 // middle (an ellipse means it was stretched) and a mark at the top.
 func callSheetFrame(w, h int) model.VideoFrame {

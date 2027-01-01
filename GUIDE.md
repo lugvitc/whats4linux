@@ -350,6 +350,10 @@ and your camera stays off until you turn it on. While it is on, the card says
 **Your camera is on**, also above Settings and other full pages.
 **Turn camera off** or hanging up releases the camera.
 
+You see what your camera shows in a corner of the other person's picture, or
+as a tile of your own in a group call. It is mirrored for you only: the others
+see you the right way round.
+
 The list under the card's arrow also has your cameras if there is more than
 one. **Open in window** shows the pictures of a video call in a window of their
 own, which can fill the screen.

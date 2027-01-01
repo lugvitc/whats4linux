@@ -23,6 +23,9 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 	if f, seq := b.CallPersonVideo("x"); seq != 0 || f.Data != nil {
 		t.Fatal("a picture without a session")
 	}
+	if f, seq := b.CallOwnVideo(); seq != 0 || f.Data != nil {
+		t.Fatalf("own frame %d without a call", seq)
+	}
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video without session: %+v %d", f, seq)
 	}
@@ -41,6 +44,9 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 		if err := b.SetCallCamera("", on); !errors.Is(err, model.ErrNotAllowed) {
 			t.Fatalf("camera %v without call: %v", on, err)
 		}
+	}
+	if f, seq := b.CallOwnVideo(); seq != 0 || f.Data != nil {
+		t.Fatalf("own frame %d without a call", seq)
 	}
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video with no call: %+v %d", f, seq)

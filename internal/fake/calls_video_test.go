@@ -110,3 +110,60 @@ func TestFakeVoiceCallHasNoVideoFrame(t *testing.T) {
 	}
 	_ = b.HangUp("")
 }
+
+// Our own picture is there exactly while our camera is on, and it is not the
+// other side's.
+func TestFakeOwnVideo(t *testing.T) {
+	b := newTB(t, Options{Scenario: "m6", StatusStep: 5 * time.Millisecond})
+	own := func(want bool) (model.VideoFrame, uint64) {
+		t.Helper()
+		f, seq := b.CallOwnVideo()
+		if (seq != 0) != want || want && len(f.Data) != f.Width*f.Height*4 || !want && f.Data != nil {
+			t.Fatalf("own picture %d (%dx%d), want one: %v", seq, f.Width, f.Height, want)
+		}
+		return f, seq
+	}
+	own(false)
+	if err := b.PlaceVideoCall(t.Context(), M6CallPeerID); err != nil {
+		t.Fatal(err)
+	}
+	own(false)
+	callUntil(t, b, func(c model.Call) bool { return c.CameraOn })
+	f, first := own(true)
+	if _, again := own(true); again != first {
+		t.Fatalf("picture %d became %d", first, again)
+	}
+	if theirs, _ := b.CallVideo(); theirs.Data[0] == f.Data[0] && theirs.Data[2] == f.Data[2] {
+		t.Fatal("both cameras show the same")
+	}
+	// Left and right differ, so that a mirror can be told.
+	if left, right := f.Data[:3], f.Data[(f.Width-1)*4:][:3]; left[0] == right[0] {
+		t.Fatalf("left %v, right %v", left, right)
+	}
+
+	if err := b.SetCallCameraDevice("fake-camera-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, other := own(true); other <= first {
+		t.Fatalf("picture %d after %d of another camera", other, first)
+	}
+
+	if err := b.SetCallCamera("", false); err != nil {
+		t.Fatal(err)
+	}
+	own(false)
+	if err := b.SetCallCamera("", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, later := own(true); later <= first {
+		t.Fatalf("picture %d after %d", later, first)
+	}
+	if err := b.SetCallScreen("", true); err != nil {
+		t.Fatal(err)
+	}
+	own(false)
+	if err := b.HangUp(""); err != nil {
+		t.Fatal(err)
+	}
+	own(false)
+}

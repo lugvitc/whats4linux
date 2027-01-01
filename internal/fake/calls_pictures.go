@@ -14,6 +14,7 @@ import (
 var (
 	_ model.CameraService       = (*Backend)(nil)
 	_ model.CallPicturesService = (*Backend)(nil)
+	_ model.CallOwnVideoService = (*Backend)(nil)
 )
 
 // cameraChoice is which of our cameras calls use (guarded by the Backend's
@@ -22,6 +23,39 @@ type cameraChoice struct {
 	list    []model.Camera
 	changed bool // list was set by SimulateCameras
 	id      string
+}
+
+// ownPicture is what our camera shows (guarded by the Backend's mu).
+type ownPicture struct {
+	on     bool
+	camera string
+	frame  model.VideoFrame
+	seq    uint64
+}
+
+// CallOwnVideo returns a still picture of our own camera while that is on. A
+// white field in it is on the left, for the others; a mirror has it on the right.
+func (b *Backend) CallOwnVideo() (model.VideoFrame, uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.call.State != model.CallStateActive || !b.call.CameraOn {
+		b.own.on = false
+		return model.VideoFrame{}, 0
+	}
+	if !b.own.on || b.own.camera != b.cameras.id {
+		f := fakeVideoFrame(fakeVideoW, fakeVideoH, 0)
+		for y := range f.Height {
+			for x := range f.Width {
+				p := f.Data[(y*f.Width+x)*4:]
+				p[0], p[1], p[2] = 200-p[0]/2, 110, p[1]/2
+				if x < f.Width/4 && y < f.Height/4 {
+					p[0], p[1], p[2] = 255, 255, 255
+				}
+			}
+		}
+		b.own = ownPicture{on: true, camera: b.cameras.id, frame: f, seq: b.own.seq + 1}
+	}
+	return b.own.frame, b.own.seq
 }
 
 // camerasLocked lists our cameras. Caller holds b.mu.

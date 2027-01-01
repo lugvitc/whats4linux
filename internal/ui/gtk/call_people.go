@@ -99,20 +99,24 @@ func (p *callPeople) show(c model.Call) {
 	p.root.SetVisible(true)
 	p.fill()
 	var ids []string
+	us := callSelf(p.h, c)
 	if callHasVideo(c) && callGroupService(p.h) != nil && !callInWindow(p.h, c) {
 		prev := make([]string, len(p.tiles))
 		for i, t := range p.tiles {
 			prev[i] = t.id
 		}
 		ids = callTileIDs(prev, c.Group)
+		if us != nil {
+			ids = callIDsWithSelf(prev, ids)
+		}
 	}
-	p.showTiles(ids)
+	p.showTiles(ids, append(us, c.Group.People...))
 }
 
 func (p *callPeople) hide() {
 	p.group = nil
 	p.setOpen(false)
-	p.showTiles(nil)
+	p.showTiles(nil, nil)
 	p.root.SetVisible(false)
 }
 
@@ -165,8 +169,8 @@ func (p *callPeople) fill() {
 	p.markSpeaking(p.speaking)
 }
 
-// showTiles has a tile for each of ids, in this order.
-func (p *callPeople) showTiles(ids []string) {
+// showTiles has a tile for each of ids, who are among people, in this order.
+func (p *callPeople) showTiles(ids []string, people []model.CallPerson) {
 	keep := p.tiles[:0:0]
 	for _, t := range p.tiles {
 		if slices.Contains(ids, t.id) {
@@ -179,7 +183,7 @@ func (p *callPeople) showTiles(ids []string) {
 	}
 	p.tiles = keep
 	for i, id := range ids {
-		person := p.group.People[slices.IndexFunc(p.group.People, func(c model.CallPerson) bool { return c.ID == id })]
+		person := people[slices.IndexFunc(people, func(c model.CallPerson) bool { return c.ID == id })]
 		if i == len(p.tiles) { // those that stay come first (callTileIDs)
 			t := newCallTile(p.h, id, callTileAvatar)
 			p.tiles = append(p.tiles, t)
@@ -192,16 +196,26 @@ func (p *callPeople) showTiles(ids []string) {
 }
 
 // poll shows the newest pictures.
-func (p *callPeople) poll(gs model.CallGroupService) {
+func (p *callPeople) poll() {
 	for _, t := range p.tiles {
-		f, seq := gs.CallPersonVideo(t.id)
+		f, seq := callPicture(p.h, t.id)
+		if seq == 0 && t.id == callSelfID {
+			t.clear()
+		}
 		if seq == 0 || seq == t.seq || !callFrameValid(f) || t.broken {
 			continue
 		}
 		t.seq = seq
-		showTileFrame(t.root, t.pic, f)
+		showTileFrame(t.root, t.pic, f, t.id == callSelfID)
 		t.pic.SetVisible(true)
 	}
+}
+
+// clear takes the picture down: the last one must not stand there like a live
+// one.
+func (t *callTile) clear() {
+	t.pic.SetVisible(false)
+	t.pic.SetPaintable(nil)
 }
 
 // callTile is the picture of one person, their avatar until there is one, and
@@ -237,6 +251,9 @@ func newCallTile(h *Host, id string, avatar int) *callTile {
 	t.name.SetVAlign(gtk.AlignEnd)
 	t.root.AddOverlay(t.name)
 	t.voice = newTileVoice(t.root)
+	if id == callSelfID {
+		limitCallTile(t.root)
+	}
 	return t
 }
 
@@ -246,14 +263,17 @@ func (t *callTile) bind(p model.CallPerson) {
 		t.avatar.Update(p.JID, name)
 		t.name.SetText(name)
 		t.name.SetEllipsize(callNameCut(p))
-		setAccessibleLabel(t.pic, i18n.Tf("Video of %s", name))
+		label := i18n.T("Your video")
+		if p.ID != callSelfID {
+			label = i18n.Tf("Video of %s", name)
+		}
+		setAccessibleLabel(t.pic, label)
 	}
 	t.voice.bind(p)
 	t.broken = p.VideoError
 	tip := ""
 	if t.broken {
-		t.pic.SetVisible(false) // the last picture must not stand there like a live one
-		t.pic.SetPaintable(nil)
+		t.clear()
 		tip = callPersonState(p)
 	}
 	t.root.SetTooltipText(tip)

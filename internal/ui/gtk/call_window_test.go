@@ -94,6 +94,29 @@ func TestCallWindowPeople(t *testing.T) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
+	// We always have a place while our camera is on, at the end when we are new.
+	for _, tc := range []struct {
+		name string
+		prev []string
+		call model.Call
+		want string
+	}{
+		{"only us", nil, group("a?"), "* 0"},
+		{"all new", nil, group("a-", "b"), "ba* 0"},
+		{"the others were there", []string{"b", "a"}, group("a-", "b"), "ba* 0"},
+		{"we were there", []string{"b", callSelfID}, group("a", "b", "c"), "b*ac 0"},
+		{"nine with us", nil, group("a", "b", "c", "d", "e", "f", "g", "h", "i", "j-"), "abcdefgh* 1"},
+		{"the ninth gives way", strings.Split("abcdefghi", ""), group("a", "b", "c", "d", "e", "f", "g", "h", "i"), "abcdefgh* 1"},
+	} {
+		people, more := callWindowPeople(tc.prev, tc.call, "Group", model.CallPerson{ID: callSelfID, State: model.CallPersonJoined, Video: true})
+		ids := ""
+		for _, p := range people {
+			ids += strings.Replace(p.ID, callSelfID, "*", 1)
+		}
+		if got := fmt.Sprint(ids, " ", more); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
 	two := func(c model.Call) model.CallPerson {
 		people, more := callWindowPeople([]string{"x"}, c, "Ana")
 		if len(people) != 1 || more != 0 {

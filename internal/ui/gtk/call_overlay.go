@@ -44,6 +44,7 @@ type callOverlay struct {
 	videoBox   *gtk.Box
 	videoPic   *gtk.Picture
 	videoHint  *gtk.Label
+	own        *callOwn // over videoBox
 	avatar     *Avatar
 	name       *gtk.Label
 	status     *gtk.Label
@@ -117,9 +118,15 @@ func (o *callOverlay) build() {
 	o.videoHint.SetWrap(true)
 	o.videoHint.SetVisible(false)
 	o.videoBox = newCallVideoBox(o.videoPic, o.videoHint)
-	o.videoBox.AddCSSClass("call-video")
-	o.videoBox.SetVisible(false)
-	o.root.Append(o.videoBox)
+	o.own = newCallOwn(o.h, o.videoBox, callOwnHeight, func() gtk.Widgetter {
+		if !o.videoPic.Visible() {
+			return nil
+		}
+		return o.videoPic
+	})
+	o.own.root.AddCSSClass("call-video")
+	o.showVideoBox(false)
+	o.root.Append(o.own.root)
 
 	o.people = newCallPeople(o.h)
 	o.people.opened = func() { o.setDevicesOpen(false) } // a small window has room for one list
@@ -482,14 +489,18 @@ func (o *callOverlay) stopTimer() {
 func (o *callOverlay) updateVideoView(c model.Call) {
 	o.people.show(c)
 	if !callHasVideo(c) || callVideoService(o.h) == nil || c.Group != nil || callInWindow(o.h, c) {
-		o.videoBox.SetVisible(false)
+		o.showVideoBox(false)
 		o.updateVideoTimer() // a group call has pictures of its own
 		o.stopVideoWait()
 		o.dropFrame()
+		o.own.poll(false)
 		if o.videoTick != nil {
 			o.pollVideo()
 		}
 		return
+	}
+	if !callShowsOwn(o.h, c) {
+		o.own.poll(false)
 	}
 	if !c.VideoActive || c.VideoError {
 		o.dropFrame() // the last picture must not stand there like a live one
@@ -531,7 +542,20 @@ func (o *callOverlay) updateVideoHint() {
 	o.videoHint.SetText(hint)
 	o.videoHint.SetVisible(hint != "" && !o.open) // a low window needs its height for the device lists
 	o.videoPic.SetVisible(o.hasFrame)
-	o.videoBox.SetVisible(o.hasFrame || o.videoHint.Visible())
+	room, beside := 0, 0
+	if o.own.pic.Visible() {
+		room = scaleSize(callOwnHeight, uiScalePercent)
+		beside = o.own.w*room/o.own.h + 8
+	}
+	setCallVideoOwn(o.videoBox, room)
+	o.videoHint.SetMarginEnd(beside) // not under it
+	o.showVideoBox(o.hasFrame || o.videoHint.Visible() || room > 0)
+}
+
+// showVideoBox shows or hides the area of the pictures, with the room around it.
+func (o *callOverlay) showVideoBox(on bool) {
+	o.videoBox.SetVisible(on)
+	o.own.root.SetVisible(on)
 }
 
 func (o *callOverlay) stopVideoWait() {
@@ -541,11 +565,11 @@ func (o *callOverlay) stopVideoWait() {
 	o.late, o.tooLate = nil, false
 }
 
-// videoWanted reports whether inbound video should be polled now: the
-// other camera is on, and the card can be seen.
+// videoWanted reports whether pictures should be polled now: a camera is on,
+// and the card can be seen.
 func (o *callOverlay) videoWanted() bool {
 	c := o.call
-	return callVideoService(o.h) != nil && callHasVideo(c) && c.VideoActive && o.root.Mapped() && !callInWindow(o.h, c) &&
+	return callVideoService(o.h) != nil && callHasVideo(c) && (c.VideoActive || callShowsOwn(o.h, c)) && o.root.Mapped() && !callInWindow(o.h, c) &&
 		!pageCovers(o.h, o.root) && !windowSuspended(o.h)
 }
 
@@ -567,20 +591,24 @@ func (o *callOverlay) stopVideoTimer() {
 	}
 }
 
-// pollVideo fetches the backend's newest decoded frame and shows it.
+// pollVideo fetches the backend's newest pictures and shows them.
 func (o *callOverlay) pollVideo() {
 	if o.call.ID == "" {
 		return
 	}
 	if o.call.Group != nil {
-		if gs := callGroupService(o.h); gs != nil {
-			o.people.poll(gs)
-		}
+		o.people.poll()
 		return
 	}
 	vs := callVideoService(o.h)
 	if vs == nil {
 		return
+	}
+	if o.own.poll(callShowsOwn(o.h, o.call)) {
+		o.updateVideoHint()
+	}
+	if !o.call.VideoActive {
+		return // the last picture of their camera stays away
 	}
 	f, seq := vs.CallVideo()
 	if seq == 0 || seq == o.frameSeq || !callFrameValid(f) {
@@ -608,10 +636,11 @@ func (o *callOverlay) resetVideo() {
 	o.stopVideoTimer()
 	o.stopVideoWait()
 	o.dropFrame()
+	o.own.poll(false)
 	o.frameSeq = 0
 	o.videoHint.SetVisible(false)
 	o.videoHint.SetText("")
-	o.videoBox.SetVisible(false)
+	o.showVideoBox(false)
 }
 
 // reset closes the device lists and forgets them (logout).

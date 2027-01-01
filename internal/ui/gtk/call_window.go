@@ -102,6 +102,7 @@ type callWindow struct {
 	more   *gtk.Label // "+3"
 	status *gtk.Label
 	own    *gtk.Label // what we do
+	us     *callOwn   // our picture in a call between two; in a group it is a tile
 	mute   *callToggle
 	camera *callToggle
 	hangUp *gtk.Button
@@ -190,9 +191,15 @@ func (w *callWindow) build() gtk.Widgetter {
 		buttons.Append(b)
 	}
 
+	w.us = newCallOwn(w.h, pictures, callWindowOwnHeight, func() gtk.Widgetter {
+		if len(w.tiles) == 0 {
+			return nil
+		}
+		return w.tiles[0].root // without the name under it
+	})
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("call-window-content")
-	for _, c := range []gtk.Widgetter{pictures, w.status, w.own, buttons} {
+	for _, c := range []gtk.Widgetter{w.us.root, w.status, w.own, buttons} {
 		root.Append(c)
 	}
 	keys := gtk.NewEventControllerKey()
@@ -233,6 +240,7 @@ func (w *callWindow) close() {
 		w.surface.obj.HandlerDisconnect(w.surface.h)
 	}
 	w.showPeople(nil)
+	w.us.poll(false)
 	releaseGoHandlers(w.win)
 	w.win.Destroy()
 }
@@ -248,7 +256,7 @@ func (w *callWindow) apply(c model.Call) {
 	for i, t := range w.tiles {
 		shown[i] = t.id
 	}
-	people, more := callWindowPeople(shown, c, name)
+	people, more := callWindowPeople(shown, c, name, callSelf(w.h, c)...)
 	w.showPeople(people)
 	w.more.SetText(fmt.Sprintf("+%d", more))
 	tip := fmt.Sprintf(i18n.N("%d more person has their camera on", "%d more people have their camera on", more), more)
@@ -256,8 +264,14 @@ func (w *callWindow) apply(c model.Call) {
 	setAccessibleLabel(w.more, tip)
 	w.more.SetVisible(more > 0)
 	w.showControls(c)
+	if !w.showsOwn() {
+		w.us.poll(false)
+	}
 	w.run()
 }
+
+// showsOwn reports whether our picture is in the corner.
+func (w *callWindow) showsOwn() bool { return w.call.Group == nil && callShowsOwn(w.h, w.call) }
 
 // showControls keeps the buttons as the card's, and says what they stand for.
 func (w *callWindow) showControls(c model.Call) {
@@ -326,7 +340,7 @@ func (w *callWindow) run() {
 	}
 	keep(&w.tick, seen && w.active(), time.Second, w.showStatus)
 	live := slices.ContainsFunc(w.tiles, func(t *callWindowTile) bool { return t.live })
-	keep(&w.videoTick, seen && live, callVideoPoll, w.poll)
+	keep(&w.videoTick, seen && (live || w.showsOwn()), callVideoPoll, w.poll)
 	if o := w.ctl.overlay; o != nil {
 		o.voices.update()
 	}
@@ -343,11 +357,18 @@ func (w *callWindow) markSpeaking(ids []string) {
 // poll shows the newest pictures.
 func (w *callWindow) poll() {
 	now := callNow()
+	w.us.poll(w.showsOwn())
 	for _, t := range w.tiles {
 		if !t.live {
 			continue
 		}
-		if f, seq := w.frame(t.id); seq != 0 && seq != t.seq && callFrameValid(f) {
+		f, seq := w.frame(t.id)
+		if seq == 0 && t.id == callSelfID && t.pic.Visible() { // another camera opens
+			t.since = now
+			t.clear()
+			t.label()
+		}
+		if seq != 0 && seq != t.seq && callFrameValid(f) {
 			t.seq = seq
 			t.show(f)
 		} else if t.late = !t.pic.Visible() && now.Sub(t.since) >= callVideoLate; t.late {
@@ -360,16 +381,14 @@ func (w *callWindow) frame(id string) (model.VideoFrame, uint64) {
 	if w.call.Group == nil {
 		return callVideoService(w.h).CallVideo()
 	}
-	if gs := callGroupService(w.h); gs != nil {
-		return gs.CallPersonVideo(id)
-	}
-	return model.VideoFrame{}, 0
+	return callPicture(w.h, id)
 }
 
 // callWindowPeople is who the window shows, callGridMax at most, and how many
 // more have their camera on. Those shown before (prev) stay where they are; who
-// has a picture goes before who has none. name is the call's.
-func callWindowPeople(prev []string, c model.Call, name string) ([]model.CallPerson, int) {
+// has a picture goes before who has none. name is the call's. us is who of a group
+// always has a place: we, while our camera is on.
+func callWindowPeople(prev []string, c model.Call, name string, us ...model.CallPerson) ([]model.CallPerson, int) {
 	if c.Group == nil {
 		jid := cmp.Or(c.PeerJID, c.ChatJID)
 		return []model.CallPerson{{ID: jid, JID: jid, Name: name, State: model.CallPersonJoined, Muted: c.PeerMuted,
@@ -381,8 +400,12 @@ func callWindowPeople(prev []string, c model.Call, name string) ([]model.CallPer
 			in = append(in, p)
 		}
 	}
+	in = append(in, us...)
 	place := func(p model.CallPerson) int { return slices.Index(prev, p.ID) }
 	rank := func(p model.CallPerson) int {
+		if p.ID == callSelfID {
+			return -1
+		}
 		r := 0
 		if !callPersonLive(p) {
 			r = 2
@@ -405,8 +428,13 @@ func callWindowPeople(prev []string, c model.Call, name string) ([]model.CallPer
 	}
 	slices.SortStableFunc(shown, func(a, b model.CallPerson) int { // the old ones in their order, then the new
 		i, j := place(a), place(b)
-		if i >= 0 && j >= 0 {
+		switch {
+		case i >= 0 && j >= 0:
 			return cmp.Compare(i, j)
+		case i == j && b.ID == callSelfID: // we are the last of the new ones
+			return -1
+		case i == j && a.ID == callSelfID:
+			return 1
 		}
 		return cmp.Compare(j, i)
 	})
@@ -486,8 +514,7 @@ func (t *callWindowTile) bind(p model.CallPerson) {
 		// The last picture must not stand there like a live one, nor come back
 		// (its number is kept).
 		t.late = false
-		t.pic.SetVisible(false)
-		t.pic.SetPaintable(nil)
+		t.clear()
 		setCallGridShape(t.root, 0, 0)
 	}
 	t.live = live
@@ -497,7 +524,7 @@ func (t *callWindowTile) bind(p model.CallPerson) {
 // show shows frame f (valid).
 func (t *callWindowTile) show(f model.VideoFrame) {
 	setCallGridShape(t.root, f.Width, f.Height)
-	showTileFrame(t.root, t.pic, f)
+	showTileFrame(t.root, t.pic, f, t.id == callSelfID)
 	if !t.pic.Visible() {
 		t.pic.SetVisible(true)
 		t.late = false
@@ -511,6 +538,8 @@ func (t *callWindowTile) label() {
 	note := ""
 	switch {
 	case t.pic.Visible():
+	case t.late && t.id == callSelfID:
+		note = i18n.T("Can't show your video")
 	case t.person.VideoError || t.late:
 		note = i18n.T("Can't show their video")
 	case t.live:

@@ -98,7 +98,7 @@ person or [a group](GUIDE.md#group-calls), or start a group's
 [voice chat](GUIDE.md#voice-chats). Add people to a running call, share your
 [screen](GUIDE.md#sharing-your-screen), or send a [link](GUIDE.md#call-links)
 to join. Mute yourself and pick the microphone, speaker and camera during the
-call. Your camera is on only when you ask for it.
+call. Your camera is on only when you ask for it, and you see what it shows.
 
 <a href=".github/screenshots/calls.png">
   <img src=".github/screenshots/calls.png" width="100%" alt="The Calls tab with a favourite contact, recent and missed calls, and options to start a call or dial a number">

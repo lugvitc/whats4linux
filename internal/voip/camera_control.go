@@ -231,6 +231,8 @@ func (m *Manager) filmFor(run *cameraRun) error {
 	defer cancel(nil)
 	starting := time.AfterFunc(cameraStartTimeout, func() { cancel(errNoPicture) })
 	defer starting.Stop()
+	showOwn, done := m.showOwn(run)
+	defer done() // after the camera was closed
 	cam, err := m.openVideo(ctx, run)
 	if err != nil {
 		return err
@@ -262,6 +264,7 @@ func (m *Manager) filmFor(run *cameraRun) error {
 				logged = true
 				log.Printf("voip: send %s video: %v", run.what(), err)
 			}
+			showOwn(au)
 		}
 	}
 }

@@ -367,7 +367,7 @@ func callVideoPixels(f model.VideoFrame, n int) (image.Image, error) {
 		return nil, errBadFrame
 	}
 	pic := gtk.NewPicture()
-	setCallTexture(pic, f, n)
+	setCallTexture(pic, f, n, false)
 	return png.Decode(bytes.NewReader(gdk.BaseTexture(pic.Paintable().Cast().(gdk.Texturer)).SaveToPNGBytes().Data()))
 }
 

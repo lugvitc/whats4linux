@@ -188,6 +188,7 @@ type Manager struct {
 	cameraFailed bool
 	cameraChosen bool          // SetCamera was used in this call
 	cameraLast   chan struct{} // released of the latest run, of any call
+	own          ownPicture    // what the camera shows (own_video.go)
 	wireMu       sync.Mutex    // orders what the other side is told about our video
 	changed      chan struct{} // see await
 

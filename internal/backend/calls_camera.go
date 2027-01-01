@@ -14,6 +14,7 @@ import (
 var (
 	_ model.CameraService       = (*Backend)(nil)
 	_ model.CallPicturesService = (*Backend)(nil)
+	_ model.CallOwnVideoService = (*Backend)(nil)
 )
 
 // keyCallCamera is the app_settings.json key of the chosen camera.
@@ -50,6 +51,13 @@ func (b *Backend) ListCameras(ctx context.Context) ([]model.Camera, error) {
 func (b *Backend) CallCamera() string {
 	id, _ := settings.Snapshot()[keyCallCamera].(string)
 	return id
+}
+
+// CallOwnVideo returns the newest picture of our own camera and its number, 0
+// while there is none. Only reads memory.
+func (b *Backend) CallOwnVideo() (model.VideoFrame, uint64) {
+	f, seq := b.vp().OwnFrame() // takes nil
+	return model.VideoFrame{Data: f.Data, Width: f.Width, Height: f.Height}, seq
 }
 
 // SetCallCameraDevice chooses the camera (an ID from ListCameras, or "" for

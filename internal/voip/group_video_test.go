@@ -19,6 +19,7 @@ type groupTestDecoders struct {
 	mu   sync.Mutex
 	list []*fakeVideoDecoder
 	err  error
+	errs int // how often err was returned
 }
 
 func (d *groupTestDecoders) at(i int) *fakeVideoDecoder {
@@ -48,6 +49,7 @@ func groupTestDecoder(t *testing.T) *groupTestDecoders {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		if d.err != nil {
+			d.errs++
 			return nil, d.err
 		}
 		x := &fakeVideoDecoder{onPicture: f}

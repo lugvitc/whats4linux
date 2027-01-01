@@ -88,6 +88,15 @@ type CameraService interface {
 	SetCallCameraDevice(id string) error
 }
 
+// CallOwnVideoService shows the user what their own camera films in a call.
+type CallOwnVideoService interface {
+	// CallOwnVideo returns the newest picture of our camera, not mirrored, and
+	// its number, 0 while there is none (the camera is off or opening, or the
+	// screen is shared). Only reads memory, so it may be called on the GTK main
+	// thread.
+	CallOwnVideo() (VideoFrame, uint64)
+}
+
 // ErrCallLinkInvalid: that is no call link, or WhatsApp does not know it (any
 // more).
 var ErrCallLinkInvalid = errors.New("not a valid call link")
