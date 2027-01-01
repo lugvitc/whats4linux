@@ -271,7 +271,8 @@ func galleryLinkTitle(m model.Message, link string) string {
 // galleryLinkBody is the message text under a link row ("" when it is
 // just the link).
 func galleryLinkBody(m model.Message, link string) string {
-	t := strings.TrimSpace(validText(m.Text))
+	text, _ := view.CaptionRichWithNames(m, nil)
+	t := strings.TrimSpace(validText(text))
 	if t == link {
 		return ""
 	}
