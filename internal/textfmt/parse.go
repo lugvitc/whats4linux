@@ -28,6 +28,7 @@ const (
 	NumberedItem
 	URL
 	Mention
+	GroupName // over the Mention of a group: the name its sender gave it
 )
 
 // Entity is a formatted range of the plain text.
@@ -35,7 +36,7 @@ type Entity struct {
 	Type   EntityType
 	Offset int    // UTF-8 byte offset into the text
 	Length int    // UTF-8 byte length
-	Data   string // URL: normalized URL; Mention: full JID (empty for @all); otherwise empty
+	Data   string // URL: normalized URL; Mention: full JID (empty for @all); GroupName: the name; otherwise empty
 }
 
 const preFence = "```"

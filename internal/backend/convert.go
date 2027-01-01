@@ -487,6 +487,7 @@ func fillContent(c *converted, msg *waE2E.Message, canon func(types.JID) types.J
 	if markup != "" {
 		m.Text, m.Entities = textfmt.ParseWithAll(markup, ci.GetMentionedJID(), ci.GetNonJIDMentions()&mentionEveryoneFlag != 0)
 		canonMentions(m.Entities, canon)
+		m.Entities = nameGroups(m.Entities, ci.GetGroupMentions())
 	}
 	applyContext(m, ci, canon)
 }

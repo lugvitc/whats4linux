@@ -454,7 +454,8 @@ const maxMentionName = 256
 type mentionRepl struct{ a, b, n, at int }
 
 // RichTextWithNames is RichText with each mention shown as "@Name" when name
-// knows its JID, else as "@<number>" (the JID's user part). Entities after or
+// knows its JID, a group else as its GroupName entity says, and anything
+// else as "@<number>" (the JID's user part). Entities after or
 // around a mention move with the new text; an entity boundary inside a
 // replaced mention snaps to its edge. A nil name leaves user mentions as
 // sent, but group mentions still drop their "@g.us" suffix.
@@ -466,9 +467,13 @@ func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string,
 func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []model.Entity, []mentionRepl) {
 	ents = groupMentions(text, validEntities(text, ents))
 	var mentions []model.Entity
+	sent := map[int]string{} // group names that came with the message, by offset
 	for _, e := range ents {
-		if e.Type == textfmt.Mention && e.Data != "" {
+		switch {
+		case e.Type == textfmt.Mention && e.Data != "":
 			mentions = append(mentions, e)
+		case e.Type == textfmt.GroupName:
+			sent[e.Offset] = e.Data
 		}
 	}
 	if len(mentions) == 0 {
@@ -487,7 +492,7 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 		if name == nil && !MentionGroup(m.Data) {
 			continue // nil names keep user mentions as sent
 		}
-		shown := mentionShown(m.Data, name)
+		shown := mentionShown(m.Data, orSentName(name, sent[m.Offset]))
 		if shown == "" {
 			continue
 		}
@@ -586,6 +591,22 @@ func isolateName(n string) string {
 		return "\u2068" + n + "\u2069"
 	}
 	return n
+}
+
+// orSentName is name, and for a group that it doesn't know the name that
+// came with the message.
+func orSentName(name NameFunc, sent string) NameFunc {
+	if sent == "" {
+		return name
+	}
+	return func(jid string) (string, bool) {
+		if name != nil {
+			if n, ok := name(jid); ok {
+				return n, true
+			}
+		}
+		return sent, true
+	}
 }
 
 // mentionShown is the shown text of a mention of jid: "@Name" or "@<user>".

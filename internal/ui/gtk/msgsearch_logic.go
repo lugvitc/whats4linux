@@ -85,8 +85,8 @@ func searchNames(ctx context.Context, known map[string]string, cn model.ContactN
 		}
 		n, ok := asked[jid]
 		if !ok && cn != nil {
-			if got, err := cn.ContactName(ctx, jid); err == nil && isRealName(got) {
-				n = strings.TrimSpace(got)
+			if got, err := cn.ContactName(ctx, jid); err == nil {
+				n = lookedUpName(jid, got)
 			}
 			asked[jid] = n
 		}
