@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -259,5 +260,46 @@ func TestResolve(t *testing.T) {
 	}
 	if DefaultTag != "en" {
 		t.Fatalf("DefaultTag = %q", DefaultTag)
+	}
+}
+
+func TestMatch(t *testing.T) {
+	reset(t)
+	for _, tag := range []string{"de", "de-AT", "no", "pt-BR", "sr-Latn", "zh-Hans", "zh-Hant"} {
+		Register(tag, tag, nil)
+	}
+	for _, c := range []struct {
+		locales string // as GLib lists them, best first
+		want    string
+	}{
+		{"de_DE.UTF-8 de_DE de.UTF-8 de C", "de"},
+		{"de_AT.UTF-8 de_AT de C", "de-AT"},
+		{"de_CH@euro de C", "de"},
+		{"DE", "de"},
+		{"de-at", "de-AT"},
+		{"pt_BR.UTF-8 pt_BR pt C", "pt-BR"},
+		{"pt_PT.UTF-8 pt_PT pt C", "pt-BR"}, // the nearest there is
+		{"nb_NO.UTF-8 nb_NO nb C", "no"},
+		{"zh_TW.UTF-8 zh_TW zh C", "zh-Hant"},
+		{"zh_HK zh C", "zh-Hant"},
+		{"zh_CN.UTF-8 zh_CN zh C", "zh-Hans"},
+		{"nl_NL nl C", "en"}, // related to German, but another language
+		{"en_GB.UTF-8 en_GB en C", "en"},
+		{"fr_FR fr de C", "de"}, // LANGUAGE=fr_FR:de
+		{"en_US en de C", "en"}, // English before German
+		{"fr_FR.UTF-8 fr_FR fr C", "en"},
+		{"dev_XX d", "en"}, // only whole language codes count
+		{"C", "en"},
+		{"POSIX", "en"},
+		{"C.UTF-8 C", "en"},
+		{"", "en"},
+		{". @ _ -", "en"},
+	} {
+		if got := Match(strings.Split(c.locales, " ")); got != c.want {
+			t.Errorf("Match(%s) = %q, want %q", c.locales, got, c.want)
+		}
+	}
+	if got := Match(nil); got != DefaultTag {
+		t.Errorf("Match(nil) = %q", got)
 	}
 }

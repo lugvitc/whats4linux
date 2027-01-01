@@ -553,8 +553,7 @@ func TestSettingsDropdowns(t *testing.T) {
 				failf("%d dropdowns", len(dds))
 				return true
 			}
-			langs := i18n.Languages()
-			idx := slices.IndexFunc(langs, func(l i18n.Language) bool { return l.Tag == "x-settest" })
+			idx := languageIndex(languageOptions(), "x-settest")
 			if dds[0].Selected() != 0 {
 				failf("language shows %d", dds[0].Selected())
 			}

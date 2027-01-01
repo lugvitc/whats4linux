@@ -29,8 +29,9 @@ package i18n
 //   - Tf keys keep their verbs: the translation must use the same verbs
 //     ("%d of %d" → "%d de %d"). To change their order, number them
 //     ("%d of %s" → "%[2]s: %[1]d").
-//   - The language is chosen at startup (Settings → General → Language
-//     takes effect after a restart).
+//   - The language is chosen at startup: the one the user picked in
+//     Settings → General → Language, or else the system's (Match). A change
+//     takes effect after a restart.
 //
 // catalog_lint_test.go checks the source and the catalogs: T, Tf and N
 // must get a literal (or msgid constant) as msgid, so every text can be

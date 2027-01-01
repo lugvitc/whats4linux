@@ -31,7 +31,7 @@ type Settings struct {
 	IncomingCallSoundFile, IncomingMessageSoundFile string
 	// General
 	StartAtLogin, MinimizeToTray bool
-	Language                     string // BCP 47 tag, "en" default
+	Language                     string // BCP 47 tag or LanguageSystem
 	FontScale                    int    // percent: one of FontScales (80 … 150)
 	// Chats
 	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
@@ -85,9 +85,12 @@ const (
 	maxThemeGroups  = 64
 	maxThemeLabels  = 64 // per group
 	maxThemeKeyLen  = 64 // bytes of a group or label name
-	defaultLanguage = "en"
 	defaultRenderer = "auto"
 )
+
+// LanguageSystem is the Settings.Language that follows the system's language;
+// any other value is the tag of a language.
+const LanguageSystem = "system"
 
 // DefaultSettings returns the defaults: the React app's saved defaults,
 // except Theme "system" (follow the desktop), EnterIsSend true (React saved
@@ -108,7 +111,7 @@ func DefaultSettings() Settings {
 		OutgoingSounds:            true,
 		IncomingCallRingtone:      SoundPresetClassic,
 		IncomingMessageSound:      SoundPresetClassic,
-		Language:                  defaultLanguage,
+		Language:                  LanguageSystem,
 		FontScale:                 100,
 		SpellCheck:                true,
 		ReplaceTextWithEmojis:     true,
