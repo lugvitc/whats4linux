@@ -15,10 +15,10 @@ import (
 // like.
 //
 // Others' voice chats arrive as up to two offers with the same call ID. The
-// first goes to everybody and only announces the chat; as far as is known the
-// server refuses a linked device that accepts it. The second, marked as
-// joinable, comes when somebody in the chat rings us, and can be answered like
-// a group call. (The marks are from WhiskeySockets/Baileys#3281; WhatsApp
+// first goes to everybody and only announces the chat: the server refuses whoever
+// accepts it, but can be asked to be let in (voice_chat_join.go). The second,
+// marked as joinable, comes when somebody in the chat rings us, and can be
+// answered like a group call. (The marks are from WhiskeySockets/Baileys#3281; WhatsApp
 // documents neither.)
 
 // voiceChatAloneAfter is how long a voice chat waits for others, both for the
@@ -39,11 +39,11 @@ type historyVoiceChat interface {
 	MarkVoiceChat(id string)
 }
 
-// PlaceVoiceChat starts a voice chat in the WhatsApp group. An offer names at
-// most MaxGroupPeople: in a larger group these are the first of members.
+// PlaceVoiceChat starts a voice chat in the WhatsApp group. members are all the
+// others in it.
 func (m *Manager) PlaceVoiceChat(ctx context.Context, group string, members []string) error {
 	if len(members) > MaxGroupPeople {
-		members = members[:MaxGroupPeople]
+		return m.placeLargeVoiceChat(ctx, group, members)
 	}
 	return m.placeGroup(ctx, group, members, meowcaller.GroupCallOptions{GroupJID: group, VoiceChat: true})
 }
@@ -67,34 +67,65 @@ func (m *Manager) rememberVoiceChat(call *meowcaller.Call, group string) {
 	m.addHeardLocked(&heardCall{id: call.ID(), group: group, engaged: true, Notice: Notice{CallID: call.ID(), GroupJID: group, VoiceChat: true}})
 }
 
-// noteEndReason keeps why call ended for the user, if there is more to say than
-// that it did.
-func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
-	code, refused := strings.CutPrefix(reason, "server:")
-	if !refused {
+// leftVoiceChatLocked: the current call is over for us. If it is a group's voice
+// chat with others in it, it goes on, and the user is told that they can go
+// back. The server does not say any more who is in it, and not every time that
+// it is over: JoinVoiceChat finds out. With nobody left in it, it is over.
+func (m *Manager) leftVoiceChatLocked() {
+	g := m.group
+	if g == nil || !g.voiceChat || g.jid == "" || m.media != m.call {
 		return
 	}
-	m.mu.Lock()
-	if m.call != call {
+	c := m.heardLocked(m.call.ID())
+	switch {
+	case c == nil || c.ended:
+		return
+	case g.aloneLocked():
+		if len(g.people) > 0 { // else we do not know who is in it
+			go m.noteEnd(c.id, c.At)
+		}
+		return
+	}
+	c.told = true // noteEnd tells of the end
+	n := c.Notice
+	n.Left = true
+	go func() {
+		m.noticeMu.Lock()
+		defer m.noticeMu.Unlock()
+		m.mu.Lock()
+		fn, over := m.onNotice, c.ended
 		m.mu.Unlock()
+		if fn != nil && !over {
+			fn(n)
+		}
+	}()
+}
+
+// noteEndReasonLocked keeps why the current call ended for the user, if there is
+// more to say than that it did.
+func (m *Manager) noteEndReasonLocked(reason string) {
+	code, refused := strings.CutPrefix(reason, "server:")
+	if !refused && reason != joinTimeout {
 		return
 	}
 	m.endReason = EndRefused
-	if code == "412" && m.group != nil && m.group.voiceChat {
+	switch {
+	case !refused:
+		m.endReason = EndNoReply
+	case m.record.joined:
+		m.endReason = EndJoinRefused
+	case code == "412" && m.group != nil && m.group.voiceChat:
 		m.endReason = EndGroupTooLarge
 	}
-	m.mu.Unlock()
-	log.Printf("voip: WhatsApp refused call %s (%s)", call.ID(), code)
-	m.notify()
+	log.Printf("voip: WhatsApp refused call %s (%s)", m.record.id, code)
 }
 
-// ownEndReason is why we hung up on call by ourselves, "" if we did not: the
-// library knows such a call as hung up.
-func (m *Manager) ownEndReason(call *meowcaller.Call) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.call == call && (m.endReason == EndNoReply || m.endReason == EndNoSpeaker) {
-		return m.endReason
+// ownEndReason is why we hung up on a call by ourselves, given its
+// Info.EndReason; why if we did not. The library knows such a call as hung up.
+func ownEndReason(endReason, why string) string {
+	switch endReason {
+	case EndNoReply, EndNoSpeaker, EndNoConnection:
+		return endReason
 	}
-	return ""
+	return why
 }

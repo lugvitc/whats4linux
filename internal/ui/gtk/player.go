@@ -58,7 +58,10 @@ type mediaStream struct {
 	queued   bool // an idle callback is pending
 	released bool
 	path     string
-	forced   error // tests: Error() reports this
+	forced   error   // tests: Error() reports this
+	silent   bool    // opened without sound (silence)
+	touched  bool    // GtkVideo's controls muted it or changed its volume
+	volume   float64 // in the sound server before that, 0: not known yet
 
 	// exclusive streams make sound: whenever one starts playing (our
 	// button, GtkVideo's controls, a key) it claims playback, which
@@ -70,10 +73,12 @@ type mediaStream struct {
 var newPlayerStream = newMediaStream
 
 // newMediaStream opens path (the file is probed asynchronously; "prepared"
-// or "error" is notified later).
+// or "error" is notified later). muted is for good: see silence.
 func newMediaStream(path string, muted, loop bool) *mediaStream {
 	s := &mediaStream{path: path, mf: gtk.NewMediaFileForFilename(path)}
-	s.mf.SetMuted(muted)
+	if muted {
+		s.silence()
+	}
 	s.mf.SetLoop(loop)
 	ws := weak.Make(s)
 	changed := func() {
@@ -83,6 +88,13 @@ func newMediaStream(path string, muted, loop bool) *mediaStream {
 	}
 	for _, prop := range []string{"timestamp", "duration", "playing", "ended", "prepared", "error", "seeking"} {
 		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, changed))
+	}
+	for _, prop := range []string{"muted", "volume"} {
+		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, func() {
+			if s := ws.Value(); s != nil {
+				s.controlsUsed()
+			}
+		}))
 	}
 	s.file = refMediaFile(s.mf)
 	arg := droppedStream{file: s.file, sigs: slices.Clone(s.sigs)}
@@ -163,6 +175,7 @@ func (s *mediaStream) changed() {
 		if s.exclusive && activeStream != s && s.Playing() {
 			claimPlayback(s)
 		}
+		s.followSound()
 		if s.onChange != nil {
 			s.onChange()
 		}
@@ -246,6 +259,9 @@ func (s *mediaStream) MediaStream() gtk.MediaStreamer {
 // Playing reports whether the stream plays now.
 func (s *mediaStream) Playing() bool { return s.live() && s.mf.Playing() }
 
+// Seeking reports whether a Seek has not arrived yet.
+func (s *mediaStream) Seeking() bool { return s.live() && s.mf.IsSeeking() }
+
 // Ended reports whether playback reached the end.
 func (s *mediaStream) Ended() bool { return s.live() && s.mf.Ended() }
 
@@ -287,6 +303,7 @@ func (s *mediaStream) Release() {
 			s.mf.HandlerDisconnect(h)
 		}
 		s.mf.Pause()
+		appSound.ended()
 		retireMediaFile(s.mf)
 		if s.owned {
 			s.owned = false

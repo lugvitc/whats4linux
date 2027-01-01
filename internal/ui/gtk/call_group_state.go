@@ -102,6 +102,9 @@ func callNameOf(c model.Call, find func(jid string) string) string {
 
 // callPersonName is p's name, else their number.
 func callPersonName(p model.CallPerson) string {
+	if p.Guest {
+		return callGuestName(p)
+	}
 	return callDisplayName(model.Call{Name: p.Name, PeerJID: p.JID}, "")
 }
 
@@ -119,14 +122,18 @@ func callPersonState(p model.CallPerson) string {
 	return i18n.T("In the call")
 }
 
-// callPeopleSorted lists who is in the call, then who is called, then who left,
-// each by name: the server's order changes with every update.
+// callPeopleSorted lists who is in the call, raised hands first, then who is
+// called, then who left, each by name: the server's order changes with every
+// update.
 func callPeopleSorted(g *model.CallGroup) []model.CallPerson {
 	if g == nil {
 		return nil
 	}
 	rank := map[string]int{model.CallPersonJoined: 0, model.CallPersonRinging: 1}
 	of := func(p model.CallPerson) int {
+		if p.HandRaised && p.State == model.CallPersonJoined {
+			return -1
+		}
 		if r, ok := rank[p.State]; ok {
 			return r
 		}
@@ -148,7 +155,7 @@ func callPeopleLine(g *model.CallGroup) string {
 	for _, p := range callPeopleSorted(g) {
 		switch p.State {
 		case model.CallPersonJoined:
-			in = append(in, callPersonName(p))
+			in = append(in, callHandMark(p)+callPersonName(p))
 		case model.CallPersonRinging:
 			ringing = append(ringing, callPersonName(p))
 		}
@@ -231,14 +238,18 @@ func callPeopleNews(was, now *model.CallGroup) []string {
 }
 
 // callNoticeText is the notification about a call that rings on the phone only,
-// or about somebody's voice chat.
-func callNoticeText(n model.CallNotice) (title, body string) {
+// or about somebody's voice chat, which we may be able to join here.
+func callNoticeText(n model.CallNotice, join bool) (title, body string) {
 	caller := n.Caller
 	if caller == n.Name {
 		caller = ""
 	}
 	if n.VoiceChat {
-		return i18n.T("Voice chat started"), joinNonEmpty(" · ", n.Name, caller, i18n.T("Join on your phone"))
+		where := i18n.T("Join on your phone")
+		if join {
+			where = ""
+		}
+		return i18n.T("Voice chat started"), joinNonEmpty(" · ", n.Name, caller, where)
 	}
 	return callIncomingTitle(model.Call{Group: &model.CallGroup{}, Video: n.Video}), joinNonEmpty(" · ", n.Name, caller, i18n.T("Answer on your phone"))
 }

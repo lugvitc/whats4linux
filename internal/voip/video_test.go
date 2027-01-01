@@ -307,19 +307,19 @@ func TestManagerVideoStateAndMute(t *testing.T) {
 	m.mu.Lock()
 	m.media, m.player = call, player
 	m.mu.Unlock()
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	if player.State() != meowcaller.PlayerPaused || !m.Info().Muted {
 		t.Fatalf("muted: state %v info %+v", player.State(), m.Info())
 	}
-	if err := m.SetMuted(false); err != nil {
+	if err := m.SetMuted("", false); err != nil {
 		t.Fatal(err)
 	}
 	if player.State() != meowcaller.PlayerPlaying || m.Info().Muted {
 		t.Fatalf("unmuted: state %v info %+v", player.State(), m.Info())
 	}
-	if err := (&Manager{}).SetMuted(true); !errors.Is(err, ErrNoActiveCall) {
+	if err := (&Manager{}).SetMuted("", true); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("mute without call: %v", err)
 	}
 
@@ -422,7 +422,7 @@ func TestSetMutedAppliesToMicAndRewire(t *testing.T) {
 	mic := m.mic.(*voipTestDev)
 	player := m.player
 	m.mu.Unlock()
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	if !mic.isMuted() || player.State() != meowcaller.PlayerPaused || !m.Info().Muted {
@@ -445,7 +445,7 @@ func TestSetMutedAppliesToMicAndRewire(t *testing.T) {
 	if !mic2.isMuted() || player2.State() != meowcaller.PlayerPaused {
 		t.Fatalf("rewired while muted: muted %v state %v", mic2.isMuted(), player2.State())
 	}
-	if err := m.SetMuted(false); err != nil {
+	if err := m.SetMuted("", false); err != nil {
 		t.Fatal(err)
 	}
 	if mic2.isMuted() || player2.State() != meowcaller.PlayerPlaying || m.Info().Muted {
@@ -456,7 +456,7 @@ func TestSetMutedAppliesToMicAndRewire(t *testing.T) {
 	for i := range 12 {
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); _ = m.SetMuted(i%2 == 0) }()
+		go func() { defer wg.Done(); _ = m.SetMuted("", i%2 == 0) }()
 		go func() { defer wg.Done(); _ = m.SetInput(fmt.Sprintf("mic-race-%d", i)) }()
 		wg.Wait()
 	}
@@ -595,6 +595,11 @@ func TestVideoStateWithoutOrientationKeepsLearnedRotation(t *testing.T) {
 	if got := sink.orient.Load(); got != 3 {
 		t.Fatalf("upgrade stanza reset orientation to %d", got)
 	}
+	voipTestWait(t, "their video to be accepted", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return !m.videoAccepting
+	})
 	m.endCall(call)
 }
 
@@ -657,7 +662,7 @@ func TestVideoUpgradePersistsToHistory(t *testing.T) {
 		return len(v) == 1 && v[0]
 	})
 	// Further state updates do not log the upgrade again.
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true, Active: true})
+	m.onVideoState(call, meowcaller.VideoState{Active: true})
 	if got := h.videoStates(); len(got) != 1 || !got[0] {
 		t.Fatalf("duplicate upgrades %v", got)
 	}
@@ -747,11 +752,11 @@ func TestNotifyDoesNotHoldAudioLock(t *testing.T) {
 	inner := make(chan error, 1)
 	m.SetOnChange(func(Info) {
 		if once.CompareAndSwap(false, true) {
-			inner <- m.SetMuted(false)
+			inner <- m.SetMuted("", false)
 		}
 	})
 	outer := make(chan error, 1)
-	go func() { outer <- m.SetMuted(true) }()
+	go func() { outer <- m.SetMuted("", true) }()
 	select {
 	case err := <-outer:
 		if err != nil {
@@ -773,7 +778,7 @@ func TestNotifyDoesNotHoldAudioLock(t *testing.T) {
 	inner2 := make(chan error, 1)
 	m.SetOnChange(func(Info) {
 		if once2.CompareAndSwap(false, true) {
-			inner2 <- m.SetMuted(true)
+			inner2 <- m.SetMuted("", true)
 		}
 	})
 	if err := m.SetInput("mic-reenter"); err != nil {

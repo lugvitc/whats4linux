@@ -34,6 +34,7 @@ const (
 	soundRing     soundKind = iota // incoming call ringtone (looped)
 	soundIncoming                  // a message arrived
 	soundOutgoing                  // a message was sent
+	soundWaiting                   // another call during a call (looped)
 )
 
 // soundRate is the sample rate of the synthesised sounds (16-bit mono).
@@ -48,6 +49,8 @@ func soundFileName(k soundKind) string {
 		return "incoming.wav"
 	case soundOutgoing:
 		return "outgoing.wav"
+	case soundWaiting:
+		return "waiting.wav"
 	}
 	return ""
 }
@@ -71,6 +74,9 @@ func soundSegments(k soundKind) []soundSegment {
 		return []soundSegment{{80, []float64{880}, 0.08}, {100, []float64{1318.5}, 0.06}}
 	case soundOutgoing: // one short blip, 120 ms
 		return []soundSegment{{120, []float64{660}, 0.05}}
+	case soundWaiting: // call waiting tone: two short beeps every 4.4 s, over the voice of the current call
+		beep := []float64{440}
+		return []soundSegment{{160, beep, 0.1}, {100, nil, 0}, {160, beep, 0.1}, {4000, nil, 0}}
 	}
 	return nil
 }

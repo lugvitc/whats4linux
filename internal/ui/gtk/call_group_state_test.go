@@ -173,7 +173,7 @@ func TestCallNoticeText(t *testing.T) {
 		{model.CallNotice{Name: "Ana", Caller: "Ana", Video: true}, "Incoming group video call", "Ana · Answer on your phone"},
 		{model.CallNotice{Group: true}, "Incoming group call", "Answer on your phone"},
 	} {
-		if title, body := callNoticeText(tc.n); title != tc.title || body != tc.body {
+		if title, body := callNoticeText(tc.n, false); title != tc.title || body != tc.body {
 			t.Errorf("%q %q, want %q %q", title, body, tc.title, tc.body)
 		}
 	}
@@ -226,8 +226,11 @@ func TestVoiceChatTexts(t *testing.T) {
 			t.Errorf("open, %s: %q, want %q", state, got, want)
 		}
 	}
-	if title, body := callNoticeText(model.CallNotice{Name: "Hiking", Caller: "Ana", Group: true, VoiceChat: true}); title != "Voice chat started" || body != "Hiking · Ana · Join on your phone" {
+	if title, body := callNoticeText(model.CallNotice{Name: "Hiking", Caller: "Ana", Group: true, VoiceChat: true}, false); title != "Voice chat started" || body != "Hiking · Ana · Join on your phone" {
 		t.Errorf("%q %q", title, body)
+	}
+	if _, body := callNoticeText(model.CallNotice{Name: "Hiking", Caller: "Ana", Group: true, VoiceChat: true}, true); body != "Hiking · Ana" {
+		t.Errorf("to join here: %q", body)
 	}
 	if got := callEndReason("something new"); got != "" {
 		t.Errorf("%q", got)

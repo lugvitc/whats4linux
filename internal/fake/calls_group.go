@@ -19,6 +19,11 @@ type groupState struct {
 	refuse      string          // SimulateVoiceChatRefusal
 	seqs        map[string]int  // CallPerson.ID -> pictures made, while the camera is on
 	notices     int
+	pictures    int                      // SetCallPictures; 0: groupCallPictures
+	open        map[string]openVoiceChat // call ID -> voice chats to join
+	joinRefused bool                     // SimulateVoiceChatJoinRefused
+	speaking    []string                 // SimulateSpeaking
+	reactions   []string                 // SendCallReaction
 }
 
 // Everybody picks up one after the other, except those who decline; in a video
@@ -202,6 +207,11 @@ func (b *Backend) incomingGroupCall(group, caller string, video, voiceChat bool)
 	if b.closed || b.callBusyLocked() {
 		return
 	}
+	if voiceChat {
+		b.voiceChatOfLocked(group, caller)
+		b.setCallLocked(model.CallStateRinging)
+		return
+	}
 	who := []string{caller}
 	for _, m := range b.members[group] {
 		if m.JID != selfJID && m.JID != caller {
@@ -209,9 +219,6 @@ func (b *Backend) incomingGroupCall(group, caller string, video, voiceChat bool)
 		}
 	}
 	b.newGroupCallLocked(group, caller, model.CallIncoming, video, who)
-	if voiceChat {
-		b.voiceChatLocked()
-	}
 	b.setPersonLocked(0, func(p *model.CallPerson) { p.State = model.CallPersonJoined })
 	b.setCallLocked(model.CallStateRinging)
 }
@@ -225,7 +232,7 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 	was := p.Video
 	change(p)
 	if p.State != model.CallPersonJoined {
-		p.Video = false
+		p.Video, p.HandRaised, p.Sharing = false, false, false
 	}
 	p.VideoError = p.Video && b.noDecoder
 	p.VideoWaits = p.Video && (p.VideoWaits || !was)
@@ -237,19 +244,22 @@ func (b *Backend) setPersonLocked(i int, change func(*model.CallPerson)) {
 		b.group.seqs[p.ID]++
 		b.call.Video = true
 	}
-	groupCallPlaces(g.People)
+	groupCallPlaces(g.People, b.picturesLocked())
 	b.call.Group = &g
 	b.call.VideoActive = slices.ContainsFunc(g.People, func(p model.CallPerson) bool { return p.Video })
 }
 
-// groupCallPictures is how many people's pictures the real backend decodes.
+// groupCallPictures is how many people's pictures the real backend decodes,
+// unless SetCallPictures says otherwise.
 const groupCallPictures = 4
 
-// groupCallPlaces gives the free places for pictures to people who wait for one.
-func groupCallPlaces(people []model.CallPerson) {
-	free := groupCallPictures
+// groupCallPlaces gives the free ones of n places for pictures to people who
+// wait for one, or takes away what is too much.
+func groupCallPlaces(people []model.CallPerson, n int) {
+	free := n
 	for i := range people {
 		if p := &people[i]; p.Video && !p.VideoWaits {
+			p.VideoWaits = free <= 0
 			free--
 		}
 	}
@@ -264,8 +274,8 @@ func groupCallPlaces(people []model.CallPerson) {
 // peopleJoinLocked lets the people of a call that just became active pick up.
 // Caller holds b.mu.
 func (b *Backend) peopleJoinLocked() {
-	id := b.call.ID
-	b.setPersonLocked(0, b.joins(0)) // the caller, else the first to pick up
+	id, n := b.call.ID, len(b.call.Group.People) // those added later: pickUpLocked
+	b.setPersonLocked(0, b.joins(0))             // the caller, else the first to pick up
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
@@ -276,7 +286,7 @@ func (b *Backend) peopleJoinLocked() {
 			case <-time.After(b.opts.StatusStep):
 			}
 			b.mu.Lock()
-			if b.closed || b.call.ID != id || b.call.State != model.CallStateActive || i >= len(b.call.Group.People) {
+			if b.closed || b.call.ID != id || b.call.State != model.CallStateActive || i >= n {
 				b.mu.Unlock()
 				return
 			}
@@ -374,7 +384,7 @@ func (b *Backend) SimulateCallNotice(group, caller string, video, over bool) {
 }
 
 // SimulateVoiceChat announces a voice chat that caller started in a group, or
-// (over) that the last one announced is over.
+// (over) that the one that runs in the group is over. JoinVoiceChat joins it.
 func (b *Backend) SimulateVoiceChat(group, caller string, over bool) {
 	b.callNotice(model.CallNotice{VoiceChat: true, Over: over}, group, caller)
 }
@@ -386,7 +396,15 @@ func (b *Backend) callNotice(n model.CallNotice, group, caller string) {
 		b.group.notices++
 	}
 	n.CallID = fmt.Sprintf("fake-notice-%d", b.group.notices)
+	for id, v := range b.group.open {
+		if n.VoiceChat && n.Over && v.group == group {
+			n.CallID = id // our own has another ID
+		}
+	}
 	n.ChatJID, n.Name, n.Group = group, b.chats[group].Name, true
 	n.Caller, n.At = b.callPersonNameLocked(caller), b.opts.Now()
 	b.emitLocked(model.Event{Type: model.EventCallNotice, CallNotice: &n})
+	if n.VoiceChat {
+		b.noteVoiceChatLocked(n, caller)
+	}
 }

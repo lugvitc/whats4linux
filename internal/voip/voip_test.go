@@ -63,6 +63,7 @@ type voipTestSeams struct {
 	camerasMax int // open at the same time
 	cameraErr  error
 	openCamera func(context.Context) (cameraCapture, error) // replaces the fake
+	cameraIDs  []string                                     // the camera asked for, each time
 
 	wire    []string // what the peer was told, in order
 	wireErr map[string]error
@@ -158,8 +159,9 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 		openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn = pMic, pSpk, pAns, pHangup, pVideo
 		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pDisable, pSend, pSending
 	})
-	openCameraFn = func(ctx context.Context) (cameraCapture, error) {
+	openCameraFn = func(ctx context.Context, id string) (cameraCapture, error) {
 		s.mu.Lock()
+		s.cameraIDs = append(s.cameraIDs, id)
 		err, open := s.cameraErr, s.openCamera
 		s.mu.Unlock()
 		if open != nil {
@@ -273,13 +275,35 @@ func voipTestEnd(t *testing.T, m *Manager, call *meowcaller.Call) {
 	})
 }
 
+// endCall forgets call if it is the current one, whose end nobody writes down.
+func (m *Manager) endCall(call *meowcaller.Call) {
+	m.mu.Lock()
+	var old *callMedia
+	if m.call == call {
+		old = m.clearLocked()
+	}
+	m.mu.Unlock()
+	old.close()
+}
+
+// noteEndReason is what callOver does first to the current call.
+func (m *Manager) noteEndReason(call *meowcaller.Call, reason string) {
+	m.mu.Lock()
+	if m.call == call {
+		m.noteEndReasonLocked(reason)
+	}
+	m.mu.Unlock()
+	m.notify()
+}
+
 // voipTestRinging is a Manager with an incoming call ringing (a zero
 // meowcaller.Call: only its identity and accessors are used).
 func voipTestRinging(t *testing.T) (*Manager, *meowcaller.Call, *[]Info) {
 	t.Helper()
 	m := &Manager{}
 	call := &meowcaller.Call{}
-	m.call, m.direction = call, "incoming"
+	m.call, m.direction, m.record = call, "incoming", newCallRecord(call, "incoming")
+	close(m.record.started)
 	voipTestEnd(t, m, call)
 	var mu sync.Mutex
 	infos := &[]Info{}
@@ -332,7 +356,7 @@ func TestAnswerOpensPickedDevices(t *testing.T) {
 	m, call, _ := voipTestRinging(t)
 	_ = m.SetInput("mic-2")
 	_ = m.SetOutput("spk-2")
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {
@@ -374,7 +398,7 @@ func TestAnswerFailureOpensNothing(t *testing.T) {
 	s := voipTestInstall(t)
 	s.answerErr = errors.New("offer expired")
 	m, _, _ := voipTestRinging(t)
-	if err := m.Answer(); err == nil {
+	if err := m.Answer(""); err == nil {
 		t.Fatal("answer error swallowed")
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -463,7 +487,7 @@ func TestPickWithoutCall(t *testing.T) {
 	if nilM.SetInput("x") == nil || nilM.SetOutput("x") == nil {
 		t.Fatal("nil manager accepted a pick")
 	}
-	if nilM.Reject() == nil || nilM.Answer() == nil {
+	if nilM.Reject("") == nil || nilM.Answer("") == nil {
 		t.Fatal("nil manager answered")
 	}
 }
@@ -487,7 +511,7 @@ func TestIdleClearsMedia(t *testing.T) {
 func voipTestAnswered(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call) {
 	t.Helper()
 	m, call, _ := voipTestRinging(t)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {
@@ -522,7 +546,7 @@ func TestPicksBeforeAnswerOpenOnce(t *testing.T) {
 	_ = m.SetInput("mic-a")
 	_ = m.SetOutput("spk-a")
 	_ = m.SetInput("mic-b") // changed mind
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool {

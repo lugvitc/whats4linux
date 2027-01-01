@@ -18,6 +18,17 @@
   color: @dark_text;
 }
 
+/* Somebody else calls during the call. */
+.call-waiting {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid @divider;
+}
+
+.dark .call-waiting {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
 /* The other side's picture, or why there is none. */
 .call-video {
   margin-bottom: 10px;
@@ -137,6 +148,64 @@ button.call-people.open .call-chevron-icon {
 
 .call-person.away {
   opacity: 0.7;
+}
+
+/* ---------- what features add (call_extras.go) ---------- */
+
+.call-extra-lines {
+  margin-top: 8px;
+}
+
+.call-extra-line {
+  font-size: 12px;
+  color: @secondary;
+}
+
+.dark .call-extra-line {
+  color: @secondary_dark;
+}
+
+.call-extra-line.warn {
+  color: #b3541e;
+}
+
+.dark .call-extra-line.warn {
+  color: #ffb02e;
+}
+
+.call-actions {
+  margin-top: 10px;
+}
+
+button.call-action {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: none;
+  background-color: rgba(11, 20, 26, 0.06);
+  box-shadow: none;
+  color: @primary;
+}
+
+button.call-action:hover {
+  background-color: rgba(11, 20, 26, 0.12);
+}
+
+.dark button.call-action {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: @dark_text;
+}
+
+.dark button.call-action:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+button.call-action.on,
+.dark button.call-action.on {
+  background-color: var(--accent);
+  color: var(--on-accent);
 }
 
 /* ---------- our camera ---------- */
@@ -404,4 +473,352 @@ button.call-device.active {
 
 button.call-device.active .call-device-check {
   opacity: 1;
+}
+
+/* ---------- the window of a video call (call_window.go) ---------- */
+
+/* It is dark in both themes, like the tiles: the window has .dark. */
+.call-window-content {
+  padding: 8px;
+}
+
+.dark .call-window-name {
+  font-size: 13px;
+  color: @dark_text;
+}
+
+.call-window-more {
+  margin: 4px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.7);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dark .call-window-status {
+  margin-top: 6px;
+  font-size: 13px;
+  color: @dark_text;
+}
+
+.dark .call-window-own {
+  font-size: 12px;
+  color: @secondary_dark;
+}
+
+.call-window-buttons {
+  margin: 8px 0 4px 0;
+}
+
+window.call-window button.call-button {
+  min-width: 40px;
+  min-height: 32px;
+}
+
+window.call-window button.call-button.call-hangup {
+  padding: 4px 20px;
+}
+
+/* ---------- others' voice chats: the bar in the chat, the Join button ---------- */
+
+.voice-bar {
+  padding: 6px 16px;
+  border-bottom: 1px solid @divider;
+  background-color: @light_secondary;
+}
+
+.dark .voice-bar {
+  border-bottom-color: @divider_dark;
+  background-color: @dark_secondary;
+}
+
+.voice-bar-icon {
+  color: @action;
+}
+
+.dark .voice-bar-icon {
+  color: var(--accent);
+}
+
+.voice-bar-text {
+  font-size: 14px;
+  color: @primary;
+}
+
+.dark .voice-bar-text {
+  color: @dark_text;
+}
+
+button.voice-join {
+  min-height: 0;
+  padding: 4px 14px;
+  border: none;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  background-image: none;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--on-accent);
+}
+
+button.voice-join:hover {
+  background-color: var(--accent-hover);
+}
+
+.dark button.voice-join:hover {
+  background-color: #1da851;
+}
+
+button.voice-join:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- who is muted, who speaks (call_status.go) ---------- */
+
+/* The ring is an outline: it lies over the picture and needs no room. */
+.call-voice {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: outline-color 150ms ease-out;
+}
+
+.call-voice.speaking {
+  outline-color: var(--accent);
+}
+
+.call-muted {
+  color: @secondary;
+}
+
+.dark .call-muted {
+  color: @secondary_dark;
+}
+
+.call-muted.call-tile-muted {
+  margin: 4px;
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+}
+
+/* ---------- the people in a call (call_add_people.go, call_gestures.go) ---------- */
+
+/* The theme's own colour of an empty box can be white on white. */
+.forward-dialog .forward-check check:not(:checked) {
+  color: @primary;
+}
+
+.dark .forward-dialog .forward-check check:not(:checked) {
+  color: @dark_text;
+}
+
+.contact-share-row.in-call {
+  opacity: 0.6;
+}
+
+.call-add-heading {
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: @secondary;
+}
+
+.dark .call-add-heading {
+  color: @secondary_dark;
+}
+
+button.call-ring-again {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: none;
+  background: none;
+  background-color: rgba(11, 20, 26, 0.06);
+  box-shadow: none;
+  color: @action;
+}
+
+button.call-ring-again:hover {
+  background-color: rgba(11, 20, 26, 0.12);
+}
+
+.dark button.call-ring-again {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: var(--accent);
+}
+
+.dark button.call-ring-again:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.call-hand {
+  font-size: 13px;
+}
+
+.call-hand.call-tile-hand {
+  margin: 4px;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+/* Reactions, in the colours of the in-app notices (.toast in base.css). */
+.call-float {
+  padding: 3px 12px 3px 8px;
+  border-radius: 9999px;
+  background-color: #3b4a54;
+  color: #ffffff;
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transition: opacity 160ms ease-in;
+}
+
+.dark .call-float {
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}
+
+.call-float.leaving {
+  opacity: 0;
+}
+
+label.call-float-emoji {
+  font-size: 20px;
+}
+
+@keyframes call-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.call-float.motion-in {
+  animation: call-float-in 160ms ease-out;
+}
+
+/* ---------- call links ---------- */
+
+/* The line above the contacts of a new call, like one of them. */
+button.calls-link {
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: normal;
+}
+
+button.calls-link:hover {
+  background-color: @hover;
+}
+
+.dark button.calls-link:hover {
+  background-color: @hover_dark;
+}
+
+/* As large as their pictures, and in line with them. */
+button.calls-link .calls-plus {
+  margin-left: 10px;
+  padding: 12px;
+}
+
+.call-link-pages {
+  min-height: 104px;
+}
+
+.call-link-dialog button.community-shortcut {
+  padding: 0 8px;
+}
+
+.call-link-icon {
+  padding: 12px;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.call-link-kind {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.call-link-note,
+.call-link-problem {
+  font-size: 14px;
+  color: @secondary;
+}
+
+.dark .call-link-note,
+.dark .call-link-problem {
+  color: @secondary_dark;
+}
+
+.call-link-url {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: @hover;
+}
+
+.dark .call-link-url {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+/* Who asks to be let in: on a ground of its own, as it waits for the user. */
+.call-guests {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: rgba(11, 20, 26, 0.05);
+}
+
+.dark .call-guests {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.call-guests-head {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+button.call-guest-button {
+  min-height: 0;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 9999px;
+  background-image: none;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+button.call-guest-decline {
+  background-color: rgba(11, 20, 26, 0.08);
+  color: @primary;
+}
+
+button.call-guest-decline:hover {
+  background-color: rgba(11, 20, 26, 0.16);
+}
+
+.dark button.call-guest-decline {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: @dark_text;
+}
+
+.dark button.call-guest-decline:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+button.call-guest-let-in {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+button.call-guest-let-in:hover {
+  background-color: var(--accent-hover);
 }

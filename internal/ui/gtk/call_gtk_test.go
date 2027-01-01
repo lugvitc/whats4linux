@@ -46,6 +46,21 @@ type callTestBackend struct {
 	answer  bool          // AnswerCall moves the call to active
 	frame   model.VideoFrame
 	seq     uint64
+	named   []string // ops that are done to a call, with its ID
+}
+
+// callTestNameless are the ops that did not say which call they mean.
+var callTestNameless atomic.Pointer[string]
+
+// on is op for what is done to the call id.
+func (b *callTestBackend) on(id, name string) error {
+	if id == "" {
+		callTestNameless.Store(&name)
+	}
+	b.cmu.Lock()
+	b.named = append(b.named, name+" @"+id)
+	b.cmu.Unlock()
+	return b.op(name)
 }
 
 func newCallTestBackend() *callTestBackend {
@@ -121,12 +136,12 @@ func (b *callTestBackend) PlaceCall(_ context.Context, target string) error {
 func (b *callTestBackend) PlaceVideoCall(_ context.Context, target string) error {
 	return b.op("video:" + target)
 }
-func (b *callTestBackend) SetCallMuted(muted bool) error {
+func (b *callTestBackend) SetCallMuted(id string, muted bool) error {
 	name := "mute:false"
 	if muted {
 		name = "mute:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
 		b.cur.Muted = muted
@@ -136,15 +151,15 @@ func (b *callTestBackend) SetCallMuted(muted bool) error {
 	}
 	return err
 }
-func (b *callTestBackend) SetCallCamera(on bool) error {
+func (b *callTestBackend) SetCallCamera(id string, on bool) error {
 	name := "camera:false"
 	if on {
 		name = "camera:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
-		b.cur.CameraOn, b.cur.CameraError = on, false
+		b.cur.CameraOn, b.cur.CameraError, b.cur.CameraStarting = on, false, false
 		c := b.cur
 		b.cmu.Unlock()
 		b.events <- model.Event{Type: model.EventCall, Call: &c}
@@ -162,8 +177,8 @@ func (b *callTestBackend) setFrame(f model.VideoFrame) {
 	b.seq++
 	b.cmu.Unlock()
 }
-func (b *callTestBackend) AnswerCall() error {
-	err := b.op("answer")
+func (b *callTestBackend) AnswerCall(id string) error {
+	err := b.on(id, "answer")
 	b.cmu.Lock()
 	auto, c := b.answer, b.cur
 	b.cmu.Unlock()
@@ -173,8 +188,8 @@ func (b *callTestBackend) AnswerCall() error {
 	}
 	return err
 }
-func (b *callTestBackend) RejectCall() error { return b.op("reject") }
-func (b *callTestBackend) HangUp() error     { return b.op("hangup") }
+func (b *callTestBackend) RejectCall(id string) error { return b.on(id, "reject") }
+func (b *callTestBackend) HangUp(id string) error     { return b.on(id, "hangup") }
 func (b *callTestBackend) CurrentCall() model.Call {
 	b.cmu.Lock()
 	g := b.curGate
@@ -251,6 +266,7 @@ type callTestSeams struct {
 	rings     int
 	stops     int
 	ringing   bool
+	kind      soundKind // of the last ring
 	notes     []callNotice
 	withdrawn []string
 	active    bool // the window counts as focused
@@ -261,15 +277,20 @@ func callTestInstall(t *testing.T) *callTestSeams {
 	s := &callTestSeams{now: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)}
 	pNow, pRing, pAfter, pEvery := callNow, callRingLoop, callAfter, callEvery
 	pSend, pWithdraw, pActive := callSendNotification, callWithdraw, callWindowActive
+	callTestNameless.Store(nil)
 	t.Cleanup(func() {
+		if op := callTestNameless.Load(); op != nil {
+			t.Errorf("%s does not say which call it means", *op)
+		}
 		callNow, callRingLoop, callAfter, callEvery = pNow, pRing, pAfter, pEvery
 		callSendNotification, callWithdraw, callWindowActive = pSend, pWithdraw, pActive
 	})
 	callNow = func() time.Time { return s.now }
 	callRingLoop = func(_ *Host, k soundKind) func() {
-		if k != soundRing {
+		if k != soundRing && k != soundWaiting {
 			failf("ring kind %d", k)
 		}
+		s.kind = k
 		s.rings++
 		s.ringing = true
 		return func() { s.stops++; s.ringing = false }
@@ -466,7 +487,7 @@ func TestCallOverlayStates(t *testing.T) {
 		}},
 		uiStep{"waiting room", func(u *ui) bool {
 			o := callTestOverlay(u)
-			if o.status.Text() != "Waiting room" {
+			if o.status.Text() != "Waiting to be let in" {
 				return false
 			}
 			if o.name.Text() != "+4915112345678" {
@@ -531,6 +552,11 @@ func TestRingStopsOnStateChange(t *testing.T) {
 			// Answering silences at once; the answer fails: ringing resumes.
 			b.setErr("answer", errors.New("boom"))
 			callTestOverlay(u).answer.Emit("clicked")
+			if !s.ringing || ctl.busy {
+				failf("a click right after c2 took the place of c1 was not ignored")
+			}
+			s.now = s.now.Add(callSettle)
+			callTestOverlay(u).answer.Emit("clicked")
 			if s.ringing || !ctl.busy || callTestOverlay(u).answer.Sensitive() {
 				failf("answer did not silence or lock: ringing %v busy %v", s.ringing, ctl.busy)
 			}
@@ -572,6 +598,7 @@ func TestRingStopsOnStateChange(t *testing.T) {
 				return false
 			}
 			b.setErr("answer", nil)
+			s.now = s.now.Add(callSettle)
 			callTestOverlay(u).answer.Emit("clicked")
 			return true
 		}},
@@ -1576,7 +1603,8 @@ func TestCallOverlayFocusAndAnnounce(t *testing.T) {
 func TestCallDevicesWhileRinging(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	b.answer = true
 	c1 := callTestRinging("c1", callTestAlice)
@@ -1835,7 +1863,8 @@ func TestCallOwnChatAndPrune(t *testing.T) {
 func TestCallPendingAppliedOnce(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	var o *callOverlay
 	var ctl *callCtl

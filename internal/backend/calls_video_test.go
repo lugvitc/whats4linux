@@ -26,19 +26,19 @@ func TestPlaceVideoCallOfflineAndGroupGuard(t *testing.T) {
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("video without session: %+v %d", f, seq)
 	}
-	if err := b.SetCallMuted(true); !errors.Is(err, ErrNotReady) {
+	if err := b.SetCallMuted("", true); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("mute without session: %v", err)
 	}
-	if err := b.SetCallCamera(true); !errors.Is(err, ErrNotReady) {
+	if err := b.SetCallCamera("", true); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("camera without session: %v", err)
 	}
 	// With a call manager but no live call, mute matches model.ErrNotAllowed.
 	b.cur().voip = &voip.Manager{}
-	if err := b.SetCallMuted(true); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallMuted("", true); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("mute without call: %v", err)
 	}
 	for _, on := range []bool{true, false} {
-		if err := b.SetCallCamera(on); !errors.Is(err, model.ErrNotAllowed) {
+		if err := b.SetCallCamera("", on); !errors.Is(err, model.ErrNotAllowed) {
 			t.Fatalf("camera %v without call: %v", on, err)
 		}
 	}
@@ -51,9 +51,9 @@ func TestCallFromVideoAndMute(t *testing.T) {
 	b, _ := newTestBackend(t)
 	c := b.callFrom(voip.Info{
 		ID: "c1", Peer: dm, ChatJID: dm, Direction: model.CallIncoming, State: model.CallStateRinging,
-		Video: true, VideoActive: true, Muted: true, CameraOn: true, CameraError: true, VideoError: true,
+		Video: true, VideoActive: true, Muted: true, CameraOn: true, CameraError: true, CameraStarting: true, VideoError: true,
 	})
-	if !c.Video || !c.VideoActive || !c.Muted || !c.CameraOn || !c.CameraError || !c.VideoError || c.ID != "c1" {
+	if !c.Video || !c.VideoActive || !c.Muted || !c.CameraOn || !c.CameraError || !c.CameraStarting || !c.VideoError || c.ID != "c1" {
 		t.Fatalf("call %+v", c)
 	}
 	// A video call logs a video-call row and a missed video-call message.

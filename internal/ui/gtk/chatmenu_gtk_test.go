@@ -132,7 +132,9 @@ func TestChatMenuPinArchiveMute(t *testing.T) {
 	b := timedBackend{newMenuBackend()}
 	s, q := newTestSidebar(t, b)
 	q.runOne(t) // Self
-	s.SetChats(testChats())
+	chats := testChats()
+	chats[3].Unread = 2
+	s.SetChats(chats)
 	defer shownSidebar(t, s, 5)()
 
 	if !s.OpenMenu("g@g.us") || !s.menu.popover.IsVisible() || s.menu.chatID != "g@g.us" {
@@ -160,6 +162,13 @@ func TestChatMenuPinArchiveMute(t *testing.T) {
 	q.runOne(t)
 	if c := b.lastCall(); c.op != "archive" || !c.on {
 		t.Fatalf("call %+v", c)
+	}
+	group, _ := s.list.chat("g@g.us")
+	group.Unread = 0
+	s.list.apply(model.Event{Type: model.EventChatUpdate, Chat: &group})
+	s.refresh()
+	if !s.archivedEntry.IsVisible() || s.archivedCount.IsVisible() {
+		t.Fatalf("zero unread: entry=%v count=%v", s.archivedEntry.IsVisible(), s.archivedCount.IsVisible())
 	}
 
 	// Mute for 8 hours, 1 week, forever; unmute.
@@ -335,7 +344,7 @@ func TestSidebarArchivedView(t *testing.T) {
 	s.SetChats(chats)
 	defer shownSidebar(t, s, 3)()
 
-	if !s.archivedEntry.IsVisible() || s.archive != nil || s.archivedCount.Text() != "2" {
+	if !s.archivedEntry.IsVisible() || s.archive != nil || s.archivedCount.Text() != "1" {
 		t.Fatal("archived entry not shown")
 	}
 	s.archivedEntry.Emit("clicked")
@@ -387,7 +396,7 @@ func TestSidebarArchivedView(t *testing.T) {
 	c, _ := s.list.chat("g@g.us")
 	c.Archived = true
 	s.Apply(model.Event{Type: model.EventChatUpdate, Chat: &c})
-	if !s.archivedEntry.IsVisible() || s.archivedCount.Text() != "1" {
+	if !s.archivedEntry.IsVisible() || s.archivedCount.IsVisible() {
 		t.Fatal("entry after remote archive")
 	}
 	s.ShowArchived(true)

@@ -94,6 +94,8 @@ func callSheetStates() []callSheetState {
 		{name: "15-peer-camera-off", call: mk(active, in, func(c *model.Call) { c.Video, c.CameraOn = true, true })},
 		{name: "16-camera-turning-off", call: mk(active, in, both), cam: callCamera{stopping: true}, frame: [2]int{640, 480}},
 		{name: "17-camera-error", call: mk(active, in, func(c *model.Call) { theirs(c); c.CameraError = true }), frame: [2]int{640, 480}},
+		{name: "18a-sharing", call: mk(active, in, func(c *model.Call) { theirs(c); c.Sharing = true }), frame: [2]int{1280, 720}},
+		{name: "18b-both-share", call: mk(active, in, func(c *model.Call) { theirs(c); c.Sharing, c.PeerSharing = true, true }), frame: [2]int{1280, 720}},
 		{name: "18-ended", call: mk(model.CallStateEnded, in, video)},
 	}
 }

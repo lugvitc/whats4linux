@@ -10,7 +10,7 @@ import (
 func TestFakeVideoCall(t *testing.T) {
 	b := newTB(t, Options{Scenario: "m6", StatusStep: 20 * time.Millisecond})
 	bg := t.Context()
-	if err := b.SetCallMuted(true); err == nil {
+	if err := b.SetCallMuted("", true); err == nil {
 		t.Fatal("mute without a call accepted")
 	}
 	if err := b.PlaceVideoCall(bg, M6CallPeerID); err != nil {
@@ -38,18 +38,18 @@ func TestFakeVideoCall(t *testing.T) {
 	if again, seq2 := b.CallVideo(); seq2 != seq || len(again.Data) != len(f.Data) {
 		t.Fatalf("frame not stable: seq %d -> %d", seq, seq2)
 	}
-	if err := b.SetCallMuted(true); err != nil {
+	if err := b.SetCallMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	// Our camera opens meanwhile: its event may come first.
 	if c := callUntil(t, b, func(c model.Call) bool { return c.Muted && c.CameraOn }); c.State != model.CallStateActive {
 		t.Fatalf("muted %+v", c)
 	}
-	if err := b.SetCallMuted(true); err != nil { // no-op, no event
+	if err := b.SetCallMuted("", true); err != nil { // no-op, no event
 		t.Fatal(err)
 	}
 	noEvent(t, b)
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateEnded))
@@ -66,7 +66,7 @@ func TestFakeIncomingVideoCall(t *testing.T) {
 	if ev.Call.State != model.CallStateRinging || !ev.Call.Video || !ev.Call.VideoActive || ev.Call.Direction != model.CallIncoming {
 		t.Fatalf("ringing %+v", ev.Call)
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, b, func(ev model.Event) bool {
@@ -79,7 +79,7 @@ func TestFakeIncomingVideoCall(t *testing.T) {
 	if f, seq := b.CallVideo(); seq == 0 || len(f.Data) == 0 {
 		t.Fatalf("no frame for incoming video call")
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateIdle))
@@ -90,7 +90,7 @@ func TestFakeIncomingVideoCall(t *testing.T) {
 	if !ev.Call.Video {
 		t.Fatal("second call lost video")
 	}
-	if err := b.RejectCall(); err != nil {
+	if err := b.RejectCall(""); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, b, isType(model.EventCall))
@@ -108,5 +108,5 @@ func TestFakeVoiceCallHasNoVideoFrame(t *testing.T) {
 	if f, seq := b.CallVideo(); seq != 0 || f.Data != nil {
 		t.Fatalf("voice call returned video: %+v %d", f, seq)
 	}
-	_ = b.HangUp()
+	_ = b.HangUp("")
 }
