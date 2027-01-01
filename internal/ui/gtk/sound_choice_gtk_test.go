@@ -82,7 +82,7 @@ func (st *soundTest) file(name string, data []byte) string {
 // plays reports whether k's stream plays file, in a loop or not.
 func (st *soundTest) plays(k soundKind, file string, loop bool) bool {
 	s := sounds.streams[k]
-	return s != nil && s.live() && filepath.Base(s.path) == file && s.mf.Loop() == loop && s.mf.IsPrepared() && s.Playing()
+	return s != nil && s.live() && filepath.Base(s.path) == file && s.loop == loop && s.mf.IsPrepared() && s.Playing()
 }
 
 func TestOwnSoundGivesWayToOurs(t *testing.T) {

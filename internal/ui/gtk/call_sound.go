@@ -401,7 +401,7 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool, limit time.Dura
 		}
 	})
 	if s.live() {
-		s.mf.SetLoop(loop)
+		s.loop = loop
 		s.mf.Pause()
 		if s.mf.IsPrepared() && s.mf.IsSeekable() {
 			s.mf.Seek(0)

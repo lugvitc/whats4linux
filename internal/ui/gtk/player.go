@@ -56,6 +56,7 @@ type mediaStream struct {
 	file     unsafe.Pointer  // mf's GObject (C memory)
 	onChange func()
 	queued   bool // an idle callback is pending
+	loop     bool // starts again at its end (changed)
 	released bool
 	path     string
 	forced   error   // tests: Error() reports this
@@ -75,11 +76,16 @@ var newPlayerStream = newMediaStream
 // newMediaStream opens path (the file is probed asynchronously; "prepared"
 // or "error" is notified later). muted is for good: see silence.
 func newMediaStream(path string, muted, loop bool) *mediaStream {
-	s := &mediaStream{path: path, mf: gtk.NewMediaFileForFilename(path)}
+	var mf *gtk.MediaFile
+	if in := tagFreeStream(path); in != nil {
+		mf = gtk.NewMediaFileForInputStream(in)
+	} else {
+		mf = gtk.NewMediaFileForFilename(path)
+	}
+	s := &mediaStream{path: path, mf: mf, loop: loop}
 	if muted {
 		s.silence()
 	}
-	s.mf.SetLoop(loop)
 	ws := weak.Make(s)
 	changed := func() {
 		if s := ws.Value(); s != nil {
@@ -171,6 +177,12 @@ func (s *mediaStream) changed() {
 		s.queued = false
 		if s.released {
 			return
+		}
+		// Not GTK's own loop: with GTK 4.24 and GStreamer 1.28 it stops, silent,
+		// at the first end, and says nothing.
+		if s.loop && s.mf.Ended() && s.mf.IsSeekable() {
+			s.mf.Seek(0)
+			s.mf.Play()
 		}
 		if s.exclusive && activeStream != s && s.Playing() {
 			claimPlayback(s)

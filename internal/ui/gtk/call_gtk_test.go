@@ -1453,7 +1453,7 @@ func TestSoundPlayer(t *testing.T) {
 	// A loop with its file ready starts at once and stop releases it.
 	stop = loopSound(h, soundRing, "")
 	ring := sounds.streams[soundRing]
-	if ring == nil || !ring.live() || !ring.mf.Loop() {
+	if ring == nil || !ring.live() || !ring.loop {
 		t.Fatal("loop not started")
 	}
 	stop()
