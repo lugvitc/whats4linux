@@ -80,7 +80,7 @@ func QuoteSelection(m model.Message, shown string, start, end int, name NameFunc
 		return ""
 	}
 	selection := shown[start:end]
-	if shown != m.Text && HasMention(m.Entities) {
+	if shown != m.Text {
 		expanded, _, reps := expandMentions(m.Text, m.Entities, name)
 		if expanded == shown {
 			delta := 0

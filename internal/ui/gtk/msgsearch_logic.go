@@ -8,7 +8,6 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -53,7 +52,7 @@ func buildSearchHits(msgs []model.Message, term string, now time.Time, name view
 	}
 	out := make([]msgSearchHit, 0, len(msgs))
 	for _, m := range msgs {
-		if m.Text != "" && hasMention(m.Entities) {
+		if m.Text != "" && view.HasMentionText(m.Text, m.Entities) {
 			m.Text, _ = view.RichTextWithNames(m.Text, m.Entities, name)
 		}
 		text, placeholder := view.SearchResultText(m)
@@ -73,15 +72,6 @@ func buildSearchHits(msgs []model.Message, term string, now time.Time, name view
 		})
 	}
 	return out
-}
-
-func hasMention(ents []model.Entity) bool {
-	for _, e := range ents {
-		if e.Type == textfmt.Mention && e.Data != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // searchNames resolves mentioned JIDs for result snippets off the main

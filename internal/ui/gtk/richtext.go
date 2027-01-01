@@ -98,7 +98,11 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: link})
 			add(attrUnderline)
 		} else if sp.Mention != "" {
-			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: mention})
+			color := mention
+			if view.MentionGroup(sp.Mention) {
+				color = link // group mentions use the link green
+			}
+			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: color})
 		}
 		if sp.Quote {
 			out = append(out, attrSpec{kind: attrAlpha, start: sp.Start, end: sp.End, alpha: quoteAlpha})
@@ -151,7 +155,7 @@ type textTarget struct{ url, jid string }
 func targetAt(spans []view.AttrSpan, i int) textTarget {
 	for _, sp := range spans {
 		if i >= sp.Start && i < sp.End {
-			if view.MentionUser(sp.Mention) != "" {
+			if view.MentionUser(sp.Mention) != "" && !view.MentionGroup(sp.Mention) {
 				return textTarget{jid: sp.Mention}
 			}
 			return textTarget{url: sp.Link}
