@@ -5,6 +5,7 @@ package gtkui
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -223,6 +224,44 @@ func TestEventIncoming(t *testing.T) {
 			u.c.host().CloseSidePanel("")
 			return true
 		}}, sbStepPainted(8))...)
+}
+
+// One guest is a person, more are people.
+func TestEventGuestCounts(t *testing.T) {
+	isolateExtensions(t)
+	registerEvents()
+	guest := func(id string, r model.EventRSVP) model.EventGuest {
+		return model.EventGuest{JID: id + "@s.whatsapp.net", Name: id, Response: r}
+	}
+	going, maybe := model.EventRSVPGoing, model.EventRSVPMaybe
+	runUISteps(t, newM5(t), Options{}, steps(stepLoaded, uiStep{"counts", func(u *ui) bool {
+		for _, c := range []struct {
+			ev      model.CalendarEvent
+			guests  []model.EventGuest
+			summary string
+			groups  []string
+		}{
+			{model.CalendarEvent{}, nil, "0 people responded", nil},
+			{model.CalendarEvent{Going: 1}, nil, "1 person responded", nil},
+			{model.CalendarEvent{Going: 1, Maybe: 1}, nil, "2 people responded", nil},
+			{model.CalendarEvent{}, []model.EventGuest{guest("a", going)}, "1 person responded", []string{"1 person"}},
+			{model.CalendarEvent{}, []model.EventGuest{guest("a", going), guest("b", going), guest("c", maybe), guest("d", model.EventRSVPNone)},
+				"3 people responded", []string{"2 people", "1 person", "1 person"}},
+		} {
+			d := newEventDetails(u.c.host(), c.ev)
+			d.list = gtk.NewBox(gtk.OrientationVertical, 0)
+			d.renderGuests(c.guests)
+			var groups []string
+			for _, w := range setTestFind(d.list, "event-guest-heading") {
+				groups = append(groups, w.LastChild().(*gtk.Label).Text())
+			}
+			if d.summary.Text() != c.summary || !slices.Equal(groups, c.groups) {
+				t.Errorf("%+v %d guests: %q %q, want %q %q", c.ev, len(c.guests), d.summary.Text(), groups, c.summary, c.groups)
+			}
+			d.close()
+		}
+		return true
+	}})...)
 }
 
 func TestEventInvite(t *testing.T) {

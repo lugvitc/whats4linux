@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
@@ -57,18 +56,10 @@ func callMissed(c model.CallRecord) bool {
 }
 
 func callStamp(at, now time.Time) string {
-	y, m, d := now.Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	switch {
-	case !at.Before(today):
+	if at.After(now) || view.SameDay(now, at) {
 		return view.Clock(at)
-	case !at.Before(today.AddDate(0, 0, -1)):
-		return i18n.T("Yesterday")
-	case !at.Before(today.AddDate(0, 0, -6)):
-		return at.Weekday().String()
-	default:
-		return view.Date(at)
 	}
+	return view.DaySeparatorLabel(at.In(now.Location()), now)
 }
 
 func dialJID(input string) string {

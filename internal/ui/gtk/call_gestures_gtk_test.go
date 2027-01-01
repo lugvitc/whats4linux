@@ -343,7 +343,7 @@ func TestRaisedHands(t *testing.T) {
 		emit(),
 		camWaitFor("no marks", marks, "Eve, zoe · Ringing: Ben, +49301234567"),
 		emit(0, 1, 3),
-		floatTestWant("two at once, and not who left", "✋ Eve raised their hand ×2", "✋ Eve and 1 other raised their hand"),
+		floatTestWant("two at once, and not who left", "✋ Eve raised their hand ×2", "✋ Eve and 1 other raised their hands"),
 		camDo("another call", func(u *ui) {
 			c := hands(0)
 			c.ID = "g2"

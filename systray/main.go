@@ -119,6 +119,11 @@ func sendCommand(cmd string) {
 }
 
 func main() {
+	menu, err := socket.HelperMenuTexts(os.Getenv)
+	if err != nil {
+		fmt.Println("The tray is started by Whats4Linux:", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := connectSocket(); err != nil {
 			fmt.Println("Whats4Linux not running, exiting systray.")
@@ -136,7 +141,7 @@ func main() {
 	systray.Run(func() {
 		systray.SetTemplateIcon(icon, icon)
 		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
-		mQuitOrig := systray.AddMenuItem("Quit", "Quit the whole app")
+		mQuitOrig := systray.AddMenuItem(menu.Quit, "")
 		go func() {
 			<-mQuitOrig.ClickedCh
 			fmt.Println("Requesting quit")
@@ -145,9 +150,9 @@ func main() {
 			fmt.Println("Finished quitting")
 		}()
 		var mShow, mHide *systray.MenuItem
-		mShow = systray.AddMenuItem("Open", "Open Whats4Linux window")
+		mShow = systray.AddMenuItem(menu.Open, "")
 		mShow.Hide()
-		mHide = systray.AddMenuItem("Hide", "Hide Whats4Linux window")
+		mHide = systray.AddMenuItem(menu.Hide, "")
 		go func() {
 			for {
 				<-mHide.ClickedCh
@@ -174,7 +179,7 @@ func main() {
 		// Checkbox mirroring the app's global notification switch. The app is
 		// authoritative: clicking sends a toggle and the app replies with the
 		// new state, which checks/unchecks the item.
-		mNotifs := systray.AddMenuItemCheckbox("Notifications", "Enable or disable desktop notifications", true)
+		mNotifs := systray.AddMenuItemCheckbox(menu.Notifications, "", true)
 		go func() {
 			for {
 				<-mNotifs.ClickedCh

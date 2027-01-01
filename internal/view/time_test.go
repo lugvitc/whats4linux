@@ -1,8 +1,11 @@
 package view
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
 )
 
 func mustLoc(t *testing.T, name string) *time.Location {
@@ -117,5 +120,54 @@ func TestDaySeparatorLabelStraddlesDST(t *testing.T) {
 	}
 	if got := DaySeparatorLabel(time.Date(2026, 3, 24, 12, 0, 0, 0, berlin), now); got != "24/3/2026" {
 		t.Errorf("7 days ago across DST: %q", got)
+	}
+}
+
+func TestDayAndMonthNames(t *testing.T) {
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		if got := WeekdayName(d); got != d.String() {
+			t.Errorf("%v: %q", d, got)
+		}
+	}
+	for m := time.January; m <= time.December; m++ {
+		if got := MonthName(m); got != m.String() {
+			t.Errorf("%v: %q", m, got)
+		}
+		if got := MonthAbbr(m); got != m.String()[:3] {
+			t.Errorf("%v: short %q", m, got)
+		}
+	}
+}
+
+// Every label with the name of a day follows the app's language.
+func TestDayLabelsAreTranslated(t *testing.T) {
+	const tag = "x-viewtime"
+	if !slices.ContainsFunc(i18n.Languages(), func(l i18n.Language) bool { return l.Tag == tag }) { // -count
+		i18n.Register(tag, tag, map[string]string{"Today": "Heute", "Yesterday": "Gestern", "Monday": "Montag", "Jan": "Jän", "January": "Jänner"})
+	}
+	if err := i18n.SetLanguage(tag); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = i18n.SetLanguage("en") })
+	now := time.Date(2026, 8, 12, 16, 1, 0, 0, time.UTC) // a Wednesday
+	at := func(day int) time.Time { return time.Date(2026, 8, day, 9, 5, 0, 0, time.UTC) }
+	clock := Clock(at(1))
+	for got, want := range map[string]string{
+		DaySeparatorLabel(at(12), now): "Heute",
+		DaySeparatorLabel(at(11), now): "Gestern",
+		DaySeparatorLabel(at(10), now): "Montag",
+		DaySeparatorLabel(at(5), now):  "5/8/2026",
+		ChatTimeLabel(at(11), now):     "Gestern",
+		ReceiptTime(at(12), now):       "Heute " + clock,
+		ReceiptTime(at(10), now):       "Montag " + clock,
+		ReceiptTime(at(5), now):        "5/8/2026 " + clock,
+		ReceiptTime(time.Time{}, now):  "—",
+		MonthName(time.January):        "Jänner",
+		MonthAbbr(time.January):        "Jän",
+		MonthName(time.March):          "March", // no translation
+	} {
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }

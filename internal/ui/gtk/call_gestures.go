@@ -212,7 +212,7 @@ func showRaisedHands(h *Host, c model.Call) {
 	for _, p := range news {
 		who, names = who+" "+p.ID, append(names, callPersonName(p))
 	}
-	text := i18n.Tf("%s raised their hand", callNameAndOthers(names))
+	text := fmt.Sprintf(i18n.N("%s raised their hand", "%s raised their hands", len(names)), callNameAndOthers(names))
 	if ctl.overlay.floats.add(who, text, callHandEmoji) {
 		callA11yAnnounce(ctl.overlay.root, text)
 	}

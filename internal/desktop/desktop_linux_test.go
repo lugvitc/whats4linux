@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lugvitc/whats4linux/packaging"
 )
 
 func put(t *testing.T, path string, data []byte) {
@@ -87,7 +89,7 @@ func TestIntegratePreservesUserFiles(t *testing.T) {
 				put(t, entry, nil)
 			case "edited":
 				put(t, entry, bytes.Replace(old, []byte("Name=Whats4Linux"), []byte("Name=Custom"), 1))
-				put(t, icon, appIcon)
+				put(t, icon, packaging.Icon)
 			case "edited without icon":
 				put(t, entry, append(old, "NoDisplay=true\n"...))
 			case "custom icon":

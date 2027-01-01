@@ -29,7 +29,9 @@ import (
 //     of a type from a package it does not load), when the layout is a
 //     constant that time.Time.Format would rewrite;
 //   - a call of time.Time's Hour, Minute or Clock: a clock taken apart to
-//     be written by hand (fmt.Sprintf("%02d:%02d", t.Hour(), t.Minute())).
+//     be written by hand (fmt.Sprintf("%02d:%02d", t.Hour(), t.Minute()));
+//   - String of a time.Weekday or time.Month: always English, unlike
+//     view.WeekdayName and view.MonthName.
 //
 // Format functions and methods of anything else (textfmt.Format,
 // currency.Format, a Format method of an own type) are not its business.
@@ -270,7 +272,7 @@ func tlPrivateLayout(info *types.Info, call *ast.CallExpr) (what string, found b
 		return "", false
 	}
 	name := sel.Sel.Name
-	if name != "Format" && name != "AppendFormat" && name != "Hour" && name != "Minute" && name != "Clock" {
+	if name != "Format" && name != "AppendFormat" && name != "Hour" && name != "Minute" && name != "Clock" && name != "String" {
 		return "", false
 	}
 	if id, ok := sel.X.(*ast.Ident); ok {
@@ -279,16 +281,19 @@ func tlPrivateLayout(info *types.Info, call *ast.CallExpr) (what string, found b
 		}
 	}
 	// The method the selector resolved to, if the check could resolve it.
-	resolved, ofTime := false, false
+	resolved, ofTime := false, ""
 	if s := info.Selections[sel]; s != nil {
 		if m, ok := s.Obj().(*types.Func); ok {
 			resolved = true
 			if recv := m.Type().(*types.Signature).Recv(); recv != nil {
-				ofTime = tlIsTime(recv.Type())
+				ofTime = tlTimeType(recv.Type())
 			}
 		}
 	}
-	if resolved && !ofTime {
+	if name == "String" {
+		return ofTime + ".String()", ofTime == "Weekday" || ofTime == "Month"
+	}
+	if resolved && ofTime != "Time" {
 		return "", false // the method of another type
 	}
 	switch name {
@@ -319,13 +324,17 @@ func tlPrivateLayout(info *types.Info, call *ast.CallExpr) (what string, found b
 	return "", false
 }
 
-// tlIsTime reports whether t is time.Time or a pointer to it.
-func tlIsTime(t types.Type) bool {
+// tlTimeType is the name of t (or of what it points to) in package time, ""
+// for any other type.
+func tlTimeType(t types.Type) string {
 	if p, ok := types.Unalias(t).(*types.Pointer); ok {
 		t = p.Elem()
 	}
 	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time"
+	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "time" {
+		return ""
+	}
+	return n.Obj().Name()
 }
 
 // tlIsLayout reports whether s is a layout for time.Time.Format: whether
@@ -398,7 +407,9 @@ var _, _ = fmt.Sprint, strconv.Itoa
 		{"seconds as minutes and seconds", `func f(secs int) string { return fmt.Sprintf("%d:%02d", secs/60, secs%60) }`, nil},
 		{"numbers", `func f(n int64) string { return strconv.FormatInt(n, 10) + strconv.Itoa(15) }`, nil},
 		{"reading a time", `func f(s string) (time.Time, error) { return time.Parse("2006-01-02", s) }`, nil},
-		{"a weekday's name", `func f(t time.Time) string { return t.Weekday().String() }`, nil},
+		{"a weekday's name", `func f(t time.Time) string { return t.Weekday().String() }`, []string{`f: Weekday.String()`}},
+		{"a month's name", `func f(m time.Month) string { return m.String()[:3] }`, []string{`f: Month.String()`}},
+		{"String of a duration, an own type, an unresolved one", "type day int\nfunc (day) String() string { return \"\" }\nfunc f(d time.Duration, o day, m model.Message) string { return d.String() + o.String() + m.At.String() }", nil},
 		{"the shared formatters", `func f(t time.Time) string { return view.Date(t) + " " + view.Clock(t) }`, nil},
 		{"arithmetic on times", `func f(t, u time.Time) float64 { return t.Add(time.Hour).Sub(u).Hours() + float64(t.Unix()) }`, nil},
 		{"an Hour method of an own type", "type shift struct{}\nfunc (shift) Hour() int { return 8 }\nfunc f(s shift) int { return s.Hour() }", nil},
@@ -448,7 +459,6 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 
 		// Event date picker, editable clock fields and calendar export.
 		`gtk/events_create.go: defaultEventStart: Hour()`:          "round the suggested start to the next hour",
-		`gtk/events_create.go: eventInputDate: "2 January 2006"`:   "date picker spells out the month to disambiguate day and month",
 		`gtk/events_create.go: read: Hour()`:                       "validate the event time, including DST gaps",
 		`gtk/events_create.go: read: Minute()`:                     "validate the event time, including DST gaps",
 		`gtk/events_create.go: timePicker: Hour()`:                 "set the picker hour",
@@ -466,7 +476,7 @@ func TestNoPrivateTimeLayouts(t *testing.T) {
 			key := filepath.Base(abs) + "/" + f.String()
 			found[key] = true
 			if allowed[key] == "" {
-				t.Errorf("%s writes a time in a form of its own: use view.Clock / view.Date", key)
+				t.Errorf("%s writes a time in a form of its own: use view.Clock, Date, WeekdayName or MonthName", key)
 			}
 		}
 	}

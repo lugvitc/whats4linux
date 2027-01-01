@@ -76,6 +76,7 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 
 func TestSettingsFromMapFallbacks(t *testing.T) {
 	d := model.DefaultSettings()
+	english := func(s *model.Settings) { s.Language = "en" }
 	if got := settingsFromMap(nil); !reflect.DeepEqual(got, d) {
 		t.Fatalf("nil map %+v", got)
 	}
@@ -137,12 +138,13 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"language with space", map[string]any{keyLanguage: "en US"}, nil},
 		{"language empty", map[string]any{keyLanguage: ""}, nil},
 		{"language too long", map[string]any{keyLanguage: strings.Repeat("a", 36)}, nil},
+		{"language system", map[string]any{keyLanguage: "system"}, nil},
 		{"language ok", map[string]any{keyLanguage: "de"}, func(s *model.Settings) { s.Language = "de" }},
 		// The old React app saved display names: they load as codes.
-		{"language display name", map[string]any{keyLanguage: "English"}, nil},
-		{"language name any case", map[string]any{keyLanguage: "eNGLISH"}, nil},
-		{"language code any case", map[string]any{keyLanguage: "EN"}, nil},
-		{"language padded code", map[string]any{keyLanguage: " en "}, nil},
+		{"language display name", map[string]any{keyLanguage: "English"}, english},
+		{"language name any case", map[string]any{keyLanguage: "eNGLISH"}, english},
+		{"language code any case", map[string]any{keyLanguage: "EN"}, english},
+		{"language padded code", map[string]any{keyLanguage: " en "}, english},
 		{"language legacy name", map[string]any{keyLanguage: "Spanish"}, func(s *model.Settings) { s.Language = "es" }},
 		{"language unknown tag kept", map[string]any{keyLanguage: "xx-YY"}, func(s *model.Settings) { s.Language = "xx-YY" }},
 		{"language blank", map[string]any{keyLanguage: "   "}, nil},

@@ -34,7 +34,7 @@ func settingsGeneralRows(*Host) []settingsRow {
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}))
 	}
 
-	langs := i18n.Languages()
+	langs := languageOptions()
 	names := make([]string, len(langs))
 	for i, l := range langs {
 		names[i] = l.Name
@@ -61,6 +61,11 @@ func settingsGeneralRows(*Host) []settingsRow {
 			func(s *model.Settings, i int) { s.Renderer = view.Renderers[i] }),
 		settingsTextRow(i18n.T("Applies after restart. The GSK_RENDERER environment variable overrides it."), "settings-row-desc"),
 	)
+}
+
+// languageOptions is what the language setting offers.
+func languageOptions() []i18n.Language {
+	return append([]i18n.Language{{Tag: model.LanguageSystem, Name: i18n.T("System default")}}, i18n.Languages()...)
 }
 
 // languageIndex is the entry of langs a saved language selects: a code or
