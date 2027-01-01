@@ -756,3 +756,103 @@ func TestVoiceSenderAvatar(t *testing.T) {
 		t.Fatalf("voice rebind calls = %d, want 3", b.count(alice))
 	}
 }
+
+// TestSenderAvatarNameUpdateAfterAsyncResolve covers async sender-name
+// resolution for voice-note and poll voter avatars. When Host.Name does
+// not yet know a JID at bind time (the avatar shows fallback initials,
+// tooltip and accessible label), the name should update after the
+// background lookup completes and bumps the names generation.
+func TestSenderAvatarNameUpdateAfterAsyncResolve(t *testing.T) {
+	testUI(t)
+	// registerPlayerForTest calls isolateExtensions internally, and
+	// registerPollExtensions must follow it.
+	registerPlayerForTest(t)
+	registerPollExtensions()
+	stubStreams(t, nil)
+
+	const unknownJID = "unknown@s.whatsapp.net"
+	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
+	// Start with no contact name — the JID is unknown at bind time.
+	env := newAvatarTestEnv(t, &senderAvatarBackend{}, chat, nil)
+	row := env.row()
+	defer row.release()
+
+	// ----- Voice note: unknown sender name, avatar shows fallback -----
+	vm := audioMsg("v-unknown", "/a.wav", true, 4*time.Second, model.MediaReady)
+	vm.ChatID = chat.ID
+	vm.SenderID = unknownJID
+	vm.SenderName = "" // no cached sender name either
+	vm.FromMe = false
+
+	row.bind(msgRow(vm), true)
+	a, ok := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
+	if !ok || a == nil {
+		t.Fatal("audio part not created")
+	}
+
+	// Without a known name, the avatar shows fallback initials and the
+	// "~ Unknown" label (senderName("")).
+	if a.avatar.name != "" {
+		t.Fatalf("voice avatar name should be empty before resolve, got %q", a.avatar.name)
+	}
+	fallbackLabel := a.avatar.root.TooltipText()
+	wantFallback := "~ Unknown"
+	if fallbackLabel != wantFallback {
+		t.Fatalf("voice avatar fallback label before resolve: got %q, want %q", fallbackLabel, wantFallback)
+	}
+	if !gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel) {
+		t.Fatal("voice avatar should have an accessible label before resolve")
+	}
+
+	// ----- Poll: unknown voter name, avatar shows JID fallback -----
+	pm := pollTestMsg("poll-unknown", 1, pollTestVote(unknownJID, false, "Goa"))
+	row.bind(msgRow(pm), true)
+	p := pollTestPart(row)
+	if p == nil || len(p.rows) == 0 || len(p.rows[0].avs) == 0 {
+		t.Fatal("poll voter avatar not created")
+	}
+	pollAv := p.rows[0].avs[0]
+	wantPollFallback := "unknown"
+	if pollAv.name != wantPollFallback {
+		t.Fatalf("poll voter name before resolve: got %q, want %q (JID fallback)", pollAv.name, wantPollFallback)
+	}
+	fallbackPollLabel := pollAv.root.TooltipText()
+	if fallbackPollLabel != wantPollFallback {
+		t.Fatalf("poll voter tooltip before resolve: got %q, want %q", fallbackPollLabel, wantPollFallback)
+	}
+	if !gtk.TestAccessibleHasProperty(pollAv.root, gtk.AccessiblePropertyLabel) {
+		t.Fatal("poll voter avatar should have an accessible label before resolve")
+	}
+
+	// ----- Async resolve completes: name arrives -----
+	resolvedName := "Alice Johnson"
+	env.v.ctl.contactNames = map[string]string{unknownJID: resolvedName}
+	env.v.ctl.namesGen++
+	// Re-bind the voice row — the new namesGen makes sameBinding detect a
+	// change and rebindNames calls Bind on parts with UsesNames.
+	row.bind(msgRow(vm), true)
+
+	// Voice avatar should now show the resolved name.
+	if a.avatar.name != resolvedName {
+		t.Fatalf("voice avatar name after resolve: got %q, want %q", a.avatar.name, resolvedName)
+	}
+	if a.avatar.root.TooltipText() != resolvedName {
+		t.Fatalf("voice avatar tooltip after resolve: got %q, want %q", a.avatar.root.TooltipText(), resolvedName)
+	}
+	if !gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel) {
+		t.Fatal("voice avatar should have accessible label after resolve")
+	}
+
+	// Re-bind the poll row.
+	row.bind(msgRow(pm), true)
+	pollAv2 := p.rows[0].avs[0]
+	if pollAv2.name != resolvedName {
+		t.Fatalf("poll voter name after resolve: got %q, want %q", pollAv2.name, resolvedName)
+	}
+	if pollAv2.root.TooltipText() != resolvedName {
+		t.Fatalf("poll voter tooltip after resolve: got %q, want %q", pollAv2.root.TooltipText(), resolvedName)
+	}
+	if !gtk.TestAccessibleHasProperty(pollAv2.root, gtk.AccessiblePropertyLabel) {
+		t.Fatal("poll voter should have accessible label after resolve")
+	}
+}

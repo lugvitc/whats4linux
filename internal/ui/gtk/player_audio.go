@@ -27,7 +27,7 @@ func init() { registerAudioPart() }
 func registerAudioPart() {
 	registerBubblePart(BubblePartSpec{
 		ID: "media.audio", Slot: SlotContent, Kinds: []model.MessageKind{model.KindAudio},
-		Caption: CaptionHidden, New: newAudioPart,
+		Caption: CaptionHidden, UsesNames: true, New: newAudioPart,
 	})
 }
 
