@@ -14,6 +14,7 @@ func TestMain(m *testing.M) {
 	if _, ok := os.LookupEnv(envGSKRenderer); !ok {
 		os.Setenv(envGSKRenderer, rendererCairo)
 	}
+	os.Setenv("LANGUAGE", "en") // the tests read the English texts
 	// Tests play sounds: what soundMemory knows about the user's sound
 	// server must not change with them.
 	dir, err := os.MkdirTemp("", "w4l-sound")

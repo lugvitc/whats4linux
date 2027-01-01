@@ -277,7 +277,7 @@ func (l *starredList) row(m model.Message, now time.Time) *gtk.ListBoxRow {
 	who.SetXAlign(0)
 	who.SetHExpand(true)
 	who.SetEllipsize(pango.EllipsizeEnd)
-	when := gtk.NewLabel(starredTimeT(view.ChatTimeLabel(m.At, now)))
+	when := gtk.NewLabel(view.ChatTimeLabel(m.At, now))
 	when.AddCSSClass("starred-time")
 	top := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	top.Append(who)
@@ -391,14 +391,6 @@ func starredWho(h *Host, m model.Message, withChat bool, names map[string]string
 		return sender
 	}
 	return sender + " ▸ " + chat
-}
-
-// starredTimeT translates view.ChatTimeLabel's "Yesterday".
-func starredTimeT(s string) string {
-	if s == "Yesterday" {
-		return i18n.T("Yesterday")
-	}
-	return s
 }
 
 // starredSnippetText is a row's text: the message text (formatting

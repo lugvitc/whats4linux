@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strings"
 	"sync"
 
 	"github.com/getlantern/systray"
@@ -119,23 +118,12 @@ func sendCommand(cmd string) {
 	}
 }
 
-func isGermanLocale() bool {
-	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := strings.ToLower(strings.TrimSpace(os.Getenv(key))); v != "" {
-			return strings.HasPrefix(v, "de")
-		}
-	}
-	return false
-}
-
-func tr(en, de string) string {
-	if isGermanLocale() {
-		return de
-	}
-	return en
-}
-
 func main() {
+	menu, err := socket.HelperMenuTexts(os.Getenv)
+	if err != nil {
+		fmt.Println("The tray is started by Whats4Linux:", err)
+		os.Exit(1)
+	}
 	go func() {
 		if err := connectSocket(); err != nil {
 			fmt.Println("Whats4Linux not running, exiting systray.")
@@ -153,7 +141,7 @@ func main() {
 	systray.Run(func() {
 		systray.SetTemplateIcon(icon, icon)
 		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
-		mQuitOrig := systray.AddMenuItem(tr("Quit", "Beenden"), tr("Quit the whole app", "Anwendung vollständig beenden"))
+		mQuitOrig := systray.AddMenuItem(menu.Quit, "")
 		go func() {
 			<-mQuitOrig.ClickedCh
 			fmt.Println("Requesting quit")
@@ -162,9 +150,9 @@ func main() {
 			fmt.Println("Finished quitting")
 		}()
 		var mShow, mHide *systray.MenuItem
-		mShow = systray.AddMenuItem(tr("Open", "Öffnen"), tr("Open Whats4Linux window", "Whats4Linux-Fenster öffnen"))
+		mShow = systray.AddMenuItem(menu.Open, "")
 		mShow.Hide()
-		mHide = systray.AddMenuItem(tr("Hide", "Ausblenden"), tr("Hide Whats4Linux window", "Whats4Linux-Fenster ausblenden"))
+		mHide = systray.AddMenuItem(menu.Hide, "")
 		go func() {
 			for {
 				<-mHide.ClickedCh
@@ -191,7 +179,7 @@ func main() {
 		// Checkbox mirroring the app's global notification switch. The app is
 		// authoritative: clicking sends a toggle and the app replies with the
 		// new state, which checks/unchecks the item.
-		mNotifs := systray.AddMenuItemCheckbox(tr("Notifications", "Benachrichtigungen"), tr("Enable or disable desktop notifications", "Desktop-Benachrichtigungen aktivieren oder deaktivieren"), true)
+		mNotifs := systray.AddMenuItemCheckbox(menu.Notifications, "", true)
 		go func() {
 			for {
 				<-mNotifs.ClickedCh

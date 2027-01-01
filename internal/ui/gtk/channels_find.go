@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,10 +119,12 @@ func channelChat(c model.ChannelSummary) model.Chat {
 	return model.Chat{ID: c.ID, Name: c.Name, Kind: model.ChatNewsletter, Channel: &c}
 }
 
+// channelFollowers is the follower count n, written as count.
+func channelFollowers(n int, count string) string {
+	return fmt.Sprintf(i18n.N("%s follower", "%s followers", n), count)
+}
+
 func channelFollowerCount(n int, region string) string {
-	if n == 1 {
-		return i18n.T("1 follower")
-	}
 	type unit struct {
 		value int
 		label string
@@ -132,11 +135,10 @@ func channelFollowerCount(n int, region string) string {
 	}
 	for _, u := range units {
 		if n >= u.value {
-			text := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/float64(u.value)), ".0")
-			return i18n.Tf("%s followers", text+u.label)
+			return channelFollowers(n, strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/float64(u.value)), ".0")+u.label)
 		}
 	}
-	return i18n.Tf("%d followers", n)
+	return channelFollowers(n, strconv.Itoa(n))
 }
 
 func (d *channelBrowser) appendSuggestion(box *gtk.Box, c model.ChannelSummary, home bool) {

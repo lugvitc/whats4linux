@@ -105,12 +105,67 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 - Recycle rows (`GtkListView`) for long lists; avoid rebuilding widgets
 - Be mindful of redraws: idle CPU must stay near zero
 
+### **General solutions**
+
+Solve the whole kind of problem, not only the case in front of you. Another
+language, platform, theme or file type should need new data, not new code.
+
+- **No code for a single value.** Do not name or write a function for one
+  language, one chat, one distribution or one device. Pass the value in, or look
+  it up in a table or registry.
+- **Use what is there.** Most things already have one place: texts in
+  `internal/i18n`, settings in `model.Settings`, parts of the window in the
+  registries of `internal/ui/gtk/registry.go`. Extend that place instead of adding
+  a second way beside it.
+- **Ask the owner.** Read a value from the part that owns it. The language is the
+  app's setting, for example, not the locale of the system.
+- **Think of the second case.** If it would need a copy of your function, one more
+  parameter or one more `if`, make the first one general.
+- **General is not speculative.** Do not add options, interfaces or layers that
+  nothing uses yet.
+
+```go
+// Wrong: works for one language, and each further one changes every call.
+func tr(en, fr string) string {
+	if isFrenchLocale() {
+		return fr
+	}
+	return en
+}
+label := tr("Quit", "Quitter")
+
+// Right: works for every language that has a catalog.
+label := i18n.T("Quit")
+```
+
+### **Translations**
+
+- Every new text the user sees goes through `i18n.T`, `i18n.Tf` or `i18n.N`.
+  A text with a number that can be one uses `i18n.N`, so every language can have
+  a singular.
+- Names of days and months come from `view.WeekdayName`, `view.MonthName` and
+  `view.MonthAbbr`; dates and times from `view.Date` and `view.Clock`.
+- A language is one file, `internal/i18n/catalog_<tag>.go`. The rules are in
+  `internal/i18n/catalog_doc.go`. Apart from tests and data files such as the
+  desktop entry, adding a language changes no other file. The tests check every
+  catalog, so a new one needs no test of its own. It may be incomplete: a missing
+  text shows in English. This lists what each language lacks:
+  `go test -v -run TestCatalogLint ./internal/i18n`
+- If a text cannot be translated yet, make it translatable for all languages, in
+  a commit of its own.
+- Programs that the app starts, such as the tray helper, follow the language of
+  the app. The app gives them the translated texts; they hold no translations and
+  do not read the locale of the system.
+
 ---
 
 ## 🧪 Testing & Validation
 
 Before submitting a pull request, ensure:
 - `go vet ./...` and `go test -race ./...` pass
+- The code is formatted with the Go version in `go.mod`, as CI does. Another
+  version can format the same file differently:
+  `GOTOOLCHAIN=go$(go list -m -f '{{.GoVersion}}') go fmt ./...`
 - `go test ./internal/ui/gtk/` passes on a desktop session (GTK display
   tests skip without a display and are excluded from `-race` builds)
 - Basic flows work as expected (`--fake default`, `--fake live`):

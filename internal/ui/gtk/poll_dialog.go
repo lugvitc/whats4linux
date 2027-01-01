@@ -355,7 +355,7 @@ func (d *pollDialog) build() gtk.Widgetter {
 	for _, entry := range []*gtk.Entry{d.endDay, d.endHour, d.endMinute, d.endPeriod} {
 		entry.SetMaxLength(2)
 	}
-	d.endMonth.SetMaxLength(9)
+	d.endMonth.SetMaxLength(20) // longer than any month name
 	d.endYear.SetMaxLength(4)
 	for _, field := range []struct {
 		entry *gtk.Entry
@@ -367,7 +367,7 @@ func (d *pollDialog) build() gtk.Widgetter {
 		setAccessibleLabel(field.entry, field.label)
 	}
 	d.endYear.SetText(strconv.Itoa(next.Year()))
-	d.endMonth.SetText(next.Month().String())
+	d.endMonth.SetText(view.MonthName(next.Month()))
 	d.endDay.SetText(strconv.Itoa(next.Day()))
 	d.endHour.SetText(next.Format("03"))
 	d.endMinute.SetText(next.Format("04"))
@@ -376,7 +376,7 @@ func (d *pollDialog) build() gtk.Widgetter {
 	d.endCalendar.SelectDay(glibv2.NewDateTimeLocal(next.Year(), int(next.Month()), next.Day(), 12, 0, 0))
 	d.endCalendar.ConnectDaySelected(func() {
 		d.endYear.SetText(strconv.Itoa(d.endCalendar.Year()))
-		d.endMonth.SetText(time.Month(d.endCalendar.Month() + 1).String())
+		d.endMonth.SetText(view.MonthName(time.Month(d.endCalendar.Month() + 1)))
 		d.endDay.SetText(strconv.Itoa(d.endCalendar.Day()))
 		d.edited()
 	})
@@ -678,7 +678,7 @@ func (d *pollDialog) validEndDate() bool {
 
 func (d *pollDialog) endMonthNumber() int {
 	for m := time.January; m <= time.December; m++ {
-		if strings.EqualFold(strings.TrimSpace(d.endMonth.Text()), m.String()) {
+		if strings.EqualFold(strings.TrimSpace(d.endMonth.Text()), view.MonthName(m)) {
 			return int(m)
 		}
 	}

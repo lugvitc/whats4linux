@@ -25,6 +25,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/notify"
 	"github.com/lugvitc/whats4linux/internal/updater"
 	"github.com/lugvitc/whats4linux/internal/view"
+	"github.com/lugvitc/whats4linux/shared/socket"
 )
 
 // The separate AppIndicator process and XDG login entry are Linux integrations.
@@ -109,7 +110,8 @@ const settingsLoadTimeout = 3 * time.Second
 // loadSavedSettings reads the saved settings when the backend has a
 // settings service (nil otherwise or on error) and switches the UI
 // language to the saved one before any widget is built (a language change
-// applies at the next start). The returned Language is a registered tag.
+// applies at the next start). The returned Language is a registered tag or
+// model.LanguageSystem.
 func loadSavedSettings(b model.Backend) *model.Settings {
 	ss, ok := b.(model.SettingsService)
 	if !ok {
@@ -122,19 +124,24 @@ func loadSavedSettings(b model.Backend) *model.Settings {
 		log.Printf("gtkui: load settings: %v", err)
 		return nil
 	}
-	// A code or a display name (the old app saved "English"); a language
-	// without a catalog keeps the default with one warning.
-	tag, ok := i18n.Resolve(s.Language)
-	if !ok {
-		log.Printf("gtkui: language %.40q is not available, using %s", s.Language, tag)
+	var tag string
+	if s.Language == model.LanguageSystem {
+		tag = i18n.Match(glib.GetLanguageNames())
+	} else {
+		// A code or a display name (the old app saved "English"); a language
+		// without a catalog keeps the default with one warning.
+		tag, ok = i18n.Resolve(s.Language)
+		if !ok {
+			log.Printf("gtkui: language %.40q is not available, using %s", s.Language, tag)
+		}
+		s.Language = tag
 	}
-	s.Language = tag
 	if err := s.Validate(); err != nil {
 		log.Printf("gtkui: saved settings: %v", err)
 		return nil
 	}
 	if tag != i18n.Current() {
-		_ = i18n.SetLanguage(tag) // cannot fail: Resolve returns registered tags
+		_ = i18n.SetLanguage(tag) // cannot fail: the tag is registered
 	}
 	return &s
 }
@@ -487,11 +494,16 @@ type windowHost interface {
 	SetWindowVisible(visible bool)
 }
 
+// trayMenu is the text of the tray menu, on every system.
+func trayMenu() socket.MenuTexts {
+	return socket.MenuTexts{Open: i18n.T("Open"), Hide: i18n.T("Hide"), Notifications: i18n.T("Notifications"), Quit: i18n.T("Quit")}
+}
+
 // startTray routes the tray's show/hide/quit to the window and starts the
-// tray helper off the main thread. The helper gets an explicit environment
-// without the variables set only for this process's GTK (TransientEnv,
-// InitEnv): it would otherwise inherit them whenever it starts before
-// scrubEnv/scrubInitEnv unset them.
+// tray helper off the main thread. The helper gets an explicit environment:
+// the texts of its menu, and none of the variables set only for this
+// process's GTK (TransientEnv, InitEnv), which it would otherwise inherit
+// whenever it starts before scrubEnv/scrubInitEnv unset them.
 func (u *ui) startTray() {
 	h, ok := u.b.(windowHost)
 	if !ok {
@@ -501,6 +513,7 @@ func (u *ui) startTray() {
 		u.poster.post(func() { u.windowCommand(cmd) })
 	})
 	env := helperEnv(os.Environ(), append(slices.Clone(u.opts.TransientEnv), u.opts.InitEnv...))
+	env = append(env, trayMenu().Env())
 	go func() {
 		err := h.StartTray(env)
 		if err != nil {

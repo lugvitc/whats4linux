@@ -1,7 +1,11 @@
 // Package view holds pure formatting and derivation logic for the native UI.
 package view
 
-import "time"
+import (
+	"time"
+
+	"github.com/lugvitc/whats4linux/internal/i18n"
+)
 
 // TwentyFourHourClock picks the form of every time of day the app shows
 // (chat list, bubbles, calls, status, polls, receipts, search results):
@@ -37,6 +41,26 @@ func Date(t time.Time) string {
 	return t.Format(dateLayout)
 }
 
+// WeekdayName is the name of d in the app's language.
+func WeekdayName(d time.Weekday) string {
+	return [...]string{i18n.T("Sunday"), i18n.T("Monday"), i18n.T("Tuesday"), i18n.T("Wednesday"),
+		i18n.T("Thursday"), i18n.T("Friday"), i18n.T("Saturday")}[d]
+}
+
+// MonthName is the name of m in the app's language.
+func MonthName(m time.Month) string {
+	return [...]string{i18n.T("January"), i18n.T("February"), i18n.T("March"), i18n.T("April"),
+		i18n.T("May"), i18n.T("June"), i18n.T("July"), i18n.T("August"),
+		i18n.T("September"), i18n.T("October"), i18n.T("November"), i18n.T("December")}[m-1]
+}
+
+// MonthAbbr is the short name of m ("Jan") in the app's language.
+func MonthAbbr(m time.Month) string {
+	return [...]string{i18n.T("Jan"), i18n.T("Feb"), i18n.T("Mar"), i18n.T("Apr"),
+		i18n.T("May"), i18n.T("Jun"), i18n.T("Jul"), i18n.T("Aug"),
+		i18n.T("Sep"), i18n.T("Oct"), i18n.T("Nov"), i18n.T("Dec")}[m-1]
+}
+
 // dayIndex returns a day number for t's calendar date in t's own location.
 // It only depends on year/month/day, so DST shifts cannot skew it.
 func dayIndex(t time.Time) int {
@@ -60,7 +84,7 @@ func ChatTimeLabel(t, now time.Time) string {
 	case 0:
 		return Clock(t)
 	case 1:
-		return "Yesterday"
+		return i18n.T("Yesterday")
 	}
 	return Date(t)
 }
@@ -73,11 +97,11 @@ func MessageTime(t time.Time) string { return Clock(t) }
 func DaySeparatorLabel(day, now time.Time) string {
 	switch diff := daysAgo(day, now); {
 	case diff == 0:
-		return "Today"
+		return i18n.T("Today")
 	case diff == 1:
-		return "Yesterday"
+		return i18n.T("Yesterday")
 	case diff > 1 && diff < 7:
-		return day.Weekday().String()
+		return WeekdayName(day.Weekday())
 	}
 	return Date(day)
 }

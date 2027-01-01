@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	xlanguage "golang.org/x/text/language"
 )
 
 // Language is a registered UI language.
@@ -166,7 +168,7 @@ func Normalize(v string) string {
 	return v
 }
 
-// Resolve returns the registered language a saved setting selects
+// Resolve returns the registered language a saved language setting selects
 // (Normalize, then an exact registered tag). Empty selects DefaultTag;
 // a value naming no registered language returns DefaultTag and false.
 func Resolve(v string) (tag string, ok bool) {
@@ -181,6 +183,32 @@ func Resolve(v string) (tag string, ok bool) {
 		return DefaultTag, false
 	}
 	return tag, true
+}
+
+// Match returns the registered language for locale names, the preferred one
+// first ("de_AT.UTF-8", "pt_BR", "C"): the best for the first that has any. A
+// close relative counts ("de_CH" finds "de", "nb_NO" finds "no"). Without any
+// it is DefaultTag.
+func Match(locales []string) string {
+	known := Languages()
+	tags := make([]xlanguage.Tag, len(known))
+	for i, l := range known {
+		tags[i] = xlanguage.Make(l.Tag)
+	}
+	matcher := xlanguage.NewMatcher(tags)
+	for _, locale := range locales {
+		if i := strings.IndexAny(locale, ".@"); i >= 0 {
+			locale = locale[:i] // encoding, variant
+		}
+		tag, err := xlanguage.Parse(locale)
+		if err != nil {
+			continue // "C"
+		}
+		if _, i, confidence := matcher.Match(tag); confidence >= xlanguage.High {
+			return known[i].Tag
+		}
+	}
+	return DefaultTag
 }
 
 // Current returns the tag of the current language.

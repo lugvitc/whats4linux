@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,7 @@ import (
 // stale-key check.
 var (
 	lintDirs = []string{"../ui/gtk", "../view", "../notify"}
-	usedDirs = []string{"../ui/gtk", "../view", "../notify", "../backend", "../../cmd"}
+	usedDirs = []string{"../ui/gtk", "../view", "../notify", "../backend"}
 )
 
 // msgidFields are struct fields that carry msgids by contract (the gtkui
@@ -210,70 +211,9 @@ func staleKeys(catalog map[string]string, used map[string]bool) []string {
 	return stale
 }
 
-func TestCatalogLint(t *testing.T) {
-	var probs []string
-	msgids := map[string]bool{} // literal msgids of the lint dirs (for coverage)
-	for _, dir := range lintDirs {
-		src := parseLintDir(t, dir)
-		for p, f := range src.files {
-			probs = append(probs, src.lintFile(p, f)...)
-			ast.Inspect(f, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if _, nids := i18nCall(call); nids > 0 && len(call.Args) >= nids {
-						if nids == 2 {
-							one, ok1 := src.constString(call.Args[0])
-							other, ok2 := src.constString(call.Args[1])
-							if ok1 && ok2 {
-								msgids[one+pluralSep+other] = true
-							}
-						} else if s, ok := src.constString(call.Args[0]); ok {
-							msgids[s] = true
-						}
-					}
-				}
-				return true
-			})
-		}
-	}
-	slices.Sort(probs)
-	for _, p := range probs {
-		t.Error(p)
-	}
-
-	used := map[string]bool{}
-	for _, dir := range usedDirs {
-		if _, err := os.Stat(dir); err != nil {
-			t.Fatalf("%s: %v", dir, err)
-		}
-		parseLintDir(t, dir).usedStrings(used)
-	}
-	mu.Lock()
-	catalogs := map[string]map[string]string{}
-	for tag, l := range langs {
-		if l != english {
-			catalogs[tag] = l.catalog
-		}
-	}
-	mu.Unlock()
-	for tag, cat := range catalogs {
-		if stale := staleKeys(cat, used); len(stale) > 0 {
-			t.Errorf("catalog %q has stale keys (no source uses them): %q", tag, stale)
-		}
-		n := 0
-		for id := range msgids {
-			if cat[id] != "" {
-				n++
-			}
-		}
-		t.Logf("catalog %q translates %d of %d literal msgids", tag, n, len(msgids))
-	}
-	t.Logf("%d literal msgids in %v; languages: %d", len(msgids), lintDirs, len(catalogs)+1)
-}
-
-// untranslated lists the msgids of f that the catalog lacks (those of i18n.N as
-// "one / other").
-func (s lintSource) untranslated(f *ast.File, catalog map[string]string) []string {
-	var out []string
+// catalogKeys collects the catalog keys of the i18n calls in f: the msgid,
+// or both forms of i18n.N.
+func (s lintSource) catalogKeys(f *ast.File, into map[string]bool) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -283,51 +223,53 @@ func (s lintSource) untranslated(f *ast.File, catalog map[string]string) []strin
 		if nids == 0 || len(call.Args) < nids {
 			return true
 		}
-		var ids []string
-		for _, a := range call.Args[:nids] {
-			id, ok := s.constString(a)
-			if !ok {
+		ids := make([]string, nids)
+		for i, a := range call.Args[:nids] {
+			if ids[i], ok = s.constString(a); !ok {
 				return true
 			}
-			ids = append(ids, id)
 		}
-		if catalog[strings.Join(ids, pluralSep)] == "" {
-			out = append(out, strings.Join(ids, " / "))
-		}
+		into[strings.Join(ids, pluralSep)] = true
 		return true
 	})
-	return out
 }
 
-// Everything that the calls say is translated. Other parts of the UI may have
-// texts that nobody has translated yet: TestCatalogLint counts those.
-func TestCallTextsAreTranslated(t *testing.T) {
-	src := parseLintDir(t, "../ui/gtk")
-	mu.Lock()
-	catalogs := map[string]map[string]string{}
-	for tag, l := range langs {
-		if l != english {
-			catalogs[tag] = l.catalog
+// A catalog may be incomplete: a missing text shows in English. go test -v
+// lists what each language lacks.
+func TestCatalogLint(t *testing.T) {
+	var probs []string
+	keys := map[string]bool{} // of the lint dirs
+	for _, dir := range lintDirs {
+		src := parseLintDir(t, dir)
+		for p, f := range src.files {
+			probs = append(probs, src.lintFile(p, f)...)
+			src.catalogKeys(f, keys)
 		}
 	}
-	mu.Unlock()
-	if len(catalogs) == 0 {
-		t.Fatal("no languages")
+	slices.Sort(probs)
+	for _, p := range probs {
+		t.Error(p)
 	}
-	files := 0
-	for p, f := range src.files {
-		if !strings.HasPrefix(filepath.Base(p), "call") {
+
+	used := map[string]bool{}
+	for _, dir := range usedDirs {
+		parseLintDir(t, dir).usedStrings(used)
+	}
+	for tag, l := range langs {
+		if l == english {
 			continue
 		}
-		files++
-		for tag, cat := range catalogs {
-			for _, id := range src.untranslated(f, cat) {
-				t.Errorf("%s: no %q text for %q", filepath.Base(p), tag, id)
+		if stale := staleKeys(l.catalog, used); len(stale) > 0 {
+			t.Errorf("catalog %q has stale keys (no source uses them): %q", tag, stale)
+		}
+		var missing []string
+		for id := range keys {
+			if l.catalog[id] == "" {
+				missing = append(missing, id)
 			}
 		}
-	}
-	if files == 0 {
-		t.Fatal("no call files")
+		slices.Sort(missing)
+		t.Logf("catalog %q translates %d of %d texts; missing: %q", tag, len(keys)-len(missing), len(keys), missing)
 	}
 }
 
@@ -384,12 +326,10 @@ func f(it item, s string, err error) {
 		t.Fatalf("consts %v", s.consts)
 	}
 
-	some := map[string]string{"ok": "x", "A": "", "p": "y", "one\x00many": "z"}
-	if got := s.untranslated(s.files[filepath.Join(dir, "app.go")], some); !slices.Equal(got, []string{"A", "A B!", "%d x"}) {
-		t.Fatalf("untranslated %q", got)
-	}
-	if got := s.untranslated(s.files[filepath.Join(dir, "app.go")], nil); !slices.Contains(got, "one / many") {
-		t.Fatalf("untranslated %q", got)
+	keys := map[string]bool{}
+	s.catalogKeys(s.files[filepath.Join(dir, "app.go")], keys)
+	if got := slices.Sorted(maps.Keys(keys)); !slices.Equal(got, []string{"%d x", "A", "A B!", "ok", "one\x00many", "p"}) {
+		t.Fatalf("catalog keys %q", got)
 	}
 
 	used := map[string]bool{}

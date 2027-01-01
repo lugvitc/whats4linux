@@ -5,20 +5,18 @@ package desktop
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lugvitc/whats4linux/packaging"
 )
 
 // AppID is the desktop file name and the GTK application ID.
 const AppID = "net.lugvitc.whats4linux"
-
-//go:embed appicon.png
-var appIcon []byte
 
 // Integrate registers a standalone Linux executable or AppImage. Native
 // packages supply their own launcher, sometimes pointing to a wrapper.
@@ -73,7 +71,7 @@ func integrate(getenv func(string) string, executable func() (string, error)) er
 	if !ok || err != nil {
 		return err
 	}
-	if bytes.Equal(entry, desktopData) && bytes.Equal(icon, appIcon) {
+	if bytes.Equal(entry, desktopData) && bytes.Equal(icon, packaging.Icon) {
 		return nil
 	}
 	// Preserve an existing pair if either file was edited. A previously
@@ -82,13 +80,13 @@ func integrate(getenv func(string) string, executable func() (string, error)) er
 		if !managed(entry, icon) {
 			return nil
 		}
-	} else if icon != nil && !bytes.Equal(icon, appIcon) {
+	} else if icon != nil && !bytes.Equal(icon, packaging.Icon) {
 		return nil
 	}
 	// Publish the launcher last. Desktop watchers can load the icon as
 	// soon as the new entry becomes visible.
-	if !bytes.Equal(icon, appIcon) {
-		if err := writeAtomic(iconPath, appIcon, 0o644); err != nil {
+	if !bytes.Equal(icon, packaging.Icon) {
+		if err := writeAtomic(iconPath, packaging.Icon, 0o644); err != nil {
 			return fmt.Errorf("write icon: %w", err)
 		}
 	}
@@ -134,18 +132,20 @@ func dataDir(getenv func(string) string) string {
 
 const marker = "X-Whats4Linux-Managed="
 
+// desktopEntry is the launcher of the packages for this executable and icon.
 func desktopEntry(execPath, iconPath string) string {
-	body := "[Desktop Entry]\n" +
-		"Type=Application\n" +
-		"Name=Whats4Linux\n" +
-		"Comment=Send messages and make calls from your desktop\n" +
-		"Exec=" + ExecCommand(execPath) + "\n" +
-		"Icon=" + escapeDesktopString(iconPath) + "\n" +
-		"Terminal=false\n" +
-		"Categories=Network;InstantMessaging;Chat;\n" +
-		"StartupNotify=true\n" +
-		"StartupWMClass=whats4linux\n"
-	return body + marker + digest([]byte(body)) + ":" + digest(appIcon) + "\n"
+	var b strings.Builder
+	for line := range strings.Lines(packaging.DesktopEntry) {
+		switch key, _, _ := strings.Cut(line, "="); key {
+		case "Exec":
+			line = "Exec=" + ExecCommand(execPath) + "\n"
+		case "Icon":
+			line = "Icon=" + escapeDesktopString(iconPath) + "\n"
+		}
+		b.WriteString(line)
+	}
+	body := b.String()
+	return body + marker + digest([]byte(body)) + ":" + digest(packaging.Icon) + "\n"
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }

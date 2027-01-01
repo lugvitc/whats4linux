@@ -11,7 +11,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{screens,channels,forward,group,settings}
-export GSK_RENDERER=cairo GDK_SCALE=1 GDK_DPI_SCALE=1
+export GSK_RENDERER=cairo GDK_SCALE=1 GDK_DPI_SCALE=1 LANGUAGE=en
 unset W4L_SHOTS_ONLY W4L_TEST_WINDOW
 
 capture_demo() {

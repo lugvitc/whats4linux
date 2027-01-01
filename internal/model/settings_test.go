@@ -9,7 +9,7 @@ import (
 
 func TestSettingsDefaults(t *testing.T) {
 	d := DefaultSettings()
-	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "en" || d.FontScale != 100 || d.Renderer != "auto" {
+	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "system" || d.FontScale != 100 || d.Renderer != "auto" {
 		t.Fatalf("defaults: %+v", d)
 	}
 	if d.IncomingCallRingtone != SoundPresetClassic || d.IncomingMessageSound != SoundPresetClassic {

@@ -58,76 +58,17 @@ func galleryMonthLabel(t, now time.Time) string {
 	case t.After(now), ty == ny && tm == nm:
 		return i18n.T("This month")
 	case ty == ny:
-		return galleryMonthName(tm)
+		return view.MonthName(tm)
 	}
 	// TRANSLATORS: a gallery section: month name, then the year.
-	return i18n.Tf("%[1]s %[2]d", galleryMonthName(tm), ty)
-}
-
-// galleryMonthName is the translated name of m (literal msgids for the
-// catalog).
-func galleryMonthName(m time.Month) string {
-	switch m {
-	case time.January:
-		return i18n.T("January")
-	case time.February:
-		return i18n.T("February")
-	case time.March:
-		return i18n.T("March")
-	case time.April:
-		return i18n.T("April")
-	case time.May:
-		return i18n.T("May")
-	case time.June:
-		return i18n.T("June")
-	case time.July:
-		return i18n.T("July")
-	case time.August:
-		return i18n.T("August")
-	case time.September:
-		return i18n.T("September")
-	case time.October:
-		return i18n.T("October")
-	case time.November:
-		return i18n.T("November")
-	}
-	return i18n.T("December")
-}
-
-// galleryMonthAbbr is the translated short name of m ("Jan").
-func galleryMonthAbbr(m time.Month) string {
-	switch m {
-	case time.January:
-		return i18n.T("Jan")
-	case time.February:
-		return i18n.T("Feb")
-	case time.March:
-		return i18n.T("Mar")
-	case time.April:
-		return i18n.T("Apr")
-	case time.May:
-		return i18n.T("May") // the short and the long name are the same in English
-	case time.June:
-		return i18n.T("Jun")
-	case time.July:
-		return i18n.T("Jul")
-	case time.August:
-		return i18n.T("Aug")
-	case time.September:
-		return i18n.T("Sep")
-	case time.October:
-		return i18n.T("Oct")
-	case time.November:
-		return i18n.T("Nov")
-	}
-	return i18n.T("Dec")
+	return i18n.Tf("%[1]s %[2]d", view.MonthName(tm), ty)
 }
 
 // galleryDate is the short date of t: "2 Jan 2026".
 func galleryDate(t time.Time) string {
 	y, m, d := t.Date()
-	// TRANSLATORS: a document's date: day, short month name, year.
-	return i18n.Tf("%[1]d %[2]s %[3]d", d, galleryMonthAbbr(m), y)
+	// TRANSLATORS: a date: day, full or short month name, year.
+	return i18n.Tf("%[1]d %[2]s %[3]d", d, view.MonthAbbr(m), y)
 }
 
 // galleryMonthKey identifies the calendar month of now (labels are
