@@ -44,7 +44,7 @@ popover.reaction-popover > contents {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
-popover.emoji-popover.motion-in > contents { animation: menu-open 160ms ease-out; }
+popover.emoji-popover.motion-in > contents { animation: menu-open 160ms cubic-bezier(0.16, 1, 0.3, 1); }
 popover.emoji-popover.motion-again > contents { animation: menu-open-again 160ms ease-out; }
 
 .dark .emoji-tray,

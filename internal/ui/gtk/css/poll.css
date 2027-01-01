@@ -46,13 +46,13 @@ button.poll-option {
   font-weight: normal;
   font-size: 14px;
   color: inherit;
-  transition: background-color 120ms ease-out, transform 120ms ease-out;
+  transition: background-color 120ms ease-out, transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 button.poll-option:hover, button.poll-view-votes:hover {
   background-color: rgba(0, 0, 0, 0.04);
 }
-button.poll-option:active { transform: scale(0.99); }
+button.poll-option:active { transform: scale(0.985); }
 .dark button.poll-option:hover, .dark button.poll-view-votes:hover {
   background-color: rgba(255, 255, 255, 0.06);
 }
