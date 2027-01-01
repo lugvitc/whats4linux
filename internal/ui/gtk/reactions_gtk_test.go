@@ -327,6 +327,93 @@ func reactorRowFor(d *reactionDetails, jid string, self bool) *reactorRow {
 	return nil
 }
 
+// The list is as high as its people: no blank row under a single
+// reactor, and a long list still stops at its cap and scrolls.
+func TestReactionDetailsFitsPeople(t *testing.T) {
+	isolateExtensions(t)
+	memoryEmojiState(t)
+	registerReactions()
+	registerReactionPills()
+	stubPopups(t)
+	people := func(n int) *model.ReactionSet {
+		var rs []model.Reaction
+		for i := range n {
+			rs = append(rs, rr(fmt.Sprintf("91980000%04d@s.whatsapp.net", i), "❤️"))
+		}
+		return rset(rs...)
+	}
+	var d *reactionDetails
+	var win *gtk.Window
+	show := func(set *model.ReactionSet) uiStep {
+		return uiStep{fmt.Sprintf("show %d", len(set.Items)), func(u *ui) bool {
+			m, ok := u.c.Host().Message(reactChat, reactMsg)
+			if !ok {
+				return false
+			}
+			m.Reactions = set
+			if d != nil {
+				d.refresh(m)
+				return true
+			}
+			w := u.chatView.bound[reactKeyB]
+			if w == nil {
+				return false
+			}
+			if d = openReactionDetails(u.c.Host(), w.root, model.Chat{ID: reactChat}, m); d == nil {
+				failf("not opened")
+				return true
+			}
+			// Its own window, at its natural height as in the popover. The
+			// viewport keeps it when a tiling desktop makes the window short.
+			d.pop.SetChild(nil)
+			d.root.SetVAlign(gtk.AlignStart)
+			view := gtk.NewViewport(nil, nil)
+			view.SetVScrollPolicy(gtk.ScrollNatural)
+			view.SetChild(d.root)
+			outer := gtk.NewScrolledWindow()
+			outer.SetChild(view)
+			win = gtk.NewWindow()
+			win.SetDefaultSize(detailsWidth+40, 900)
+			win.SetChild(outer)
+			win.Present()
+			return true
+		}}
+	}
+	fits := func(n int) uiStep {
+		return uiStep{fmt.Sprintf("%d fit", n), func(u *ui) bool {
+			rows := boundReactorRows(d)
+			if len(rows) != n || rows[0].root.Height() == 0 {
+				return false
+			}
+			want := detailsListPadding
+			for _, r := range rows {
+				want += r.root.Height()
+			}
+			return d.scroll.Height() == want
+		}}
+	}
+	runUISteps(t, &reactUIBackend{extBackend: newExtBackend()}, Options{}, steps(
+		stepLoaded,
+		stepOpen(reactChat),
+		show(people(1)), fits(1),
+		show(people(3)), fits(3),
+		show(people(2)), fits(2),
+		show(people(1)), fits(1),
+		show(rset(mine("me@s.whatsapp.net", "❤️"))), fits(1),
+		show(people(60)),
+		uiStep{"60 scroll", func(u *ui) bool {
+			adj := d.scroll.VAdjustment()
+			return d.scroll.Height() == d.scroll.MaxContentHeight() && adj.Upper() > adj.PageSize()
+		}},
+		show(people(1)), fits(1),
+		uiStep{"clean up", func(u *ui) bool {
+			d.close()
+			win.Destroy()
+			return true
+		}},
+	)...)
+}
+
 func TestReactionDetails(t *testing.T) {
 	isolateExtensions(t)
 	memoryEmojiState(t)

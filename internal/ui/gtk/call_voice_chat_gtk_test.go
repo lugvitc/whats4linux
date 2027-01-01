@@ -175,6 +175,7 @@ func TestCallEndReasonToast(t *testing.T) {
 		model.CallEndGroupTooLarge: "This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button.",
 		model.CallEndRefused:       "WhatsApp refused the call",
 		model.CallEndNoSpeaker:     "Couldn't open a speaker for the call",
+		model.CallEndNoConnection:  "Couldn't connect the call",
 		model.CallEndNoReply:       "WhatsApp didn't answer. Check your connection and try again.",
 	} {
 		st = append(st,
@@ -392,18 +393,31 @@ func TestVoiceChatWithFakeBackend(t *testing.T) {
 	}
 	t.Cleanup(func() { fb.Close() })
 	press := camDo("press", func(u *ui) { groupTestHeader(u, headerVoiceChat).Emit("clicked") })
-	runUISteps(t, fb, Options{}, steps(
-		patient(stepLoaded, 3),
-		stepOpenSlow(fake.GroupChatID),
+	id := ""
+	in := steps(
 		press,
 		uiStep{"they join", func(u *ui) bool {
 			o := callTestOverlay(u)
 			return o.call.State == model.CallStateActive && o.call.Group.Joined() > 1 && slices.Equal(callTestButtons(o), []string{"Leave"})
 		}},
-		camDo("leave", func(u *ui) { callTestOverlay(u).hangUp.Emit("clicked") }),
-		uiStep{"over", func(u *ui) bool {
+		camDo("leave", func(u *ui) {
+			if c := callCtlOf(u.c.host()).call; id != "" && c.ID != id {
+				failf("another voice chat: %s, not %s", c.ID, id)
+			} else {
+				id = c.ID
+			}
+			callTestOverlay(u).hangUp.Emit("clicked")
+		}),
+		uiStep{"out of it", func(u *ui) bool {
 			return fb.CurrentCall().State == model.CallStateIdle && !callInProgress(callCtlOf(u.c.host()).call)
 		}},
+	)
+	runUISteps(t, fb, Options{}, steps(
+		patient(stepLoaded, 3),
+		stepOpenSlow(fake.GroupChatID),
+		in, joinTestBarIs(leftTestBar), in, joinTestBarIs(leftTestBar), // it goes on without us
+		camDo("all leave", func(*ui) { fb.SimulateVoiceChat(fake.GroupChatID, "", true) }),
+		joinTestBarIs(""),
 		camDo("refused", func(u *ui) { fb.SimulateVoiceChatRefusal(model.CallEndGroupTooLarge) }),
 		press,
 		uiStep{"why", func(u *ui) bool {

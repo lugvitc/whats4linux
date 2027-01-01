@@ -44,6 +44,7 @@ type callOverlay struct {
 	videoBox   *gtk.Box
 	videoPic   *gtk.Picture
 	videoHint  *gtk.Label
+	own        *callOwn // over videoBox
 	avatar     *Avatar
 	name       *gtk.Label
 	status     *gtk.Label
@@ -57,6 +58,12 @@ type callOverlay struct {
 	cameraLine *callCameraLine
 	micLine    *callMicLine
 	people     *callPeople
+	waiting    *callWaitingBox
+	voices     *callVoices
+	guests     *callGuests
+	guestsBox  *gtk.Box
+	extras     *callExtras
+	actions    *gtk.Box // around those of extras
 	left       *gtk.Box // Answer, Mute, camera
 
 	call      model.Call // shown
@@ -69,6 +76,8 @@ type callOverlay struct {
 	hasFrame  bool       // the picture shows a frame of the peer's camera
 	late      func()     // cancels the wait for the first frame (nil: none)
 	tooLate   bool       // it ran out
+
+	floats *callFloats // reactions above the card (call_floats.go)
 }
 
 // newCallOverlay builds the overlay (hidden until a call shows) and
@@ -78,13 +87,17 @@ func newCallOverlay(h *Host) gtk.Widgetter {
 	o.build()
 	o.ctl.overlay = o
 	o.apply(o.ctl.shown)
-	return o.root
+	o.floats = newCallFloats(o.root)
+	return o.floats.root
 }
 
 func (o *callOverlay) build() {
 	o.root = callNewGroupBox()
 	o.root.AddCSSClass("call-overlay")
 	o.root.SetVisible(false)
+
+	o.waiting = newCallWaitingBox(o.ctl)
+	o.root.Append(o.waiting.root)
 
 	o.devices = newCallDevicePanel(o)
 	o.revealer = gtk.NewRevealer()
@@ -105,9 +118,15 @@ func (o *callOverlay) build() {
 	o.videoHint.SetWrap(true)
 	o.videoHint.SetVisible(false)
 	o.videoBox = newCallVideoBox(o.videoPic, o.videoHint)
-	o.videoBox.AddCSSClass("call-video")
-	o.videoBox.SetVisible(false)
-	o.root.Append(o.videoBox)
+	o.own = newCallOwn(o.h, o.videoBox, callOwnHeight, func() gtk.Widgetter {
+		if !o.videoPic.Visible() {
+			return nil
+		}
+		return o.videoPic
+	})
+	o.own.root.AddCSSClass("call-video")
+	o.showVideoBox(false)
+	o.root.Append(o.own.root)
 
 	o.people = newCallPeople(o.h)
 	o.people.opened = func() { o.setDevicesOpen(false) } // a small window has room for one list
@@ -134,7 +153,8 @@ func (o *callOverlay) build() {
 	o.duration.SetVisible(false)
 	statusRow.Append(o.status)
 	statusRow.Append(o.duration)
-	text.Append(o.name)
+	o.voices = newCallVoices(o)
+	text.Append(o.voices.nameRow(o.name))
 	text.Append(statusRow)
 	row.Append(text)
 	o.chevron = gtk.NewButton()
@@ -147,6 +167,9 @@ func (o *callOverlay) build() {
 	o.chevron.ConnectClicked(func() { o.setDevicesOpen(!o.open) })
 	row.Append(o.chevron)
 	o.root.Append(row)
+	o.guests = newCallGuests(o)
+	o.guestsBox = newWholeOrNothing(o.guests.root)
+	o.root.Append(o.guestsBox)
 	o.root.Append(o.people.root)
 
 	o.cameraLine = newCallCameraLine()
@@ -155,6 +178,10 @@ func (o *callOverlay) build() {
 	lines.Append(o.cameraLine.root)
 	lines.Append(o.micLine.root)
 	o.root.Append(lines)
+	o.extras = newCallExtras(o.h)
+	o.root.Append(newWholeLines(o.extras.lines))
+	o.actions = newWholeOrNothing(o.extras.actions)
+	o.root.Append(o.actions)
 
 	// Two halves side by side, one under the other in a card too narrow for
 	// that (150 % text in a small window).
@@ -172,7 +199,7 @@ func (o *callOverlay) build() {
 		btn.AddCSSClass("call-button")
 		btn.AddCSSClass(class)
 		btn.SetHExpand(true)
-		btn.ConnectClicked(func() { o.ctl.act(b) })
+		btn.ConnectClicked(func() { o.ctl.click(b) })
 		in.Append(btn)
 		return btn
 	}
@@ -189,10 +216,12 @@ func (o *callOverlay) build() {
 	o.root.ConnectMap(func() {
 		o.updateTimer()
 		o.updateVideoTimer()
+		o.voices.update()
 	})
 	o.root.ConnectUnmap(func() {
 		o.stopTimer()
 		o.stopVideoTimer()
+		o.voices.update()
 	})
 	setAccessibleLabel(o.root, i18n.T("Call"))
 }
@@ -220,9 +249,13 @@ func (o *callOverlay) apply(c model.Call) {
 		o.camera.btn.SetVisible(false)
 		o.cameraLine.set(cameraNone)
 		o.micLine.set(false, false)
+		o.extras.apply(c)
+		o.waiting.apply(c, false)
+		o.guests.show(c)
 		o.root.SetVisible(false)
 		o.stopTimer()
 		o.stopVideoTimer()
+		o.voices.apply()
 		if hadFocus && !o.ctl.down {
 			o.h.ComposerFocus() // focus must not vanish with the card
 		}
@@ -262,8 +295,11 @@ func (o *callOverlay) apply(c model.Call) {
 		o.answer.SetLabel(i18n.T("Answer"))
 		o.hangUp.SetLabel(i18n.T("Hang up"))
 	}
+	if callByLink(c) { // the others go on
+		o.hangUp.SetLabel(i18n.T("Leave"))
+	}
 	sensitive := !o.ctl.busy
-	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject}
+	btns := []*gtk.Button{o.hangUp, o.mute.btn, o.camera.btn, o.answer, o.reject, o.waiting.reject, o.waiting.answer}
 	var focused *gtk.Button
 	for _, w := range btns {
 		if o.hasFocus(&w.Widget) {
@@ -282,7 +318,8 @@ func (o *callOverlay) apply(c model.Call) {
 	o.mute.btn.SetSensitive(toggles && sensitive)
 	view := o.ctl.cameraView()
 	o.camera.btn.SetVisible(toggles && (c.Group == nil || c.Video)) // WhatsApp has no video in a group voice call
-	o.camera.btn.SetSensitive(sensitive || view.wanted())           // off works at any time
+	// Off works at any time; while the screen is shared it has the camera's place.
+	o.camera.btn.SetSensitive((sensitive || view.wanted()) && !c.Sharing)
 	o.camera.set(view.wanted(), view.button())
 	setClass(&o.camera.btn.Widget, "on", view.wanted())
 	news := o.cameraLine.set(view)
@@ -293,13 +330,24 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	setAccessibleDescription(o.answer, asks)
 	o.left.SetVisible(toggles || has(callAnswer))
+	if o.ctl.busySecond && callRinging(c) && c.ID == o.ctl.busyID {
+		// It is being answered already: no choice for that moment.
+		o.answer.SetVisible(false)
+		o.reject.SetVisible(false)
+		o.left.SetVisible(false)
+	}
+	second := o.waiting.apply(c, o.ctl.busy)
 	if focused != nil && !(focused.Visible() && focused.Sensitive()) {
 		// The focused button went away (Answer became Hang up) or is
 		// locked: keep the focus in the card, but never on the camera
 		// button: the next key press must not turn the camera on.
+		// Nor on one that does something to another call than the user thinks.
 		target := &o.chevron.Widget
 		for _, w := range btns {
-			if w != o.camera.btn && w.Visible() && w.Sensitive() {
+			if focused == o.waiting.answer || focused == o.waiting.reject || c.ID != prev.ID {
+				break
+			}
+			if w != o.camera.btn && w != o.waiting.answer && w != o.waiting.reject && w.Visible() && w.Sensitive() {
 				target = &w.Widget
 				break
 			}
@@ -319,7 +367,7 @@ func (o *callOverlay) apply(c model.Call) {
 	}
 	if c.State == model.CallStateActive && c.ID == prev.ID {
 		if c.Group != nil {
-			for _, s := range callPeopleNews(prev.Group, c.Group) {
+			for _, s := range callPeopleNews(callKnownGroup(prev), c.Group) {
 				callA11yAnnounce(o.root, s)
 			}
 		} else if c.VideoActive && !prev.VideoActive {
@@ -329,14 +377,26 @@ func (o *callOverlay) apply(c model.Call) {
 	if news && view != cameraNone {
 		callA11yAnnounce(o.root, view.text())
 	}
+	if second != "" {
+		callA11yAnnounce(o.root, second)
+	}
 	if micNews {
 		callA11yAnnounce(o.root, o.micLine.root.TooltipText())
+	}
+	for _, s := range o.extras.apply(c) {
+		callA11yAnnounce(o.root, s)
+	}
+	o.keepScreenButton()
+	setGivesWay(o.guestsBox, o.waiting.root.Visible()) // who calls cannot wait, a guest can
+	for _, s := range o.guests.show(c) {
+		callA11yAnnounce(o.root, s)
 	}
 	if o.open && (c.InputID != o.devices.sel[0] || c.OutputID != o.devices.sel[1]) {
 		o.devices.sel = [2]string{c.InputID, c.OutputID}
 		o.devices.load()
 	}
 	o.updateTimer()
+	o.voices.apply()
 }
 
 // callChatName is the chat list's (or the contact cache's) name of c's
@@ -365,6 +425,7 @@ func (o *callOverlay) setDevicesOpen(open bool) {
 		o.chevron.GrabFocus() // a device row is about to slide away
 	}
 	o.open = open
+	o.keepScreenButton()
 	if open {
 		o.people.setOpen(false)
 	}
@@ -427,15 +488,19 @@ func (o *callOverlay) stopTimer() {
 // there is none.
 func (o *callOverlay) updateVideoView(c model.Call) {
 	o.people.show(c)
-	if !callHasVideo(c) || callVideoService(o.h) == nil || c.Group != nil {
-		o.videoBox.SetVisible(false)
+	if !callHasVideo(c) || callVideoService(o.h) == nil || c.Group != nil || callInWindow(o.h, c) {
+		o.showVideoBox(false)
 		o.updateVideoTimer() // a group call has pictures of its own
 		o.stopVideoWait()
 		o.dropFrame()
+		o.own.poll(false)
 		if o.videoTick != nil {
 			o.pollVideo()
 		}
 		return
+	}
+	if !callShowsOwn(o.h, c) {
+		o.own.poll(false)
 	}
 	if !c.VideoActive || c.VideoError {
 		o.dropFrame() // the last picture must not stand there like a live one
@@ -451,6 +516,9 @@ func (o *callOverlay) updateVideoView(c model.Call) {
 // keeps the wait for the first one.
 func (o *callOverlay) updateVideoHint() {
 	c := o.call
+	if callInWindow(o.h, c) {
+		return // the window says it
+	}
 	waiting := c.VideoActive && !c.VideoError && !o.hasFrame && c.State == model.CallStateActive
 	switch {
 	case !waiting:
@@ -474,7 +542,20 @@ func (o *callOverlay) updateVideoHint() {
 	o.videoHint.SetText(hint)
 	o.videoHint.SetVisible(hint != "" && !o.open) // a low window needs its height for the device lists
 	o.videoPic.SetVisible(o.hasFrame)
-	o.videoBox.SetVisible(o.hasFrame || o.videoHint.Visible())
+	room, beside := 0, 0
+	if o.own.pic.Visible() {
+		room = scaleSize(callOwnHeight, uiScalePercent)
+		beside = o.own.w*room/o.own.h + 8
+	}
+	setCallVideoOwn(o.videoBox, room)
+	o.videoHint.SetMarginEnd(beside) // not under it
+	o.showVideoBox(o.hasFrame || o.videoHint.Visible() || room > 0)
+}
+
+// showVideoBox shows or hides the area of the pictures, with the room around it.
+func (o *callOverlay) showVideoBox(on bool) {
+	o.videoBox.SetVisible(on)
+	o.own.root.SetVisible(on)
 }
 
 func (o *callOverlay) stopVideoWait() {
@@ -484,11 +565,11 @@ func (o *callOverlay) stopVideoWait() {
 	o.late, o.tooLate = nil, false
 }
 
-// videoWanted reports whether inbound video should be polled now: the
-// other camera is on, and the card can be seen.
+// videoWanted reports whether pictures should be polled now: a camera is on,
+// and the card can be seen.
 func (o *callOverlay) videoWanted() bool {
 	c := o.call
-	return callVideoService(o.h) != nil && callHasVideo(c) && c.VideoActive && o.root.Mapped() &&
+	return callVideoService(o.h) != nil && callHasVideo(c) && (c.VideoActive || callShowsOwn(o.h, c)) && o.root.Mapped() && !callInWindow(o.h, c) &&
 		!pageCovers(o.h, o.root) && !windowSuspended(o.h)
 }
 
@@ -510,20 +591,24 @@ func (o *callOverlay) stopVideoTimer() {
 	}
 }
 
-// pollVideo fetches the backend's newest decoded frame and shows it.
+// pollVideo fetches the backend's newest pictures and shows them.
 func (o *callOverlay) pollVideo() {
 	if o.call.ID == "" {
 		return
 	}
 	if o.call.Group != nil {
-		if gs := callGroupService(o.h); gs != nil {
-			o.people.poll(gs)
-		}
+		o.people.poll()
 		return
 	}
 	vs := callVideoService(o.h)
 	if vs == nil {
 		return
+	}
+	if o.own.poll(callShowsOwn(o.h, o.call)) {
+		o.updateVideoHint()
+	}
+	if !o.call.VideoActive {
+		return // the last picture of their camera stays away
 	}
 	f, seq := vs.CallVideo()
 	if seq == 0 || seq == o.frameSeq || !callFrameValid(f) {
@@ -551,10 +636,11 @@ func (o *callOverlay) resetVideo() {
 	o.stopVideoTimer()
 	o.stopVideoWait()
 	o.dropFrame()
+	o.own.poll(false)
 	o.frameSeq = 0
 	o.videoHint.SetVisible(false)
 	o.videoHint.SetText("")
-	o.videoBox.SetVisible(false)
+	o.showVideoBox(false)
 }
 
 // reset closes the device lists and forgets them (logout).

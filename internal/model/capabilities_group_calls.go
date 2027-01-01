@@ -29,6 +29,8 @@ const (
 	CallEndGroupTooLarge = "group_too_large" // WhatsApp lets only phones start a voice chat in such a group
 	CallEndNoSpeaker     = "no_speaker"      // no speaker could be opened
 	CallEndNoReply       = "no_reply"        // WhatsApp said nothing to our voice chat
+	CallEndNoConnection  = "no_connection"   // both sides took the call, but it never connected
+	CallEndMissed        = "missed"          // a call to us that nobody took or declined, here or on another device
 )
 
 // CallGroup is the group part of a call among several people. It never changes
@@ -43,6 +45,9 @@ type CallGroup struct {
 	VoiceChat bool
 	// Open: WhatsApp has the voice chat, others can join it.
 	Open bool
+	// Link: we joined by a call link. Such a call has no chat; Call.Name and
+	// Call.PeerJID are whoever made the link, "" when that is us or not known.
+	Link bool
 }
 
 // CallPerson is somebody else in a group call.
@@ -54,6 +59,12 @@ type CallPerson struct {
 	Video      bool // their camera is on
 	VideoError bool // their video cannot be shown here
 	VideoWaits bool // it is on, but as many others' are shown as can be: CallPersonVideo has none
+	Muted      bool // their microphone is off, as far as we were told
+	HandRaised bool
+	Sharing    bool // they share their screen
+	// Guest: they joined by a link, without an account. JID is "" then, and
+	// Name whatever they typed.
+	Guest bool
 }
 
 // Joined counts the people who are in the call.
@@ -81,9 +92,15 @@ type CallNotice struct {
 	Video   bool
 	At      time.Time
 	Over    bool // a call that was announced before is over
-	// VoiceChat: nothing rings. The phone can join, and we can once somebody
-	// in it invites us (a ringing Call with the same ID).
+	// VoiceChat: nothing rings. The phone can join, and we can with
+	// VoiceChatJoinService, or once somebody in it invites us (a ringing Call
+	// with the same ID).
 	VoiceChat bool
+	// Late: a voice chat that began a while ago, when we were not connected.
+	Late bool
+	// Left: a voice chat that we were in goes on without us, and can be joined
+	// again. Not news to the user. That it is over may never be told.
+	Left bool
 }
 
 // CallGroupService is the optional group half of the call capability. A group

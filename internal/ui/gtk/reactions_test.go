@@ -449,8 +449,11 @@ func TestDetailsOffset(t *testing.T) {
 
 func TestDetailsHeight(t *testing.T) {
 	base := detailsHeaderHeight + detailsListPadding
-	if got := detailsHeight(nil, 1000); got != base+150 {
+	if got := detailsHeight(nil, 1000); got != base {
 		t.Fatalf("empty: %d", got)
+	}
+	if got, want := detailsHeight(reactorItems(rset(rr(rtAlice, "❤️"))), 1000), base+detailsPersonHeight; got != want {
+		t.Fatalf("one person: %d, want %d", got, want)
 	}
 	items := reactorItems(rset(rr(rtAlice, "👍"), rr(rtBob, "👍"), rr(rtCy, "😂")))
 	want := base + 3*detailsPersonHeight

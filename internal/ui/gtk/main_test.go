@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -13,5 +14,14 @@ func TestMain(m *testing.M) {
 	if _, ok := os.LookupEnv(envGSKRenderer); !ok {
 		os.Setenv(envGSKRenderer, rendererCairo)
 	}
-	os.Exit(m.Run())
+	// Tests play sounds: what soundMemory knows about the user's sound
+	// server must not change with them.
+	dir, err := os.MkdirTemp("", "w4l-sound")
+	if err != nil {
+		panic(err)
+	}
+	appSound.file = func() (string, error) { return filepath.Join(dir, soundMemoryFile), nil }
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }

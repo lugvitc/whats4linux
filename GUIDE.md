@@ -165,6 +165,7 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 | `m6-voice-chat` | The same with an invitation to a voice chat |
+| `m6-call-links` | `m6` with a chat full of call links: some work, some are declined, expired or full |
 
 ### Refresh the README screenshots
 
@@ -349,13 +350,56 @@ and your camera stays off until you turn it on. While it is on, the card says
 **Your camera is on**, also above Settings and other full pages.
 **Turn camera off** or hanging up releases the camera.
 
+You see what your camera shows in a corner of the other person's picture, or
+as a tile of your own in a group call. It is mirrored for you only: the others
+see you the right way round.
+
+The list under the card's arrow also has your cameras if there is more than
+one. **Open in window** shows the pictures of a video call in a window of their
+own, which can fill the screen.
+
 If no microphone works, the call goes on: you hear the others, and the card
 says that they can't hear you. Plug one in and choose it from the list to be
-heard.
+heard. When the headset you chose is unplugged, the call goes on with the
+system's microphone and speaker. Choose the headset again once it is back.
+
+The card also says when the connection is weak, when no sound arrives, and who
+is muted or has put the call on hold. If you miss a call, a notification tells
+you. One from a single person offers to call back.
+
+When somebody calls you during a call, they are shown above it and hear it ring
+as usual. **End call & answer** takes their call, **Decline** turns it down.
+Otherwise it keeps ringing, here and on your phone. In a group call the button
+says **Leave & answer**, because the others go on without you. If the first call
+only rings too, it says **Answer**, and the first call keeps ringing.
+
+A group call that comes in during a call does not ring here. A notification
+says **Answer on your phone**.
+
+Whats4Linux takes the sound of your speakers out of what the microphone hears.
+Start it with `W4L_ECHO_CANCEL=0` if your sound server does that already.
 
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
-picks another camera.
+picks another camera. It is then the only one: the card has no list of cameras.
+
+### Sharing your screen
+
+Press **Share screen** in the card of a connected call. On Linux your desktop
+asks what to show, a window or a whole screen; if it has no such dialog, and on
+Windows, Whats4Linux asks before it shows the whole screen. In a voice call the
+other person is asked to switch to video first. A group voice call has no
+pictures, so nothing can be shared there.
+
+The others see your screen in place of your camera, up to 1280×720. All the
+while the card says **Others in the call can see your screen**, also above
+Settings and other full pages. **Stop sharing your screen**, your desktop's own
+control or hanging up ends it, and your camera is on again if it was before.
+
+On Wayland this needs the desktop portal and the PipeWire plugin for GStreamer
+(`gst-plugin-pipewire` on Arch Linux, `gstreamer1.0-pipewire` and
+`gstreamer1.0-tools` on Debian and Ubuntu, `pipewire-gstreamer` on Fedora). The
+AppImage uses the ones that are installed on your computer.
 
 ### Voice chats
 
@@ -363,13 +407,16 @@ Press **Voice chat** in the header of a group to start one. Nobody's phone
 rings: the members see it in the group and join when they like. The card says
 how many are in it. It stays open for an hour while you are alone.
 
-When somebody else starts a voice chat, you get a notification without a
-ringtone, or none in a muted group. Join it on your phone: as far as we know,
-WhatsApp lets linked devices like this app join only when somebody in the
-voice chat invites them. The card then shows a **Join** button.
+When you leave and others are still in it, it goes on. The bar in the group's
+chat brings you back, and so does **Voice chat** in the header. The bar goes
+away when the voice chat is over. WhatsApp does not always tell: then it goes
+away after an hour, or when you press **Join**.
 
-WhatsApp refuses to start a voice chat in a large group from here. The app
-says so. Start it on your phone, or call some of the members instead (below).
+When somebody else starts a voice chat, you get a notification without a
+ringtone, or none in a muted group, and a bar in the group's chat. Press
+**Join** on either of them. If WhatsApp does not let you in from here, the app
+says so: join on your phone then, or ask somebody in the voice chat to invite
+you.
 
 ### Group calls
 
@@ -380,14 +427,28 @@ who is calling.
 
 During the call the card shows up to four people's pictures. The line below
 them says who is in the call; click it to see everybody and who is still being
-rung. If nobody else is left in a call you placed or joined, it ends after a
-minute.
+rung. If nobody else is left in a group call you placed or joined, it ends after
+a minute. A voice chat and a call with a link stay open for an hour.
 
 WhatsApp may let only your phone answer a group call. The app then says
 **Answer on your phone** and does not ring. Otherwise your phone rings along
 until you answer or decline here.
 
-You cannot add people to a running call, or join one that you missed.
+**Add people** on the card brings more people into a running call, also into
+one between two. **Ring again** in the list of people calls somebody who did
+not come. In a group call you can raise your hand, and in every call send a
+reaction that the others see for a moment.
+
+### Call links
+
+Choose **Calls → New call link** for a link with which anybody can join a call.
+Send it in a chat or copy it. Click a call link in a message, or **Join call**,
+to see whose it is before you join. You choose whether your camera goes on.
+
+Somebody in the call may have to let you in first: the card says
+**Waiting to be let in**, and your microphone stays closed until then. If
+others ask to join your call, the card shows who they are with **Let in** and
+**Decline**.
 
 ### Reply to part of a message
 
@@ -442,9 +503,13 @@ phone number. Manage reserved usernames on your phone.
   and link previews. The app saves the link preview setting but does not
   generate outgoing previews. Spell checking is unavailable.
 - **Notifications** controls message, reaction, status reaction and call
-  alerts, previews and sounds. Disable previews to display “New message”
-  in place of the text. GNOME's Do Not Disturb also silences sounds.
-  Other desktops may hide banners while sounds still play.
+  alerts, previews and sounds. Choose the **Call ringtone** and the
+  **Message sound** from the list, or pick **Your own file**: a WAV, OGG,
+  Opus, MP3, FLAC, M4A or AAC file of up to 10 MB, which the app copies to
+  `~/.config/whats4linux/sounds`. A message plays its first 10 seconds. If
+  the file can't be played, you hear the classic sound. Disable previews to
+  display “New message” in place of the text. GNOME's Do Not Disturb also
+  silences sounds. Other desktops may hide banners while sounds still play.
 - **Advanced** includes theme colours, custom CSS and **Reload customizations**.
   **Re-initialize connection** disconnects and reconnects without deleting data.
 - Settings also provides **Keyboard shortcuts**, **Help** and **Log out**.

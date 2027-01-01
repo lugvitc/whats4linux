@@ -25,7 +25,7 @@ const (
 
 type callsTab struct {
 	previousSearch        string
-	link                  *gtk.Box
+	link                  *gtk.Button
 	h                     *Host
 	log                   model.CallLog
 	root                  *gtk.Stack
@@ -83,7 +83,7 @@ func newCallsTab(h *Host) SidebarTab {
 		item := listItem(obj)
 		if i := int(item.Position()); i < len(t.rows) {
 			r := t.rows[i]
-			item.SetActivatable(r.heading == "")
+			item.SetActivatable(r.heading == "" && (t.mode == callsSelect || !callLinkPeer(r.jid)))
 			item.SetChild(t.row(r))
 		}
 	})
@@ -105,12 +105,7 @@ func newCallsTab(h *Host) SidebarTab {
 	t.root.AddNamed(home, callsHomePage)
 	pick := gtk.NewBox(gtk.OrientationVertical, 0)
 	pick.AddCSSClass(drawerPageClass) // slides over the log
-	t.link = gtk.NewBox(gtk.OrientationHorizontal, 14)
-	t.link.AddCSSClass("calls-link")
-	t.link.Append(newIcon(iconGalleryLink, 24, "calls-plus"))
-	t.link.Append(callsLabel(i18n.T("New call link"), "calls-link-label"))
-	t.link.SetTooltipText(i18n.T("Call links are unavailable on this device"))
-	t.link.SetSensitive(false)
+	t.link = newCallLinkEntry(h)
 	pick.Append(t.link)
 	t.picker.root.SetVExpand(true)
 	pick.Append(t.picker.root)
@@ -149,6 +144,7 @@ func (t *callsTab) Shown() {
 	t.setMode(callsHome)
 	t.picker.Shown()
 	t.loadLog()
+	callsSeen(t.h, "")
 }
 
 func (t *callsTab) Hidden() {
@@ -314,6 +310,9 @@ func (t *callsTab) loadLog() {
 }
 
 func (t *callsTab) name(jid string) string {
+	if callLinkPeer(jid) {
+		return i18n.T("Call link")
+	}
 	return callDisplayName(model.Call{PeerJID: jid, Name: t.h.sidebar.list.byID[jid].Name}, t.names[jid])
 }
 
@@ -384,7 +383,11 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 		box.Append(check)
 	}
 	name := t.name(r.jid)
-	box.Append(NewAvatar(t.h.Context(), r.jid, name, 48).Root)
+	if callLinkPeer(r.jid) { // nobody whose picture it could be
+		box.Append(newIcon(iconGalleryLink, 28, "calls-plus"))
+	} else {
+		box.Append(NewAvatar(t.h.Context(), r.jid, name, 48).Root)
+	}
 	lines := gtk.NewBox(gtk.OrientationVertical, 0)
 	lines.SetVAlign(gtk.AlignCenter)
 	lines.SetHExpand(true)
@@ -432,7 +435,7 @@ func (t *callsTab) row(r callListRow) gtk.Widgetter {
 		badge := newIcon(callVideoIcon, 16, "")
 		setAccessibleLabel(badge, i18n.T("Video call"))
 		status.Append(badge)
-		if callVideoService(t.h) != nil && t.mode != callsSelect {
+		if callVideoService(t.h) != nil && t.mode != callsSelect && !callLinkPeer(r.jid) {
 			box.SetTooltipText(i18n.T("Call back with video")) // a click turns the camera on
 		}
 	}
@@ -470,6 +473,7 @@ func (t *callsTab) activate(pos uint) {
 		if t.log != nil {
 			t.setMode(callsAdd)
 		}
+	case callLinkPeer(r.jid):
 	default:
 		t.callKind(r.jid, r.call != nil && r.call.video)
 	}

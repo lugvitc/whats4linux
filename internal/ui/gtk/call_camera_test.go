@@ -60,6 +60,14 @@ func TestCallCameraView(t *testing.T) {
 			{model.Call{State: calling, Direction: out}, cameraNone},
 			{model.Call{State: active, Direction: out}, cameraNone},
 		},
+		"after our screen was shared": {
+			{model.Call{State: active, Direction: out, Video: true, CameraOn: true}, cameraLive},
+			{model.Call{State: active, Direction: out, Video: true}, cameraOff}, // the screen takes its place
+			{model.Call{State: active, Direction: out, Video: true, Sharing: true}, cameraOff},
+			{model.Call{State: active, Direction: out, Video: true, CameraStarting: true}, cameraStarts},
+			{model.Call{State: active, Direction: out, Video: true, CameraError: true}, cameraFailed},
+			{model.Call{State: ended, Direction: out, Video: true, CameraStarting: true}, cameraNone},
+		},
 		"seen when it already runs": {
 			{model.Call{State: active, Direction: out, Video: true}, cameraOff},
 		},

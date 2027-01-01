@@ -107,22 +107,22 @@ func TestM6OfflineCalls(t *testing.T) {
 	// Real client, not paired: every call action is offline.
 	b, _ := newTestBackend(t)
 	m6fixOffline(t, "PlaceCall unpaired", b.PlaceCall(ctx, dm))
-	m6fixOffline(t, "AnswerCall unpaired", b.AnswerCall())
-	m6fixOffline(t, "RejectCall unpaired", b.RejectCall())
+	m6fixOffline(t, "AnswerCall unpaired", b.AnswerCall(""))
+	m6fixOffline(t, "RejectCall unpaired", b.RejectCall(""))
 
 	// Paired but disconnected.
 	p, fk := newPairedFake(t)
 	p.cur().voip = &voip.Manager{}
 	fk.setConnected(false)
-	for name, err := range map[string]error{"PlaceCall": p.PlaceCall(ctx, dm), "AnswerCall": p.AnswerCall(), "RejectCall": p.RejectCall()} {
+	for name, err := range map[string]error{"PlaceCall": p.PlaceCall(ctx, dm), "AnswerCall": p.AnswerCall(""), "RejectCall": p.RejectCall("")} {
 		m6fixOffline(t, name+" disconnected", err)
 	}
 	// Connected: the voip error itself (no call ringing) is not offline.
 	fk.setConnected(true)
-	if err := p.AnswerCall(); err == nil || errors.Is(err, model.ErrOffline) {
+	if err := p.AnswerCall(""); err == nil || errors.Is(err, model.ErrOffline) {
 		t.Fatalf("answer without a call: %v", err)
 	}
-	if err := p.RejectCall(); err == nil || errors.Is(err, model.ErrOffline) {
+	if err := p.RejectCall(""); err == nil || errors.Is(err, model.ErrOffline) {
 		t.Fatalf("reject without a call: %v", err)
 	}
 	if err := p.PlaceCall(ctx, dm); err == nil || errors.Is(err, model.ErrOffline) {
@@ -130,7 +130,7 @@ func TestM6OfflineCalls(t *testing.T) {
 	}
 	// Closing wins over offline.
 	markClosing(p)
-	if err := p.AnswerCall(); !errors.Is(err, ErrClosed) {
+	if err := p.AnswerCall(""); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closing: %v", err)
 	}
 }
