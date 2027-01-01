@@ -71,6 +71,11 @@ jobs:
           path: build/bin/Whats4Linux-Linux-x86_64.AppImage
           archive: false
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/bin/Whats4Linux-Linux-x86_64.AppImage.zsync
+          archive: false
+          if-no-files-found: error
 
   nix:
     name: Nix package

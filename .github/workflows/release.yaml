@@ -88,6 +88,8 @@ jobs:
           windows=Whats4Linux-Windows-x64.zip
           installer=Whats4Linux-Setup-x64.exe
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
+          grep -aFxq "Filename: $linux" "$linux.zsync"
+          grep -aFxq "Length: $(stat -c %s "$linux")" "$linux.zsync"
           test "$(dpkg-deb --field "$debian" Architecture)" = amd64
           test "$(od -An -tx1 -N4 "$fedora" | tr -d ' ')" = edabeedb
           tar --zstd -tf "$arch" > arch-files
@@ -98,7 +100,7 @@ jobs:
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer")
+          files=("$linux" "$linux.zsync" "$debian" "$fedora" "$arch" "$windows" "$installer")
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             srpm=Whats4Linux-Fedora.src.rpm
             test "$(od -An -tx1 -N4 "$srpm" | tr -d ' ')" = edabeedb
