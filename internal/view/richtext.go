@@ -1,9 +1,9 @@
 package view
 
 import (
+	"slices"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -449,8 +449,9 @@ type NameFunc func(jid string) (name string, ok bool)
 // maxMentionName bounds a substituted mention name (bytes).
 const maxMentionName = 256
 
-// mentionRepl swaps text[a:b) for a string of length n.
-type mentionRepl struct{ a, b, n int }
+// mentionRepl swaps text[a:b) for a string of length n, which starts at byte
+// at of the new text.
+type mentionRepl struct{ a, b, n, at int }
 
 // RichTextWithNames is RichText with each mention shown as "@Name" when name
 // knows its JID, else as "@<number>" (the JID's user part). Entities after or
@@ -463,8 +464,7 @@ func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string,
 }
 
 func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []model.Entity, []mentionRepl) {
-	ents = validEntities(text, ents)
-	ents = synthesizeGroupMentions(text, ents)
+	ents = groupMentions(text, validEntities(text, ents))
 	var mentions []model.Entity
 	for _, e := range ents {
 		if e.Type == textfmt.Mention && e.Data != "" {
@@ -484,18 +484,17 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 		if m.Offset < pos {
 			continue // overlaps the previous mention
 		}
-		if name == nil && !isGroupMentionJID(m.Data) {
+		if name == nil && !MentionGroup(m.Data) {
 			continue // nil names keep user mentions as sent
 		}
 		shown := mentionShown(m.Data, name)
 		if shown == "" {
 			continue
 		}
-		end := groupMentionEnd(text, m)
 		b.WriteString(text[pos:m.Offset])
+		reps = append(reps, mentionRepl{a: m.Offset, b: m.Offset + m.Length, n: len(shown), at: b.Len()})
 		b.WriteString(shown)
-		reps = append(reps, mentionRepl{a: m.Offset, b: end, n: len(shown)})
-		pos = end
+		pos = m.Offset + m.Length
 	}
 	b.WriteString(text[pos:])
 	out := b.String()
@@ -510,126 +509,60 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 	return out, moved, reps
 }
 
-// isGroupMentionJID reports whether jid is a group mention with a valid
-// numeric group user, optionally carrying a legacy device suffix.
-func isGroupMentionJID(jid string) bool {
-	_, ok := groupMentionDigits(jid)
-	return ok
-}
-
-// groupMentionDigits returns the all-digit user part of a group JID, dropping
-// any device or agent suffix. Malformed values are rejected.
-func groupMentionDigits(jid string) (string, bool) {
-	user, server, ok := strings.Cut(jid, "@")
-	if !ok || server != groupServer || user == "" {
-		return "", false
-	}
-	if i := strings.IndexAny(user, ".:"); i >= 0 {
-		user = user[:i]
-	}
-	if user == "" || strings.TrimFunc(user, isASCIIDigit) != "" {
-		return "", false
-	}
-	return user, true
-}
-
-// groupMentionEnd returns the end of the text a Mention entity covers. Legacy
-// stored group mentions only cover "@<digits>" while the full group token
-// continues with the literal "@g.us" suffix; consume that suffix when it
-// matches the JID exactly and ends on the same boundary the parser uses.
-func groupMentionEnd(text string, m model.Entity) int {
-	end := m.Offset + m.Length
-	if m.Offset < 0 || m.Length <= 0 || end > len(text) {
-		return end
-	}
-	digits, ok := groupMentionDigits(m.Data)
-	if !ok || text[m.Offset:end] != "@"+digits {
-		return end
-	}
-	suffix := "@" + groupServer
-	if !strings.HasPrefix(text[end:], suffix) {
-		return end
-	}
-	suffixEnd := end + len(suffix)
-	if suffixEnd < len(text) {
-		next, _ := utf8.DecodeRuneInString(text[suffixEnd:])
-		if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' {
-			return end
-		}
-	}
-	return suffixEnd
-}
-
-// synthesizeGroupMentions adds Mention entities for standalone "@<digits>@g.us"
-// tokens in text that no existing Mention, code, Pre or URL entity covers.
-// Older stored messages may carry no group mention entity at all; filling the
-// gaps here keeps the raw "@g.us" suffix from being rendered. The entities are
-// returned unchanged where nothing is missing.
-func synthesizeGroupMentions(text string, ents []model.Entity) []model.Entity {
-	suffix := "@" + groupServer
-	if !strings.Contains(text, suffix) {
+// groupMentions returns ents with one Mention for every group token of text
+// ("@<group ID>@g.us") outside code and links. Messages stored before the
+// parser knew these tokens have none there, or one that covers the digits
+// only. The result is for showing; it is never stored or sent.
+func groupMentions(text string, ents []model.Entity) []model.Entity {
+	if !strings.Contains(text, "@"+groupServer) {
 		return ents
 	}
-	var blockers []model.Entity
+	var tokens []model.Entity
+	for i := 0; i < len(text); i++ {
+		if text[i] != '@' {
+			continue
+		}
+		if end, group := textfmt.MentionToken(text, i); group {
+			tokens = append(tokens, model.Entity{Type: textfmt.Mention, Offset: i, Length: end - i, Data: text[i+1 : end]})
+			i = end - 1
+		}
+	}
+	if len(tokens) == 0 {
+		return ents
+	}
+	literal := textfmt.URLs(text)
 	for _, e := range ents {
-		switch e.Type {
-		case textfmt.URL, textfmt.Code, textfmt.Pre, textfmt.Mention:
-			blockers = append(blockers, e)
+		if e.Type == textfmt.URL || e.Type == textfmt.Code || e.Type == textfmt.Pre {
+			literal = append(literal, e)
 		}
 	}
-	blockers = append(blockers, textfmt.URLs(text)...)
-	overlaps := func(start, end int) bool {
-		for _, e := range blockers {
-			if start < e.Offset+e.Length && e.Offset < end {
-				return true
-			}
+	tokens = slices.DeleteFunc(tokens, overlapping(literal))
+	replaced := overlapping(tokens)
+	out := make([]model.Entity, 0, len(ents)+len(tokens))
+	for _, e := range ents {
+		if e.Type != textfmt.Mention || !replaced(e) {
+			out = append(out, e)
 		}
-		return false
 	}
-	var added []model.Entity
-	for i := 0; i < len(text); {
-		rel := strings.IndexByte(text[i:], '@')
-		if rel < 0 {
-			break
+	return append(out, tokens...)
+}
+
+// overlapping sorts ents and returns a check for entities that share text
+// with one of them. The sender picks how many there are on both sides, so the
+// check is a binary search.
+func overlapping(ents []model.Entity) func(model.Entity) bool {
+	sort.Slice(ents, func(i, j int) bool { return ents[i].Offset < ents[j].Offset })
+	ends := make([]int, len(ents)) // furthest end so far
+	for i, e := range ents {
+		ends[i] = e.Offset + e.Length
+		if i > 0 {
+			ends[i] = max(ends[i], ends[i-1])
 		}
-		at := i + rel
-		i = at + 1
-		if at > 0 {
-			if prev, _ := utf8.DecodeLastRuneInString(text[:at]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-				continue
-			}
-		}
-		j := at + 1
-		for j < len(text) && isASCIIDigit(rune(text[j])) {
-			j++
-		}
-		if j == at+1 || !strings.HasPrefix(text[j:], suffix) {
-			continue
-		}
-		end := j + len(suffix)
-		if end < len(text) {
-			next, _ := utf8.DecodeRuneInString(text[end:])
-			if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' {
-				continue
-			}
-		}
-		if overlaps(at, end) {
-			continue
-		}
-		added = append(added, model.Entity{
-			Type:   textfmt.Mention,
-			Offset: at,
-			Length: end - at,
-			Data:   text[at+1:j] + "@" + groupServer,
-		})
-		i = end
 	}
-	if len(added) == 0 {
-		return ents
+	return func(e model.Entity) bool {
+		n := sort.Search(len(ents), func(i int) bool { return ents[i].Offset >= e.Offset+e.Length })
+		return n > 0 && ends[n-1] > e.Offset
 	}
-	out := make([]model.Entity, 0, len(ents)+len(added))
-	out = append(out, ents...)
-	return append(out, added...)
 }
 
 // isolateName removes explicit bidi controls from a display name and,
@@ -694,21 +627,18 @@ func cutNameUTF8(s string, n int) string {
 // (sorted, non-overlapping). An offset strictly inside a replaced range maps
 // to the range's new start (start offsets) or new end (end offsets).
 func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
-	delta := 0
-	for _, r := range reps {
-		switch {
-		case x <= r.a:
-			return x + delta
-		case x >= r.b:
-			delta += r.n - (r.b - r.a)
-		default:
-			if isEnd {
-				return r.a + delta + r.n
-			}
-			return r.a + delta
-		}
+	n := sort.Search(len(reps), func(i int) bool { return reps[i].a >= x })
+	if n == 0 {
+		return x
 	}
-	return x + delta
+	switch r := reps[n-1]; {
+	case x >= r.b:
+		return r.at + r.n + x - r.b
+	case isEnd:
+		return r.at + r.n
+	default:
+		return r.at
+	}
 }
 
 // BubbleRichWithNames is BubbleRich with mentions resolved through name (see
@@ -737,11 +667,22 @@ func CaptionRichWithNames(m model.Message, name NameFunc) (text string, spans []
 }
 
 // messageEntities fills gaps in older messages without changing stored text or
-// reinterpreting formatting: missing web links and standalone group mentions.
-// Scan before expanding mentions so a contact name that looks like a domain
-// never becomes a link.
+// reinterpreting formatting. Scan before expanding mentions so a contact name
+// that looks like a domain never becomes a link.
 func messageEntities(m model.Message) []model.Entity {
 	links := textfmt.URLs(m.Text)
+	if len(links) == 0 {
+		hasURL := false
+		for _, e := range m.Entities {
+			if e.Type == textfmt.URL {
+				hasURL = true
+				break
+			}
+		}
+		if !hasURL {
+			return m.Entities
+		}
+	}
 	ents := validEntities(m.Text, m.Entities)
 	// Sorted intervals let us skip existing links and literal code in one pass.
 	sort.SliceStable(ents, func(i, j int) bool { return ents[i].Offset < ents[j].Offset })
@@ -760,7 +701,6 @@ func messageEntities(m model.Message) []model.Entity {
 		out = append(out, e)
 	}
 	out = append(out, links[i:]...)
-	out = synthesizeGroupMentions(m.Text, out)
 	valid := out[:0]
 	for _, e := range out {
 		if e.Type == textfmt.URL {
@@ -772,10 +712,6 @@ func messageEntities(m model.Message) []model.Entity {
 			}
 		}
 		valid = append(valid, e)
-	}
-	sort.SliceStable(valid, func(i, j int) bool { return valid[i].Offset < valid[j].Offset })
-	if len(valid) == 0 {
-		return nil
 	}
 	return valid
 }
@@ -790,14 +726,8 @@ func HasMention(ents []model.Entity) bool {
 	return false
 }
 
-// HasMentionText reports whether text and ents would render a mention,
-// including a standalone group mention synthesized from raw text when no
-// Mention entity was stored.
+// HasMentionText is HasMention for a message as it is shown: it also counts
+// a group token of text that has no entity.
 func HasMentionText(text string, ents []model.Entity) bool {
-	for _, e := range synthesizeGroupMentions(text, validEntities(text, ents)) {
-		if e.Type == textfmt.Mention && e.Data != "" {
-			return true
-		}
-	}
-	return false
+	return HasMention(groupMentions(text, ents))
 }

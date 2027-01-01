@@ -155,7 +155,7 @@ type textTarget struct{ url, jid string }
 func targetAt(spans []view.AttrSpan, i int) textTarget {
 	for _, sp := range spans {
 		if i >= sp.Start && i < sp.End {
-			if view.MentionUser(sp.Mention) != "" && !view.MentionGroup(sp.Mention) {
+			if view.MentionUser(sp.Mention) != "" {
 				return textTarget{jid: sp.Mention}
 			}
 			return textTarget{url: sp.Link}

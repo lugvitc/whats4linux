@@ -101,12 +101,11 @@ func MentionUser(jid string) string {
 	return serverUser(jid, lidServer)
 }
 
-// MentionGroup reports whether jid is a group JID ("<digits>@g.us"). Group
-// mentions are styled as links but are not profile targets; MentionUser
-// stays user-only.
+// MentionGroup reports whether jid is the JID of a group, as a group mention
+// holds it. A group has no profile to open, so MentionUser is "" for it.
 func MentionGroup(jid string) bool {
-	user, server, ok := strings.Cut(jid, "@")
-	return ok && server == groupServer && user != "" && strings.TrimFunc(user, isASCIIDigit) == ""
+	end, group := textfmt.MentionToken("@"+jid, 0)
+	return group && end == len(jid)+1
 }
 
 // ParseMarkup reads outgoing markup the way the message sent with it is

@@ -91,7 +91,6 @@ func TestParseMalformedGroupMentions(t *testing.T) {
 		"@123@g.u",
 		"@123@g.usx",
 		"@123@g.us2",
-		"@123@g.us_",
 		"@123@G.US",
 		"@123:5@g.us",
 		"@x@g.us",
@@ -161,8 +160,9 @@ func TestParseBareMentionTrailingUnderscore(t *testing.T) {
 	if text != "@1234_" || !reflect.DeepEqual(ents, want) {
 		t.Fatalf("Parse(@1234_) = %q %+v, want %+v", text, ents, want)
 	}
-	// The group branch keeps rejecting a trailing underscore.
-	if _, ents := Parse("@1234@g.us_", nil); len(ents) != 0 {
-		t.Fatalf("malformed group token parsed: %+v", ents)
+	// The same rule as for a person, so the suffix never shows.
+	want = []Entity{ent(Mention, 0, len("@1234@g.us"), "1234@g.us")}
+	if _, ents := Parse("@1234@g.us_", nil); !reflect.DeepEqual(ents, want) {
+		t.Fatalf("group token before an underscore: %+v, want %+v", ents, want)
 	}
 }
