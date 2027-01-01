@@ -134,7 +134,7 @@ func main() {
 	}()
 	setName("Whats4Linux")
 	systray.Run(func() {
-		systray.SetTemplateIcon(icon, icon)
+		systray.SetTemplateIcon(icon, trayIcon(os.Getenv("WHATS4LINUX_TRAY_ICON")))
 		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
 		mQuitOrig := systray.AddMenuItem("Quit", "Quit the whole app")
 		go func() {

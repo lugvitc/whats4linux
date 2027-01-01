@@ -122,6 +122,11 @@ cd whats4linux
 To build just the app, run `go build -o whats4linux .`. The Linux tray icon
 requires the `whats4linux_tray` helper alongside the binary.
 
+For a white icon on a dark panel, quit the app completely and start it with
+`WHATS4LINUX_TRAY_ICON=symbolic whats4linux`. This changes only the tray
+icon. It does not follow the panel colour automatically. Start the app
+without the variable to restore the standard colour icon.
+
 ### First launch and data migration
 
 Scan the QR code from WhatsApp on your phone under **Linked devices → Link a device**.
