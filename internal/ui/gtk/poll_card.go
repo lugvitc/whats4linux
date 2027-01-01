@@ -204,6 +204,14 @@ func (p *pollPart) Bind(b BubbleBinding) bool {
 	return true
 }
 
+func (p *pollPart) pictureChanged(jid string) {
+	for _, r := range p.rows {
+		for _, a := range r.avs {
+			a.pictureChanged(jid)
+		}
+	}
+}
+
 // Unbind drops the message (row recycled or message changed). Votes in
 // flight stay in the per-account state.
 func (p *pollPart) Unbind() {
@@ -325,7 +333,7 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 	}
 	shown := min(len(voters), pollMaxVoterAvatars)
 	for len(r.avs) < shown {
-		a := newSizedSenderAvatar(p.h.Context(), pollVoterAvatarSize, pollVoterAvatarSize)
+		a := newSizedSenderAvatar(p.h.Context(), pollVoterAvatarSize)
 		a.root.AddCSSClass("poll-voter-avatar")
 		r.avatars.Append(a.root)
 		r.avs = append(r.avs, a)
@@ -333,9 +341,14 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 	for j, a := range r.avs {
 		a.root.SetVisible(j < shown)
 		if j < shown {
-			a.set(voters[j].VoterID)
+			name := pollVoterName(p.h, voters[j])
+			a.setLabel(name)
+			if voters[j].FromMe {
+				name = ""
+			}
+			a.set(voters[j].VoterID, name)
 		} else {
-			a.set("")
+			a.set("", "")
 		}
 	}
 	r.avatars.SetVisible(shown > 0)

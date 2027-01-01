@@ -44,7 +44,7 @@ func activeCall(t *testing.T, step time.Duration, video bool, prepare func(*Back
 func TestFakeVideoCallOpensCamera(t *testing.T) {
 	b := newTB(t, Options{Scenario: "m6", StatusStep: 5 * time.Millisecond})
 	b.SimulateIncomingVideoCall(M6CallPeerID)
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	on := callUntil(t, b, func(c model.Call) bool {
@@ -56,7 +56,7 @@ func TestFakeVideoCallOpensCamera(t *testing.T) {
 	if on.CameraError || !on.Video {
 		t.Fatalf("camera on %+v", on)
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, inState(model.CallStateEnded)); c.CameraOn || c.CameraError || c.VideoActive {
@@ -82,14 +82,14 @@ func TestFakeCameraFails(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	// Asking again says so again, and works once the camera does.
-	if err := b.SetCallCamera(true); err == nil || errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallCamera("", true); err == nil || errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("broken camera: %v", err)
 	}
 	if c := b.CurrentCall(); c.CameraOn || !c.CameraError {
 		t.Fatalf("after the retry %+v", c)
 	}
 	b.SimulateCameraFailure(false)
-	if err := b.SetCallCamera(true); err != nil {
+	if err := b.SetCallCamera("", true); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); !c.CameraOn || c.CameraError {
@@ -102,10 +102,10 @@ func TestFakeCameraFails(t *testing.T) {
 func TestFakeCameraOffWhileOpening(t *testing.T) {
 	b := activeCall(t, 60*time.Millisecond, false, nil)
 	opening := make(chan error, 1)
-	go func() { opening <- b.SetCallCamera(true) }()
+	go func() { opening <- b.SetCallCamera("", true) }()
 	time.Sleep(15 * time.Millisecond)
 	start := time.Now()
-	if err := b.SetCallCamera(false); err != nil {
+	if err := b.SetCallCamera("", false); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took > 30*time.Millisecond {
@@ -129,7 +129,7 @@ func TestFakeCameraOffWhileOpening(t *testing.T) {
 	if err := b2.PlaceVideoCall(t.Context(), M6CallPeerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := b2.SetCallCamera(false); err != nil {
+	if err := b2.SetCallCamera("", false); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b2, inState(model.CallStateActive))
@@ -143,23 +143,23 @@ func TestFakeCameraOffWhileOpening(t *testing.T) {
 // agrees.
 func TestFakeVoiceCallSwitch(t *testing.T) {
 	b := activeCall(t, 5*time.Millisecond, false, func(b *Backend) { b.SimulateSwitchDeclined(true) })
-	if err := b.SetCallCamera(true); !errors.Is(err, model.ErrNotAllowed) {
+	if err := b.SetCallCamera("", true); !errors.Is(err, model.ErrNotAllowed) {
 		t.Fatalf("declined switch: %v", err)
 	}
 	if c := b.CurrentCall(); c.Video || c.CameraOn || c.CameraError {
 		t.Fatalf("declined %+v", c)
 	}
 	b.SimulateSwitchDeclined(false)
-	if err := b.SetCallCamera(true); err != nil {
+	if err := b.SetCallCamera("", true); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); !c.Video || !c.CameraOn || c.VideoActive {
 		t.Fatalf("switched %+v", c)
 	}
-	if err := b.SetCallCamera(true); err != nil { // already on
+	if err := b.SetCallCamera("", true); err != nil { // already on
 		t.Fatal(err)
 	}
-	if err := b.SetCallCamera(false); err != nil {
+	if err := b.SetCallCamera("", false); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); c.CameraOn || !c.Video {
@@ -174,7 +174,7 @@ func TestFakeCameraBeforeConnect(t *testing.T) {
 	if err := b.PlaceCall(t.Context(), M6CallPeerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SetCallCamera(true); err != nil {
+	if err := b.SetCallCamera("", true); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.CurrentCall(); !c.CameraOn || !c.Video || c.State != model.CallStateActive {
@@ -185,9 +185,9 @@ func TestFakeCameraBeforeConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := make(chan error, 1)
-	go func() { res <- b2.SetCallCamera(true) }()
+	go func() { res <- b2.SetCallCamera("", true) }()
 	time.Sleep(10 * time.Millisecond)
-	if err := b2.HangUp(); err != nil {
+	if err := b2.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -222,7 +222,7 @@ func TestFakePeerVideo(t *testing.T) {
 	if _, s := b.CallVideo(); s != seq {
 		t.Fatalf("new frame %d while the peer's camera is off, had %d", s, seq)
 	}
-	if err := b.SetCallMuted(true); err != nil {
+	if err := b.SetCallMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	if b.CurrentCall().VideoActive {
@@ -291,15 +291,15 @@ func TestM6VideoCallScenario(t *testing.T) {
 // Without a call in progress, or on a closed backend, nothing opens.
 func TestFakeCameraWithoutCall(t *testing.T) {
 	b := newMB(t, "m6")
-	wantErr(t, b.SetCallCamera(true), model.ErrNotAllowed)
-	wantErr(t, b.SetCallCamera(false), model.ErrNotAllowed)
+	wantErr(t, b.SetCallCamera("", true), model.ErrNotAllowed)
+	wantErr(t, b.SetCallCamera("", false), model.ErrNotAllowed)
 	b.SimulatePeerVideo(true) // ignored
 	if c := b.CurrentCall(); c.Video {
 		t.Fatalf("idle %+v", c)
 	}
 	b2 := activeCall(t, 40*time.Millisecond, false, nil)
 	res := make(chan error, 1)
-	go func() { res <- b2.SetCallCamera(true) }()
+	go func() { res <- b2.SetCallCamera("", true) }()
 	time.Sleep(10 * time.Millisecond)
 	_ = b2.Close()
 	select {
@@ -310,7 +310,7 @@ func TestFakeCameraWithoutCall(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("SetCallCamera outlived Close")
 	}
-	if err := b2.SetCallCamera(true); !errors.Is(err, ErrClosed) {
+	if err := b2.SetCallCamera("", true); !errors.Is(err, ErrClosed) {
 		t.Fatalf("closed: %v", err)
 	}
 }

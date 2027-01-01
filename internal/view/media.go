@@ -62,6 +62,21 @@ func MediaBox(kind model.MessageKind, gif bool, w, h int) (bw, bh int) {
 	return 0, 0
 }
 
+// MediaBoxIn is MediaBox in a bubble whose pictures all are width px wide
+// (an announcement; 0: an ordinary bubble). What grows with the width is the
+// height they may have; a sticker keeps its size.
+func MediaBoxIn(width int, kind model.MessageKind, gif bool, w, h int) (bw, bh int) {
+	bw, bh = MediaBox(kind, gif, w, h)
+	if width <= 0 || kind != model.KindImage && kind != model.KindVideo {
+		return bw, bh
+	}
+	if w <= 0 || h <= 0 {
+		w, h = bw, bh
+	}
+	height := float64(h) * float64(width) / float64(w)
+	return width, jsRound(min(float64(MediaMaxH*width/MediaMaxW), max(PhotoMinH, height)))
+}
+
 // mediaBox is React's mediaBox: false for unknown dimensions.
 func mediaBox(w, h int) (int, int, bool) {
 	if w <= 0 || h <= 0 {

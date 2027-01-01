@@ -146,10 +146,7 @@ func (v *storyViewer) buildCard() {
 	v.playBtn = statusButton(storyPause, i18n.T("Pause"), func() { v.root.GrabFocus(); v.togglePause() })
 	header.Append(v.playBtn)
 	v.volume = statusButton(storySound, i18n.T("Mute"), func() {
-		v.muted = !v.muted
-		if v.video.live() {
-			v.video.mf.SetMuted(v.muted)
-		}
+		v.setMuted(!v.muted)
 		if v.muted {
 			setStoryIcon(v.volume, storyQuiet, i18n.T("Unmute"))
 		} else {

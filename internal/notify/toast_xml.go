@@ -82,7 +82,7 @@ func toastXML(o Options) string {
 	}
 	var b strings.Builder
 	b.WriteString(`<toast activationType="foreground" launch="` + xmlEscape(activationArgs(action(Open))) + `"`)
-	if o.CallID != "" {
+	if o.CallID != "" && !o.Quiet {
 		b.WriteString(` duration="long"`) // a ringing call stays on screen
 	}
 	b.WriteString(`><visual><binding template="ToastGeneric">`)
@@ -91,19 +91,31 @@ func toastXML(o Options) string {
 	}
 	b.WriteString(`<text>` + xmlEscape(o.Title) + `</text><text>` + xmlEscape(o.Body) + `</text>`)
 	b.WriteString(`</binding></visual><audio silent="true" /><actions>`)
-	if o.CallID != "" {
+	switch {
+	case o.CallID != "" && o.Quiet:
+		b.WriteString(actionXML(i18n.T("Join"), "", action(JoinCall)))
+	case o.CallID != "":
 		take := i18n.T("Answer")
 		if o.Join {
 			take = i18n.T("Join")
+		} else if o.Take != "" {
+			take = o.Take
 		}
 		b.WriteString(actionXML(take, "", action(AcceptCall)))
 		b.WriteString(actionXML(i18n.T("Decline"), "", action(DeclineCall)))
-	} else {
+	default:
 		if o.Reply {
 			b.WriteString(`<input id="` + replyInputID + `" type="text" placeHolderContent="` + xmlEscape(i18n.T("Type a reply…")) + `" />`)
 			b.WriteString(actionXML(i18n.T("Reply"), replyInputID, action(Reply)))
 		}
 		b.WriteString(actionXML(i18n.T("Open"), "", action(Open)))
+		if o.CallBack != "" {
+			label := i18n.T("Call back")
+			if o.CallBack == CallBackVideo {
+				label = i18n.T("Call back with video") // turns the camera on
+			}
+			b.WriteString(actionXML(label, "", action(o.CallBack)))
+		}
 	}
 	b.WriteString(`</actions></toast>`)
 	return b.String()

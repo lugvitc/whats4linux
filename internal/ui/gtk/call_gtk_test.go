@@ -46,6 +46,21 @@ type callTestBackend struct {
 	answer  bool          // AnswerCall moves the call to active
 	frame   model.VideoFrame
 	seq     uint64
+	named   []string // ops that are done to a call, with its ID
+}
+
+// callTestNameless are the ops that did not say which call they mean.
+var callTestNameless atomic.Pointer[string]
+
+// on is op for what is done to the call id.
+func (b *callTestBackend) on(id, name string) error {
+	if id == "" {
+		callTestNameless.Store(&name)
+	}
+	b.cmu.Lock()
+	b.named = append(b.named, name+" @"+id)
+	b.cmu.Unlock()
+	return b.op(name)
 }
 
 func newCallTestBackend() *callTestBackend {
@@ -121,12 +136,12 @@ func (b *callTestBackend) PlaceCall(_ context.Context, target string) error {
 func (b *callTestBackend) PlaceVideoCall(_ context.Context, target string) error {
 	return b.op("video:" + target)
 }
-func (b *callTestBackend) SetCallMuted(muted bool) error {
+func (b *callTestBackend) SetCallMuted(id string, muted bool) error {
 	name := "mute:false"
 	if muted {
 		name = "mute:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
 		b.cur.Muted = muted
@@ -136,15 +151,15 @@ func (b *callTestBackend) SetCallMuted(muted bool) error {
 	}
 	return err
 }
-func (b *callTestBackend) SetCallCamera(on bool) error {
+func (b *callTestBackend) SetCallCamera(id string, on bool) error {
 	name := "camera:false"
 	if on {
 		name = "camera:true"
 	}
-	err := b.op(name)
+	err := b.on(id, name)
 	if err == nil {
 		b.cmu.Lock()
-		b.cur.CameraOn, b.cur.CameraError = on, false
+		b.cur.CameraOn, b.cur.CameraError, b.cur.CameraStarting = on, false, false
 		c := b.cur
 		b.cmu.Unlock()
 		b.events <- model.Event{Type: model.EventCall, Call: &c}
@@ -162,8 +177,8 @@ func (b *callTestBackend) setFrame(f model.VideoFrame) {
 	b.seq++
 	b.cmu.Unlock()
 }
-func (b *callTestBackend) AnswerCall() error {
-	err := b.op("answer")
+func (b *callTestBackend) AnswerCall(id string) error {
+	err := b.on(id, "answer")
 	b.cmu.Lock()
 	auto, c := b.answer, b.cur
 	b.cmu.Unlock()
@@ -173,8 +188,8 @@ func (b *callTestBackend) AnswerCall() error {
 	}
 	return err
 }
-func (b *callTestBackend) RejectCall() error { return b.op("reject") }
-func (b *callTestBackend) HangUp() error     { return b.op("hangup") }
+func (b *callTestBackend) RejectCall(id string) error { return b.on(id, "reject") }
+func (b *callTestBackend) HangUp(id string) error     { return b.on(id, "hangup") }
 func (b *callTestBackend) CurrentCall() model.Call {
 	b.cmu.Lock()
 	g := b.curGate
@@ -243,17 +258,20 @@ func (s *callTestSeams) every(d time.Duration) int {
 
 // callTestSeams replaces the clock, ringtone and notification seams.
 type callTestSeams struct {
-	now       time.Time
-	timers    []*callTestTimer
-	tickers   int // running callEvery timers
-	tickFns   []func()
-	everies   []*callTestEvery
-	rings     int
-	stops     int
-	ringing   bool
-	notes     []callNotice
-	withdrawn []string
-	active    bool // the window counts as focused
+	now        time.Time
+	timers     []*callTestTimer
+	tickers    int // running callEvery timers
+	tickFns    []func()
+	everies    []*callTestEvery
+	rings      int
+	stops      int
+	ringing    bool
+	kind       soundKind // of the last ring
+	ringSounds []soundKind
+	path       string // of the last ring, when it is a file of the user's
+	notes      []callNotice
+	withdrawn  []string
+	active     bool // the window counts as focused
 }
 
 func callTestInstall(t *testing.T) *callTestSeams {
@@ -261,16 +279,24 @@ func callTestInstall(t *testing.T) *callTestSeams {
 	s := &callTestSeams{now: time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)}
 	pNow, pRing, pAfter, pEvery := callNow, callRingLoop, callAfter, callEvery
 	pSend, pWithdraw, pActive := callSendNotification, callWithdraw, callWindowActive
+	callTestNameless.Store(nil)
 	t.Cleanup(func() {
+		if op := callTestNameless.Load(); op != nil {
+			t.Errorf("%s does not say which call it means", *op)
+		}
 		callNow, callRingLoop, callAfter, callEvery = pNow, pRing, pAfter, pEvery
 		callSendNotification, callWithdraw, callWindowActive = pSend, pWithdraw, pActive
 	})
 	callNow = func() time.Time { return s.now }
-	callRingLoop = func(_ *Host, k soundKind) func() {
-		if k != soundRing {
+	callRingLoop = func(_ *Host, k soundKind, path string) func() {
+		switch k {
+		case soundRing, soundRingPhone, soundRingCustom, soundWaiting:
+		default:
 			failf("ring kind %d", k)
 		}
+		s.kind, s.path = k, path
 		s.rings++
+		s.ringSounds = append(s.ringSounds, k)
 		s.ringing = true
 		return func() { s.stops++; s.ringing = false }
 	}
@@ -466,7 +492,7 @@ func TestCallOverlayStates(t *testing.T) {
 		}},
 		uiStep{"waiting room", func(u *ui) bool {
 			o := callTestOverlay(u)
-			if o.status.Text() != "Waiting room" {
+			if o.status.Text() != "Waiting to be let in" {
 				return false
 			}
 			if o.name.Text() != "+4915112345678" {
@@ -528,8 +554,28 @@ func TestRingStopsOnStateChange(t *testing.T) {
 			if !s.ringing || s.rings != 3 {
 				failf("not ringing again: %d", s.rings)
 			}
+			p.IncomingCallRingtone = model.SoundPresetPhone
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 4 || s.stops != 3 || s.ringSounds[3] != soundRingPhone {
+				failf("ringtone change: rings %d stops %d sounds %v", s.rings, s.stops, s.ringSounds)
+			}
+			p.IncomingCallRingtone, p.IncomingCallSoundFile = model.SoundPresetCustom, "mine/a.ogg"
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 5 || s.stops != 4 || s.kind != soundRingCustom || s.path != customSoundPath("mine/a.ogg") {
+				failf("own ringtone: rings %d stops %d sound %d %q", s.rings, s.stops, s.kind, s.path)
+			}
+			p.IncomingCallSoundFile = "mine/b.ogg"
+			u.c.host().ApplyPrefs(p)
+			if s.rings != 6 || s.stops != 5 || s.path != customSoundPath("mine/b.ogg") {
+				failf("another file: rings %d stops %d %q", s.rings, s.stops, s.path)
+			}
 			// Answering silences at once; the answer fails: ringing resumes.
 			b.setErr("answer", errors.New("boom"))
+			callTestOverlay(u).answer.Emit("clicked")
+			if !s.ringing || ctl.busy {
+				failf("a click right after c2 took the place of c1 was not ignored")
+			}
+			s.now = s.now.Add(callSettle)
 			callTestOverlay(u).answer.Emit("clicked")
 			if s.ringing || !ctl.busy || callTestOverlay(u).answer.Sensitive() {
 				failf("answer did not silence or lock: ringing %v busy %v", s.ringing, ctl.busy)
@@ -572,6 +618,7 @@ func TestRingStopsOnStateChange(t *testing.T) {
 				return false
 			}
 			b.setErr("answer", nil)
+			s.now = s.now.Add(callSettle)
 			callTestOverlay(u).answer.Emit("clicked")
 			return true
 		}},
@@ -1340,14 +1387,14 @@ func TestSoundPlayer(t *testing.T) {
 	seams := callTestInstall(t) // callAfter: the test ends the rests
 
 	// First use: one preparation for two plays, then one stream.
-	playSound(h, soundIncoming)
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
 	if prepares.Load() != 1 || len(created) != 1 || sounds.streams[soundIncoming] == nil {
 		t.Fatalf("prepares %d streams %d", prepares.Load(), len(created))
 	}
 	// The file is known now: the stream is restarted, not recreated.
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if prepares.Load() != 1 || len(created) != 1 {
 		t.Fatalf("replay prepared %d / created %d", prepares.Load(), len(created))
 	}
@@ -1369,7 +1416,7 @@ func TestSoundPlayer(t *testing.T) {
 	if !created[0].live() || sounds.streams[soundIncoming] != created[0] {
 		t.Fatal("played-out notification stream was released at once")
 	}
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if len(created) != 1 {
 		t.Fatalf("replay created %d streams, want reuse", len(created))
 	}
@@ -1383,7 +1430,7 @@ func TestSoundPlayer(t *testing.T) {
 	if seams.fire(soundRest) != 1 || created[0].live() || sounds.streams[soundIncoming] != nil {
 		t.Fatal("stream kept after its rest")
 	}
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if len(created) != 2 || !created[1].live() {
 		t.Fatalf("%d streams after the release", len(created))
 	}
@@ -1396,7 +1443,7 @@ func TestSoundPlayer(t *testing.T) {
 	}
 
 	// A loop stopped before its file exists never starts.
-	stop := loopSound(h, soundRing)
+	stop := loopSound(h, soundRing, "")
 	stop()
 	stop()
 	q.runOne(t)
@@ -1404,9 +1451,9 @@ func TestSoundPlayer(t *testing.T) {
 		t.Fatal("stopped loop started")
 	}
 	// A loop with its file ready starts at once and stop releases it.
-	stop = loopSound(h, soundRing)
+	stop = loopSound(h, soundRing, "")
 	ring := sounds.streams[soundRing]
-	if ring == nil || !ring.live() || !ring.mf.Loop() {
+	if ring == nil || !ring.live() || !ring.loop {
 		t.Fatal("loop not started")
 	}
 	stop()
@@ -1416,8 +1463,9 @@ func TestSoundPlayer(t *testing.T) {
 
 	// No media backend: one beep, nothing kept.
 	forced = errors.New("no media backend")
-	playSound(h, soundOutgoing)
+	playSound(h, soundOutgoing, "")
 	q.runOne(t)
+	q.runOne(t) // tried once more: the cache may have been emptied
 	if beeps != 1 || sounds.streams[soundOutgoing] != nil {
 		t.Fatalf("beeps %d stream %v", beeps, sounds.streams[soundOutgoing])
 	}
@@ -1426,9 +1474,9 @@ func TestSoundPlayer(t *testing.T) {
 	// The file cannot be written: a beep, the failure logged once.
 	sounds.files = map[soundKind]string{}
 	prepErr.Store(errors.New("read-only cache"))
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
 	if beeps != 3 || !sounds.failedLog {
 		t.Fatalf("beeps %d logged %v", beeps, sounds.failedLog)
@@ -1437,8 +1485,8 @@ func TestSoundPlayer(t *testing.T) {
 	// Screenshot runs stay silent.
 	muted := &Host{c: h.c, u: &ui{opts: Options{Screenshot: "x.png"}}}
 	before := prepares.Load()
-	playSound(muted, soundIncoming)
-	loopSound(muted, soundRing)()
+	playSound(muted, soundIncoming, "")
+	loopSound(muted, soundRing, "")()
 	if prepares.Load() != before || beeps != 3 {
 		t.Fatal("muted host made sound")
 	}
@@ -1576,7 +1624,8 @@ func TestCallOverlayFocusAndAnnounce(t *testing.T) {
 func TestCallDevicesWhileRinging(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	b.answer = true
 	c1 := callTestRinging("c1", callTestAlice)
@@ -1835,7 +1884,8 @@ func TestCallOwnChatAndPrune(t *testing.T) {
 func TestCallPendingAppliedOnce(t *testing.T) {
 	isolateExtensions(t)
 	registerCallExtensions()
-	callTestInstall(t)
+	s := callTestInstall(t)
+	callNow = func() time.Time { s.now = s.now.Add(callSettle); return s.now } // nobody clicks at once
 	b := newCallTestBackend()
 	var o *callOverlay
 	var ctl *callCtl

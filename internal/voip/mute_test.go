@@ -71,7 +71,7 @@ func TestMuteIsSentToThePeer(t *testing.T) {
 	s.waitMutes(t, m, call) // nothing to say about a microphone that is on
 	mic, player := voipTestMic(m)
 
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	if !mic.isMuted() || player.State() != meowcaller.PlayerPaused || !m.Info().Muted {
@@ -79,7 +79,7 @@ func TestMuteIsSentToThePeer(t *testing.T) {
 	}
 	s.waitMutes(t, m, call, true)
 
-	if err := m.SetMuted(false); err != nil {
+	if err := m.SetMuted("", false); err != nil {
 		t.Fatal(err)
 	}
 	if mic.isMuted() || m.Info().Muted {
@@ -99,7 +99,7 @@ func TestQuickMutesReachThePeerInOrder(t *testing.T) {
 	want := []bool{true, false, true, false, true}
 	for i, muted := range want {
 		returned := make(chan error, 1)
-		go func() { returned <- m.SetMuted(muted) }()
+		go func() { returned <- m.SetMuted("", muted) }()
 		select {
 		case err := <-returned:
 			if err != nil {
@@ -130,7 +130,7 @@ func TestConcurrentMutesEndInTheSameState(t *testing.T) {
 	for range 20 {
 		var wg sync.WaitGroup
 		for i := range 6 {
-			wg.Go(func() { _ = m.SetMuted(i%2 == 0) })
+			wg.Go(func() { _ = m.SetMuted("", i%2 == 0) })
 		}
 		wg.Wait()
 		voipTestWait(t, "the mute states to be sent", func() bool {
@@ -160,7 +160,7 @@ func TestFailedMuteSendKeepsLocalMute(t *testing.T) {
 	s.muteErr = errors.New("websocket not connected")
 	s.mu.Unlock()
 
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatalf("the failed send was returned: %v", err)
 	}
 	s.waitMutes(t, m, call, true)
@@ -176,7 +176,7 @@ func TestFailedMuteSendKeepsLocalMute(t *testing.T) {
 	s.mu.Lock()
 	s.muteErr = nil
 	s.mu.Unlock()
-	if err := m.SetMuted(false); err != nil || mic.isMuted() {
+	if err := m.SetMuted("", false); err != nil || mic.isMuted() {
 		t.Fatalf("unmute: %v, mic muted %v", err, mic.isMuted())
 	}
 	s.waitMutes(t, m, call, true, false)
@@ -185,18 +185,18 @@ func TestFailedMuteSendKeepsLocalMute(t *testing.T) {
 func TestMuteWithoutACall(t *testing.T) {
 	s := voipTestInstall(t)
 	var none *Manager
-	if err := none.SetMuted(true); err == nil {
+	if err := none.SetMuted("", true); err == nil {
 		t.Fatal("a missing manager muted")
 	}
 	m := &Manager{}
-	if err := m.SetMuted(true); !errors.Is(err, ErrNoActiveCall) || m.Info().Muted {
+	if err := m.SetMuted("", true); !errors.Is(err, ErrNoActiveCall) || m.Info().Muted {
 		t.Fatalf("no call: %v, %+v", err, m.Info())
 	}
 	m, call := voipTestAnswered(t, s)
 	prev := callEndedFn
 	t.Cleanup(func() { callEndedFn = prev })
 	callEndedFn = func(c *meowcaller.Call) bool { return c == call }
-	if err := m.SetMuted(true); !errors.Is(err, ErrNoActiveCall) || m.Info().Muted {
+	if err := m.SetMuted("", true); !errors.Is(err, ErrNoActiveCall) || m.Info().Muted {
 		t.Fatalf("ended call: %v, %+v", err, m.Info())
 	}
 	s.waitMutes(t, m, call)
@@ -207,10 +207,10 @@ func TestMuteIsNotSentForAnEndedCall(t *testing.T) {
 	s := voipTestInstall(t)
 	m, call := voipTestAnswered(t, s)
 	onItsWay, release := s.holdMutes(t)
-	_ = m.SetMuted(true)
+	_ = m.SetMuted("", true)
 	onItsWay()
-	_ = m.SetMuted(false)
-	_ = m.SetMuted(true)
+	_ = m.SetMuted("", false)
+	_ = m.SetMuted("", true)
 	ended := make(chan struct{})
 	go func() { m.endCall(call); close(ended) }()
 	select {
@@ -225,7 +225,7 @@ func TestMuteIsNotSentForAnEndedCall(t *testing.T) {
 func TestNewCallStartsUnmuted(t *testing.T) {
 	s := voipTestInstall(t)
 	m, first := voipTestAnswered(t, s)
-	if err := m.SetMuted(true); err != nil {
+	if err := m.SetMuted("", true); err != nil {
 		t.Fatal(err)
 	}
 	s.waitMutes(t, m, first, true)
@@ -239,7 +239,7 @@ func TestNewCallStartsUnmuted(t *testing.T) {
 	if m.Info().Muted {
 		t.Fatal("the new call starts muted")
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	voipTestWait(t, "audio", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.mic != nil })
@@ -272,12 +272,12 @@ func TestMuteWhileRinging(t *testing.T) {
 				return nil
 			}
 			for _, muted := range c.presses {
-				if err := m.SetMuted(muted); err != nil || m.Info().Muted != muted {
+				if err := m.SetMuted("", muted); err != nil || m.Info().Muted != muted {
 					t.Fatalf("%v, %+v", err, m.Info())
 				}
 			}
 			s.waitMutes(t, m, call)
-			if err := m.Answer(); err != nil || !answered {
+			if err := m.Answer(""); err != nil || !answered {
 				t.Fatal(err)
 			}
 			s.waitMutes(t, m, call, c.want...)
@@ -286,7 +286,7 @@ func TestMuteWhileRinging(t *testing.T) {
 				t.Fatalf("mic muted %v", mic.isMuted())
 			}
 			// From now on it is sent right away.
-			_ = m.SetMuted(true)
+			_ = m.SetMuted("", true)
 			s.waitMutes(t, m, call, append(slices.Clone(c.want), true)...)
 		})
 	}
@@ -297,8 +297,8 @@ func TestMuteOfACallNeverAnswered(t *testing.T) {
 	s := voipTestInstall(t)
 	s.answerErr = errors.New("offer expired")
 	m, call, _ := voipTestRinging(t)
-	_ = m.SetMuted(true)
-	if err := m.Answer(); err == nil {
+	_ = m.SetMuted("", true)
+	if err := m.Answer(""); err == nil {
 		t.Fatal("answer error swallowed")
 	}
 	s.waitMutes(t, m, call)
@@ -313,6 +313,6 @@ func TestMuteWhileCalling(t *testing.T) {
 	m, call, _ := voipTestRinging(t)
 	m.direction = "outgoing"
 	m.startAudio(call, true)
-	_ = m.SetMuted(true)
+	_ = m.SetMuted("", true)
 	s.waitMutes(t, m, call, true)
 }

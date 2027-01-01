@@ -544,6 +544,37 @@ func TestSnapshotJoinerNotAwaited(t *testing.T) {
 	}
 }
 
+// The member list fetched because somebody left is not thrown away by the
+// other hooks of that event, which call the cached list stale: an answer
+// that came before them left the ticks as they were.
+func TestLeaveRefetchStaysFresh(t *testing.T) {
+	hookMu.Lock()
+	hooks := eventHooks
+	var waiting []eventHook // the answer is there before the next hook runs
+	for _, h := range hooks {
+		waiting = append(waiting, func(b *Backend, s *session, evt any) { h(b, s, evt); waitTasks(b) })
+	}
+	eventHooks = waiting
+	hookMu.Unlock()
+	t.Cleanup(func() { hookMu.Lock(); eventHooks = hooks; hookMu.Unlock() })
+
+	b, g, _ := newGroupFake(t)
+	g.groupInfo = threeGroup()
+	if _, err := b.roster(context.Background(), rosterGroup, rosterMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	b.handleEvent(msgEvent(rosterGroup, "777@s.whatsapp.net", "s1", true, t0, text("x")))
+	before := g.count("GetGroupInfo")
+	b.handleEvent(&events.GroupInfo{JID: jid(rosterGroup), Leave: []types.JID{jid("1002@s.whatsapp.net")}})
+	waitTasks(b)
+	if n := g.count("GetGroupInfo") - before; n != 1 {
+		t.Fatalf("%d fetches", n)
+	}
+	if r, ok := b.cachedRoster(rosterGroup); !ok || r.FetchedAt.IsZero() {
+		t.Fatalf("the fetched list is stale already: %v %v", ok, r.FetchedAt)
+	}
+}
+
 // A snapshot member who leaves is no longer waited for: the leave event
 // refetches the roster and recomputes the ticks.
 func TestSnapshotLeaverExcluded(t *testing.T) {

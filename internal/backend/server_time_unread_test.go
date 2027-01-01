@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -320,49 +321,55 @@ func ptrTo[T any](v T) *T { return &v }
 
 // Step 3: under sustained overload, drop-induced refreshes are coalesced
 // and at most one is delivered per minimum gap; the last one still
-// arrives once the load stops.
+// arrives once the load stops. On a fake clock: on a busy computer the
+// reader is late for one refresh and the next one looked too early.
 func TestRefreshStormGuard(t *testing.T) {
-	p := newPublisher(1, nil)
-	p.retryEvery = time.Millisecond
-	p.refreshGap = 40 * time.Millisecond
-	var refreshes []time.Time
-	stop := time.Now().Add(250 * time.Millisecond)
-	for time.Now().Before(stop) {
-		// Two published per one consumed: the buffer stays full.
-		p.publish(model.Event{Type: model.EventMessageStatus})
-		p.publish(model.Event{Type: model.EventMessageStatus})
-		select {
-		case got := <-p.events():
-			if got.Type == model.EventChatListRefresh {
-				refreshes = append(refreshes, time.Now())
-			}
-		default:
-		}
-	}
-	if n := len(refreshes); n == 0 || n > 250/40+2 {
-		t.Fatalf("%d refreshes in 250 ms with a 40 ms gap", n)
-	}
-	for i := 1; i < len(refreshes); i++ {
-		if d := refreshes[i].Sub(refreshes[i-1]); d < 35*time.Millisecond {
-			t.Fatalf("refreshes %v apart", d)
-		}
-	}
-	// Load stops: the pending refresh is delivered after the gap.
-	deadline := time.After(2 * time.Second)
-	for {
-		select {
-		case got := <-p.events():
-			if got.Type == model.EventChatListRefresh {
-				if p.refreshPending.Load() {
-					continue
+	synctest.Test(t, func(t *testing.T) {
+		const gap = 40 * time.Millisecond
+		p := newPublisher(1, nil)
+		p.retryEvery = time.Millisecond
+		p.refreshGap = gap
+		var refreshes []time.Time
+		for stop := time.Now().Add(250 * time.Millisecond); time.Now().Before(stop); time.Sleep(time.Millisecond) {
+			// Two published per one consumed: the buffer stays full.
+			p.publish(model.Event{Type: model.EventMessageStatus})
+			p.publish(model.Event{Type: model.EventMessageStatus})
+			select {
+			case got := <-p.events():
+				if got.Type == model.EventChatListRefresh {
+					refreshes = append(refreshes, time.Now())
 				}
-				goto delivered
+			default:
 			}
-		case <-deadline:
-			t.Fatal("pending refresh never delivered after the load stopped")
+			synctest.Wait()
 		}
-	}
-delivered:
+		if n := len(refreshes); n < 2 || n > int(250*time.Millisecond/gap)+1 {
+			t.Fatalf("%d refreshes in 250 ms with a gap of %v", n, gap)
+		}
+		for i := 1; i < len(refreshes); i++ {
+			// The reader looks once a millisecond.
+			if d := refreshes[i].Sub(refreshes[i-1]); d < gap-time.Millisecond {
+				t.Fatalf("refreshes %v apart", d)
+			}
+		}
+		// Load stops: the pending refresh is delivered after the gap.
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case got := <-p.events():
+				if got.Type == model.EventChatListRefresh && !p.refreshPending.Load() {
+					return
+				}
+			case <-deadline:
+				t.Fatal("pending refresh never delivered after the load stopped")
+			}
+		}
+	})
+}
+
+// An explicit refresh takes a pending one with it, and the gap also holds
+// when there is room.
+func TestExplicitRefresh(t *testing.T) {
 	// An explicit refresh is delivered at once and covers a pending one.
 	q := newPublisher(1, nil)
 	q.retryEvery = time.Hour

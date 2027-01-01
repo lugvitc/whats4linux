@@ -124,6 +124,7 @@ type callDevicePanel struct {
 	scroll  *gtk.ScrolledWindow
 	outputs *callDeviceList
 	inputs  *callDeviceList
+	cameras *callCameraPicker
 	status  *gtk.Label
 
 	devs    model.AudioDevices
@@ -139,9 +140,11 @@ func newCallDevicePanel(o *callOverlay) *callDevicePanel {
 	p := &callDevicePanel{o: o}
 	p.outputs = newCallDeviceList(i18n.T("Output"), false)
 	p.inputs = newCallDeviceList(i18n.T("Input"), true)
+	p.cameras = newCallCameraPicker(o.h)
 	lists := gtk.NewBox(gtk.OrientationVertical, 0)
 	lists.Append(p.outputs.root)
 	lists.Append(p.inputs.root)
+	lists.Append(p.cameras.list.root)
 	p.scroll = gtk.NewScrolledWindow()
 	p.scroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	p.scroll.SetPropagateNaturalHeight(true)
@@ -162,6 +165,7 @@ func newCallDevicePanel(o *callOverlay) *callDevicePanel {
 // load re-lists the devices (stale results are dropped).
 func (p *callDevicePanel) load() {
 	p.listGen++
+	p.cameras.load(p.o.call)
 	gen := p.listGen
 	if !p.loaded && p.err == nil {
 		p.render() // "Loading…"
@@ -269,6 +273,7 @@ func (p *callDevicePanel) setSelected(input bool, id string) {
 func (p *callDevicePanel) reset() {
 	p.listGen++
 	p.selGen++
+	p.cameras.reset()
 	p.setting, p.loaded, p.err = false, false, nil
 	p.devs = model.AudioDevices{}
 	p.sel = [2]string{}

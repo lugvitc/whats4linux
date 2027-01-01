@@ -38,6 +38,7 @@ const (
 type BubbleBinding struct {
 	Album        []model.Message
 	tileW, tileH int
+	mediaW       int // width its pictures fill (an announcement); 0: their own
 	Host         *Host
 	Chat         model.Chat
 	Msg          model.Message
@@ -161,10 +162,31 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 	rp.last, rp.content = nil, nil
 }
 
+// picturePart is a part that shows people's pictures.
+type picturePart interface{ pictureChanged(jid string) }
+
+// pictureChanged loads jid's picture again in the parts that show it (unbound
+// ones too: see timelineRow.pictureChanged).
+func (rp *rowParts) pictureChanged(jid string) {
+	if rp == nil {
+		return
+	}
+	for _, ps := range rp.slots {
+		if ps == nil {
+			continue
+		}
+		for _, p := range ps.parts {
+			if p, ok := p.(picturePart); ok {
+				p.pictureChanged(jid)
+			}
+		}
+	}
+}
+
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&
-		a.First == b.First && a.Dark == b.Dark &&
+		a.First == b.First && a.Dark == b.Dark && a.mediaW == b.mediaW &&
 		timelineMsgEqual(a.Msg, b.Msg) && slices.EqualFunc(a.Album, b.Album, timelineMsgEqual)
 }
 
@@ -235,9 +257,13 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 	return content
 }
 
+// namesPart is a part that shows new names while it stays bound: a player
+// must not be interrupted for them.
+type namesPart interface{ namesChanged() }
+
 // rebindNames rebinds only the bound parts that show names (UsesNames)
-// after the names generation changed; images, posters, players and the
-// rest keep their binding.
+// after the names generation changed; images, posters and the rest keep
+// their binding.
 func (rp *rowParts) rebindNames(b BubbleBinding) {
 	for _, ps := range rp.slots {
 		if ps == nil {
@@ -248,6 +274,10 @@ func (rp *rowParts) rebindNames(b BubbleBinding) {
 				continue
 			}
 			p := ps.parts[spec.ID]
+			if n, ok := p.(namesPart); ok {
+				safeCall("bubble part "+spec.ID+" names", n.namesChanged)
+				continue
+			}
 			safeCall("bubble part "+spec.ID+" Unbind", p.Unbind)
 			ok := false
 			safeCall("bubble part "+spec.ID+" Bind", func() { ok = p.Bind(b) })

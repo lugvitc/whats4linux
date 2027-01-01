@@ -56,9 +56,14 @@ type mediaStream struct {
 	file     unsafe.Pointer  // mf's GObject (C memory)
 	onChange func()
 	queued   bool // an idle callback is pending
+	loop     bool // starts again at its end (changed)
+	speed    int  // the voice note's speed (audioSpeeds)
 	released bool
 	path     string
-	forced   error // tests: Error() reports this
+	forced   error   // tests: Error() reports this
+	silent   bool    // opened without sound (silence)
+	touched  bool    // GtkVideo's controls muted it or changed its volume
+	volume   float64 // in the sound server before that, 0: not known yet
 
 	// exclusive streams make sound: whenever one starts playing (our
 	// button, GtkVideo's controls, a key) it claims playback, which
@@ -70,11 +75,18 @@ type mediaStream struct {
 var newPlayerStream = newMediaStream
 
 // newMediaStream opens path (the file is probed asynchronously; "prepared"
-// or "error" is notified later).
+// or "error" is notified later). muted is for good: see silence.
 func newMediaStream(path string, muted, loop bool) *mediaStream {
-	s := &mediaStream{path: path, mf: gtk.NewMediaFileForFilename(path)}
-	s.mf.SetMuted(muted)
-	s.mf.SetLoop(loop)
+	var mf *gtk.MediaFile
+	if in := tagFreeStream(path); in != nil {
+		mf = gtk.NewMediaFileForInputStream(in)
+	} else {
+		mf = gtk.NewMediaFileForFilename(path)
+	}
+	s := &mediaStream{path: path, mf: mf, loop: loop}
+	if muted {
+		s.silence()
+	}
 	ws := weak.Make(s)
 	changed := func() {
 		if s := ws.Value(); s != nil {
@@ -83,6 +95,13 @@ func newMediaStream(path string, muted, loop bool) *mediaStream {
 	}
 	for _, prop := range []string{"timestamp", "duration", "playing", "ended", "prepared", "error", "seeking"} {
 		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, changed))
+	}
+	for _, prop := range []string{"muted", "volume"} {
+		s.sigs = append(s.sigs, s.mf.NotifyProperty(prop, func() {
+			if s := ws.Value(); s != nil {
+				s.controlsUsed()
+			}
+		}))
 	}
 	s.file = refMediaFile(s.mf)
 	arg := droppedStream{file: s.file, sigs: slices.Clone(s.sigs)}
@@ -160,9 +179,16 @@ func (s *mediaStream) changed() {
 		if s.released {
 			return
 		}
+		// Not GTK's own loop: with GTK 4.24 and GStreamer 1.28 it stops, silent,
+		// at the first end, and says nothing.
+		if s.loop && s.mf.Ended() && s.loops() {
+			s.mf.Seek(0)
+			s.mf.Play()
+		}
 		if s.exclusive && activeStream != s && s.Playing() {
 			claimPlayback(s)
 		}
+		s.followSound()
 		if s.onChange != nil {
 			s.onChange()
 		}
@@ -175,6 +201,15 @@ func (s *mediaStream) OnChange(f func()) {
 	if s != nil {
 		s.onChange = f
 	}
+}
+
+// mediaLoopMin is the shortest sound or video that plays in a loop. The rounds
+// of a shorter one would keep the processor busy.
+const mediaLoopMin = 100 * time.Millisecond
+
+// loops reports whether s, at its end, can start again.
+func (s *mediaStream) loops() bool {
+	return s.mf.IsSeekable() && max(s.mf.Duration(), s.mf.Timestamp()) >= mediaLoopMin.Microseconds()
 }
 
 func (s *mediaStream) live() bool { return s != nil && !s.released && s.mf != nil }
@@ -246,6 +281,9 @@ func (s *mediaStream) MediaStream() gtk.MediaStreamer {
 // Playing reports whether the stream plays now.
 func (s *mediaStream) Playing() bool { return s.live() && s.mf.Playing() }
 
+// Seeking reports whether a Seek has not arrived yet.
+func (s *mediaStream) Seeking() bool { return s.live() && s.mf.IsSeeking() }
+
 // Ended reports whether playback reached the end.
 func (s *mediaStream) Ended() bool { return s.live() && s.mf.Ended() }
 
@@ -287,6 +325,7 @@ func (s *mediaStream) Release() {
 			s.mf.HandlerDisconnect(h)
 		}
 		s.mf.Pause()
+		appSound.ended()
 		retireMediaFile(s.mf)
 		if s.owned {
 			s.owned = false

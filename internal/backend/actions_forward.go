@@ -190,7 +190,7 @@ func outgoingContent(m model.Message, media *store.Media, pnOf func(types.JID) t
 	}
 	var mentions []string
 	for _, e := range m.Entities {
-		if e.Type == textfmt.Mention && e.Data != "" {
+		if e.Type == textfmt.Mention && e.Data != "" && !mentionsGroup(m.Text, e) {
 			mentions = append(mentions, forwardMentionJID(m.Text, e, pnOf))
 		}
 	}
@@ -201,6 +201,7 @@ func outgoingContent(m model.Message, media *store.Media, pnOf func(types.JID) t
 		ci.MentionedJID = mentions
 	}
 	markup := textfmt.Format(m.Text, m.Entities)
+	ci = withGroupMentions(ci, markup, m.Entities)
 	if msg, ok := storedMediaMessage(m.Kind, media, markup, ci); ok {
 		return msg
 	}
@@ -208,6 +209,14 @@ func outgoingContent(m model.Message, media *store.Media, pnOf func(types.JID) t
 		return &waE2E.Message{Conversation: proto.String(markup)}
 	}
 	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(markup), ContextInfo: ci}}
+}
+
+// mentionsGroup reports whether mention entity e of text names a group, which
+// does not belong in MentionedJID: that lists people. Older rows may hold a
+// person for the digits of a group token.
+func mentionsGroup(text string, e model.Entity) bool {
+	_, group := textfmt.MentionToken(text, e.Offset)
+	return group || strings.HasSuffix(e.Data, "@"+types.GroupServer)
 }
 
 // forwardMentionJID is the JID a forward mentions for mention entity e of

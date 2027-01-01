@@ -46,7 +46,7 @@ func (t *notifyPrefThrottle) allow(k soundKind, now time.Time) bool {
 
 // Seams (tests replace them).
 var (
-	notifyPrefPlay = playSound // plays a sound kind once
+	notifyPrefPlay = playSound // plays a sound once
 	notifyPrefNow  = time.Now
 	notifyPrefDND  = notifyPrefDesktopDND
 )
@@ -60,7 +60,46 @@ func notifyPrefSound(h *Host, k soundKind) {
 	if soundsMuted(h) || notifyPrefDND() || !notifyPrefSounds.allow(k, notifyPrefNow()) {
 		return
 	}
-	notifyPrefPlay(h, k)
+	kind, path := selectedSound(h.Prefs(), k)
+	notifyPrefPlay(h, kind, path)
+}
+
+// The built-in sounds by their names in the settings. SoundPresetClassic, and a
+// name that is not here, is the sound that is asked for itself.
+var (
+	soundRings = map[string]soundKind{
+		model.SoundPresetPhone:      soundRingPhone,
+		model.SoundPresetPhoneQuiet: soundRingPhoneQuiet,
+		model.SoundPresetPhoneLow:   soundRingPhoneLow,
+		model.SoundPresetPhoneLoud:  soundRingPhoneLoud,
+		model.SoundPresetPhoneBooth: soundRingPhoneBooth,
+	}
+	soundMessages = map[string]soundKind{
+		model.SoundPresetSoft:         soundIncomingSoft,
+		model.SoundPresetSingleChime:  soundIncomingSingleChime,
+		model.SoundPresetConfirmation: soundIncomingConfirmation,
+		model.SoundPresetBong:         soundIncomingBong,
+	}
+)
+
+// selectedSound is what the user chose to hear for k (soundRing or
+// soundIncoming; any other sound is itself), with the path when it is a file of
+// theirs.
+func selectedSound(s model.Settings, k soundKind) (soundKind, string) {
+	name, file, own, built := "", "", k, map[string]soundKind(nil)
+	switch k {
+	case soundRing:
+		name, file, own, built = s.IncomingCallRingtone, s.IncomingCallSoundFile, soundRingCustom, soundRings
+	case soundIncoming:
+		name, file, own, built = s.IncomingMessageSound, s.IncomingMessageSoundFile, soundIncomingCustom, soundMessages
+	}
+	if name == model.SoundPresetCustom && file != "" {
+		return own, customSoundPath(file)
+	}
+	if b, ok := built[name]; ok {
+		return b, ""
+	}
+	return k, ""
 }
 
 // notifyPrefGNOME is GNOME's notification settings (nil when the schema

@@ -60,6 +60,7 @@ type Sidebar struct {
 	inbox, archive *sidebarPage
 	drawer         *gtk.Stack // the inbox and, slid over it, the archive
 	beside         bool       // a call card shares the sidebar's height (makeRoom)
+	tabsArea       *gtk.Box   // the tab shown, between the header and the footers
 	search         *gtk.Text
 	self           *Avatar
 	menu           *chatMenu
@@ -174,10 +175,12 @@ func NewSidebar(c *Context) *Sidebar {
 		strip, stack := s.newTabStrip(specs, chats)
 		s.tabStrip = strip
 		root.Append(s.newRail(strip))
-		box.Append(stack)
+		s.tabsArea = newGiveWay(stack)
+		box.Append(s.tabsArea)
 	} else {
 		root.Append(s.newRail(nil))
-		box.Append(chats)
+		s.tabsArea = newGiveWay(chats)
+		box.Append(s.tabsArea)
 	}
 	s.composeStack = gtk.NewStack()
 	s.composeStack.SetHhomogeneous(false)
@@ -199,9 +202,10 @@ func NewSidebar(c *Context) *Sidebar {
 
 // makeRoom lets the chat list get lower than the hidden note about an
 // empty one while a call card shares the sidebar's height: 35 px for the
-// video in a low window.
+// video in a low window. What the card cannot do without comes first.
 func (s *Sidebar) makeRoom(on bool) {
 	s.beside = on
+	setGivesWay(s.tabsArea, on)
 	for _, p := range []*sidebarPage{s.inbox, s.archive} {
 		if p != nil {
 			p.body.SetVhomogeneous(!on)
@@ -386,7 +390,9 @@ func (s *Sidebar) updateArchived() {
 			s.archive.syncRows()
 		}
 	}
-	s.archivedCount.SetText(strconv.Itoa(n))
+	unread := s.list.archivedUnreadChatCount()
+	s.archivedCount.SetText(strconv.Itoa(unread))
+	s.archivedCount.SetVisible(unread > 0)
 	// The entry stays in the inbox under the archive drawer (hiding it
 	// would shift the covered rows up while the drawer slides).
 	s.archivedEntry.SetVisible(n > 0)
@@ -495,11 +501,7 @@ func (s *Sidebar) loadSelf() {
 			changed := !same || p.LID != s.selfLID || p.Name != s.selfName
 			s.selfJID, s.selfLID, s.selfName = p.JID, p.LID, p.Name
 			if changed {
-				if v := c.host().chat; v != nil {
-					v.ctl.queueNamesRestyle()
-				} else {
-					s.namesChanged()
-				}
+				s.redrawNames()
 			}
 			if same {
 				// Same account (the push name or picture arrived): keep
@@ -590,6 +592,19 @@ func (s *Sidebar) ownMentionName(jid string) string {
 	return ""
 }
 
+// groupName is the name of a group in the chat list; "" when it has none
+// there, or only its ID (a group without a name).
+func (s *Sidebar) groupName(jid string) string {
+	if s == nil || !view.MentionGroup(jid) {
+		return ""
+	}
+	c, ok := s.list.chat(jid)
+	if name := strings.TrimSpace(c.Name); ok && name+"@g.us" != jid {
+		return name
+	}
+	return ""
+}
+
 // mentionName resolves a mentioned JID for the chat-list previews: the
 // name of its direct chat, else the open chat view's names (contacts,
 // senders; an unknown JID is looked up once and namesChanged follows).
@@ -615,12 +630,21 @@ func (s *Sidebar) eachRow(fn func(*sidebarPage, *chatRow)) {
 	}
 }
 
+// redrawNames redraws the mentions in the open chat and the list.
+func (s *Sidebar) redrawNames() {
+	if h := s.c.host(); h != nil && h.chat != nil {
+		h.chat.ctl.queueNamesRestyle()
+		return
+	}
+	s.namesChanged()
+}
+
 // namesChanged rebinds the visible rows whose preview mentions someone (a
 // display name arrived).
 func (s *Sidebar) namesChanged() {
 	s.eachRow(func(p *sidebarPage, r *chatRow) {
 		chat, ok := s.list.chat(r.id)
-		if !ok || (s.typing[r.id] == nil && !view.HasMention(chat.LastEntities)) {
+		if !ok || (s.typing[r.id] == nil && !view.HasMentionText(chat.LastMessage, chat.LastEntities)) {
 			return
 		}
 		p.bindChatRow(r, chat)
@@ -689,6 +713,10 @@ func (s *Sidebar) refresh() {
 		s.inbox.syncRows()
 	}
 	s.syncRows()
+	if s.list.groupNamed {
+		s.list.groupNamed = false
+		s.redrawNames()
+	}
 	// Rows that stay in place would say "22:14" for yesterday's messages.
 	if day := view.Date(s.now()); day != s.drawnOn {
 		s.drawnOn = day

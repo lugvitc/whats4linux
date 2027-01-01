@@ -8,8 +8,8 @@ import (
 
 var _ model.ContactNamer = (*Backend)(nil)
 
-// ContactName returns the fixture name of jid: a direct chat's name or a
-// group member's sender name, then the scenario's address book; "" when
+// ContactName returns the fixture name of jid: a chat's name or a group
+// member's sender name, then the scenario's address book; "" when
 // unknown (and for ourselves).
 func (b *Backend) ContactName(ctx context.Context, jid string) (string, error) {
 	if err := ctx.Err(); err != nil {
@@ -28,7 +28,7 @@ func (b *Backend) contactNameLocked(jid string) string {
 	if jid == "" || jid == selfJID {
 		return ""
 	}
-	if c, ok := b.chats[jid]; ok && c.Kind == model.ChatDirect {
+	if c, ok := b.chats[jid]; ok && (c.Kind == model.ChatDirect || c.Kind == model.ChatGroup) {
 		return c.Name
 	}
 	for _, msgs := range b.msgs {

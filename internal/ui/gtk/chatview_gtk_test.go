@@ -224,7 +224,7 @@ func TestChatViewGTK(t *testing.T) {
 	}
 	waitFor("group page", v.Loaded)
 	spin(200 * time.Millisecond)
-	// Group: first received bubble of a run has the silhouette avatar and a
+	// Group: first received bubble of a run has the sender avatar and a
 	// sender name in the sender's profile color.
 	groupRows := 0
 	for key, w := range v.bound {

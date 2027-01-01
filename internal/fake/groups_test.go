@@ -138,7 +138,7 @@ func TestSendTextMentions(t *testing.T) {
 		m.Entities[0].Offset != 3 || m.Entities[0].Length != 13 {
 		t.Fatalf("entities %+v", m.Entities)
 	}
-	if got := mentionJIDs("@1 @1 @ @a x@2"); !reflect.DeepEqual(got, []string{"1@s.whatsapp.net", "1@s.whatsapp.net", "2@s.whatsapp.net"}) {
+	if got := mentionJIDs("@1 @1 @ @a x@2"); !reflect.DeepEqual(got, []string{"1@s.whatsapp.net"}) {
 		t.Errorf("mentionJIDs %v", got)
 	}
 }

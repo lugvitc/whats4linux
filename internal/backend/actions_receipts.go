@@ -61,11 +61,6 @@ func newReceiptState() *receiptState { return &receiptState{pending: map[string]
 func init() {
 	registerReceiptHook(func(b *Backend, s *session, v *events.Receipt) bool { return b.onReceipt(s, v) })
 	registerStoredHook(func(b *Backend, s *session, m model.Message, live bool) { b.snapshotOnStored(s, m, live) })
-	registerEventHook(func(b *Backend, s *session, evt any) {
-		if v, ok := evt.(*events.GroupInfo); ok && v != nil && len(v.Leave) > 0 && !v.JID.IsEmpty() {
-			b.onMembersLeft(s, v.JID.ToNonAD().String(), v.Leave)
-		}
-	})
 	registerHistoryHook(func(b *Backend, s *session, conv *waHistorySync.Conversation) {
 		b.importHistoryReceipts(s, conv)
 	})
@@ -269,7 +264,9 @@ func foldRows(rs []store.Receipt, lidPN map[string]string) []store.Receipt {
 // our messages there still wait for readers, the roster is refetched now
 // (not on the next receipt) and the ticks recomputed, so a message that
 // only waited for a leaver turns blue. Nothing happens when we ourselves
-// left (no roster to fetch) or nothing waits.
+// left (no roster to fetch) or nothing waits. It comes after everything that
+// calls the cached roster stale for this change: a quick answer before that
+// would be thrown away.
 func (b *Backend) onMembersLeft(s *session, chat string, left []types.JID) {
 	if s == nil || s.store == nil {
 		return
@@ -283,7 +280,6 @@ func (b *Backend) onMembersLeft(s *session, chat string, left []types.JID) {
 	if ids, err := s.store.OwnMessagesBelow(chat, model.StatusRead, 1); err != nil || len(ids) == 0 {
 		return
 	}
-	rosterCacheOf(s).markStale(chat) // this hook may run before the roster's own
 	rs := sessionValue(s, receiptStateKey{}, newReceiptState)
 	rs.mu.Lock()
 	delete(rs.pending, chat) // a refresh started before the change is not enough

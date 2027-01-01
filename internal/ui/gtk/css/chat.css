@@ -206,8 +206,10 @@ listview.message-list > row:selected {
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
 }
 
+/* Lighter than WhatsApp's #1d1f1f, which cannot be told from the wallpaper.
+ * Solid, so that no doodle shows through behind the date. */
 .dark .date-pill {
-  background-color: #1d1f1f;
+  background-color: #2d2e2e;
   color: #b9c2c0;
 }
 
@@ -296,25 +298,15 @@ listview.message-list > row:selected {
   font-weight: 600;
 }
 
-/* MessageItem.tsx SenderAvatar: a silhouette on gray-300, white on gray-600
- * in the dark theme. On gray-300 it is gray-600 (white was 1.5:1). */
-.sender-avatar {
-  border-radius: 9999px;
-  background-color: #d1d5db;
-  min-width: 28px;
-  min-height: 28px;
+.announcement-phone,
+.announcement-role {
+  font-size: 11px;
+  color: #6b7280;
 }
 
-.dark .sender-avatar {
-  background-color: #4b5563;
-}
-
-.sender-avatar-icon {
-  color: #4b5563;
-}
-
-.dark .sender-avatar-icon {
-  color: #ffffff;
+.dark .announcement-phone,
+.dark .announcement-role {
+  color: @muted;
 }
 
 .bubble-text {

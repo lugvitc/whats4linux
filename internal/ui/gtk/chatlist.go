@@ -21,6 +21,9 @@ type chatListData struct {
 	// unfocused: the window lost focus, so the open chat's new messages
 	// are not seen and count as unread (view.SeenChat).
 	unfocused bool
+	// groupNamed: a group got a name or another one since the last redraw;
+	// messages on screen may mention it.
+	groupNamed bool
 
 	ops   map[chatOp]*opChain // pending optimistic changes per chat and field
 	opSeq int
@@ -118,11 +121,15 @@ func (l *chatList) expireMutes(now time.Time) bool {
 }
 
 func (l *chatList) replace(sorted []model.Chat) {
+	old := l.byID
 	l.chats = sorted
 	l.byID = make(map[string]model.Chat, len(sorted))
 	for _, c := range sorted {
 		if _, dup := l.byID[c.ID]; !dup {
 			l.byID[c.ID] = c
+			if c.Kind == model.ChatGroup && len(old) > 0 && old[c.ID].Name != c.Name {
+				l.groupNamed = true
+			}
 		}
 	}
 }
@@ -233,6 +240,17 @@ func (l *chatList) setArchivedView(on bool) { l.archived = on }
 
 // archivedCount is the number of archived chats (the "Archived" entry).
 func (l *chatList) archivedCount() int { return view.ArchivedCount(l.chats) }
+
+// archivedUnreadChatCount is the number of archived chats with unread messages.
+func (l *chatList) archivedUnreadChatCount() int {
+	n := 0
+	for _, c := range l.chats {
+		if c.Archived && c.Unread > 0 {
+			n++
+		}
+	}
+	return n
+}
 
 // setPinned, setArchived and setMute apply an optimistic chat-menu change.
 func (l *chatList) setPinned(id string, pinned bool, at time.Time) {

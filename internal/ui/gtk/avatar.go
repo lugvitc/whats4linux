@@ -17,7 +17,8 @@ import (
 )
 
 // Avatar is a circular contact picture: the image from Backend.AvatarPath, or
-// initials on a per-ID background color. Main-thread only.
+// initials on a per-ID background color, or (silhouette) a figure for somebody
+// without a name. Main-thread only.
 type Avatar struct {
 	Root gtk.Widgetter
 
@@ -30,6 +31,10 @@ type Avatar struct {
 	id, name string
 	gen      int // bumps on Update so stale async loads are discarded
 	px       int // device pixels of the last load (0: none)
+
+	// silhouette is the light theme's circle of the figure that stands for an
+	// id without a name; "" shows a digit or "?" instead.
+	silhouette string
 }
 
 // Limits for avatar files read from disk.
@@ -183,22 +188,23 @@ func (a *Avatar) load(gen int, reload bool) {
 	}()
 }
 
-// draw paints the initials fallback: a filled circle plus centered text whose
-// color comes from CSS (so a theme switch restyles and redraws it).
+// draw paints the fallback for a missing picture. The initials are a filled
+// circle plus centered text whose color comes from CSS (so a theme switch
+// restyles and redraws it).
 func (a *Avatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 	dark := a.c != nil && a.c.Dark != nil && a.c.Dark()
 	if isChannelID(a.id) {
 		drawChannelAvatar(cr, w, h, a.id, dark)
 		return
 	}
-	r, g, b := hexRGB(view.AvatarColor(a.id, dark))
-	cx, cy := float64(w)/2, float64(h)/2
-	radius := math.Min(cx, cy)
-	cr.SetSourceRGB(r, g, b)
-	cr.Arc(cx, cy, radius, 0, 2*math.Pi)
-	cr.Fill()
+	initials := view.Initials(a.name)
+	if a.silhouette != "" && (initials == "?" || !isRealName(a.name)) {
+		drawSilhouette(cr, w, h, a.silhouette, dark)
+		return
+	}
+	cx, cy, radius := fillCircle(cr, w, h, view.AvatarColor(a.id, dark))
 
-	layout := da.CreatePangoLayout(view.Initials(a.name))
+	layout := da.CreatePangoLayout(initials)
 	desc := layout.Context().FontDescription()
 	desc.SetWeight(pango.WeightSemibold)
 	desc.SetAbsoluteSize(radius * 0.8 * pango.SCALE)
@@ -208,6 +214,37 @@ func (a *Avatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 	cr.SetSourceRGBA(float64(fg.Red()), float64(fg.Green()), float64(fg.Blue()), float64(fg.Alpha()))
 	cr.MoveTo(cx-float64(tw)/2, cy-float64(th)/2)
 	pangocairo.ShowLayout(cr, layout)
+}
+
+// fillCircle paints the largest circle of color in the middle of w×h.
+func fillCircle(cr *cairo.Context, w, h int, color string) (cx, cy, radius float64) {
+	cx, cy = float64(w)/2, float64(h)/2
+	radius = math.Min(cx, cy)
+	r, g, b := hexRGB(color)
+	cr.SetSourceRGB(r, g, b)
+	cr.Arc(cx, cy, radius, 0, 2*math.Pi)
+	cr.Fill()
+	return cx, cy, radius
+}
+
+var silhouetteOps, _ = parseSVGPath(iconChatUser.d)
+
+// The circle behind a figure in the light theme. Our own bubble has the
+// color of the first one.
+const (
+	silhouetteCircle    = "#d9fdd3"
+	silhouetteCircleOwn = "#c0e4d1"
+)
+
+// drawSilhouette paints a figure on a circle, in the green of WhatsApp Web.
+func drawSilhouette(cr *cairo.Context, w, h int, circle string, dark bool) {
+	figure := "#1b8755"
+	if dark {
+		circle, figure = "#103529", "#25d366"
+	}
+	fillCircle(cr, w, h, circle)
+	r, g, b := hexRGB(figure)
+	paintIcon(cr, silhouetteOps, iconChatUser.viewBox, w, h, [4]float64{r, g, b, 1})
 }
 
 func hexRGB(hex string) (r, g, b float64) {

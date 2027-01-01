@@ -336,7 +336,9 @@ type ui struct {
 	toastBox   *gtk.Revealer
 	toastRise  func() // replays the toast's rise (css/base.css)
 	toastTimer coreglib.SourceHandle
+	toastBtn   *actionToast      // toast_action.go; nil until the first
 	focus      latest            // SetWindowFocused calls
+	visible    latest            // SetWindowVisible calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
 	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
 
@@ -422,6 +424,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.installActions(app)
 	u.installNotificationActions(app)
 	u.trackFocus()
+	u.trackVisible()
 	u.window.ConnectCloseRequest(u.closeRequested)
 
 	if opts.Screenshot != "" {
@@ -474,6 +477,7 @@ func (u *ui) applyPrefs(s model.Settings) {
 type windowHost interface {
 	SetWindowHandler(func(model.WindowCommand))
 	StartTray(env []string) error // env: the helper's environment (nil = ours)
+	SetWindowVisible(visible bool)
 }
 
 // startTray routes the tray's show/hide/quit to the window and starts the
@@ -552,12 +556,26 @@ func (u *ui) trackFocus() {
 	})
 }
 
+// trackVisible reports to the tray whether the window is shown, off the main
+// thread (newest wins): its menu offers Open or Hide.
+func (u *ui) trackVisible() {
+	h, ok := u.b.(windowHost)
+	if !ok {
+		return
+	}
+	u.window.NotifyProperty("visible", func() {
+		visible := u.window.Visible()
+		u.visible.run(func() { h.SetWindowVisible(visible) })
+	})
+}
+
 // toast shows text in a small overlay at the bottom of the window for a few
 // seconds (a newer toast replaces it). Main thread.
 func (u *ui) toast(text string) {
 	if u.toastLabel == nil {
 		return
 	}
+	u.toastBtn.hide()
 	u.toastLabel.SetText(text)
 	u.toastRise()
 	u.toastBox.SetRevealChild(true)
@@ -582,6 +600,7 @@ func (u *ui) build() {
 	u.sidebar.OnSelect = func(chat model.Chat) {
 		chat.Unread = u.sidebar.selectedUnread // the chat view acknowledges these
 		u.withdrawNotification(chat.ID)
+		callsSeen(u.c.host(), chat.ID)
 		if chat.ID != u.chatView.ChatID() {
 			u.panel.closeNow() // panels belong to the chat they were opened for
 		}

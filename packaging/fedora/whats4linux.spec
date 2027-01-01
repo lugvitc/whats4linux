@@ -33,6 +33,9 @@ Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugin-libav
 Requires:       gstreamer1-plugin-gtk4
+# Both for sharing the screen in calls.
+Recommends:     gstreamer1
+Recommends:     pipewire-gstreamer
 
 %description
 Whats4Linux links to your phone for chats, media sharing and calls.
