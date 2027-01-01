@@ -90,18 +90,14 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
 .poll-voters .poll-voter-avatar {
   min-width: 16px;
   min-height: 16px;
-  background: #d9fdd3;
   box-shadow: 0 0 0 1px @recv_bg;
 }
 .poll-voters .poll-voter-avatar + .poll-voter-avatar { margin-left: -5px; }
 .out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px @sent_bg; }
 .dark .poll-voters .poll-voter-avatar {
-  background: #10372b;
   box-shadow: 0 0 0 1px @recv_bg_dark;
 }
 .dark .out .poll-voters .poll-voter-avatar { box-shadow: 0 0 0 1px @sent_bg_dark; }
-.poll-voter-avatar .sender-avatar-icon { color: @action; }
-.dark .poll-voter-avatar .sender-avatar-icon { color: var(--accent); }
 
 .poll-more, .poll-count {
   font-size: 12px;

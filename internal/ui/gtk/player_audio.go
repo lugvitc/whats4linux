@@ -227,7 +227,14 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 			}
 			a.root.ReorderChildAfter(a.face, a.mid)
 		}
-		a.avatar.set(sender)
+		name := ""
+		if n, ok := a.h.Name(sender); ok {
+			name = n
+		} else if sender == a.msg.SenderID {
+			name = a.msg.SenderName
+		}
+		a.avatar.set(sender, name)
+		a.avatar.setLabel(senderName(name))
 	} else {
 		a.root.RemoveCSSClass("voice")
 	}
@@ -236,6 +243,14 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	playerPartsFor(a.h).audio[a] = struct{}{}
 	a.refresh()
 	return true
+}
+
+// reloadAvatar refreshes the voice-note sender's picture when it changed.
+func (a *audioPart) reloadAvatar(jid string) {
+	if a == nil || !a.bound || a.avatar == nil || jid == "" || a.avatar.id != jid {
+		return
+	}
+	a.avatar.Reload()
 }
 
 // Unbind parks the stream (a rebind of the same message takes it back,

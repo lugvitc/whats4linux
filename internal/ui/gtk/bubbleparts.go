@@ -161,6 +161,29 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 	rp.last, rp.content = nil, nil
 }
 
+// avatarReloader is implemented by bubble parts that show sender avatars
+// (voice notes, polls), so EventPictureUpdate can refresh them.
+type avatarReloader interface {
+	reloadAvatar(jid string)
+}
+
+// reloadAvatar refreshes the bound parts that cache jid's picture.
+func (rp *rowParts) reloadAvatar(jid string) {
+	if rp == nil || jid == "" {
+		return
+	}
+	for _, ps := range rp.slots {
+		if ps == nil {
+			continue
+		}
+		for id := range ps.bound {
+			if r, ok := ps.parts[id].(avatarReloader); ok {
+				r.reloadAvatar(jid)
+			}
+		}
+	}
+}
+
 // sameBinding reports whether a and b render the same parts.
 func sameBinding(a, b BubbleBinding) bool {
 	return a.Host == b.Host && a.Chat.ID == b.Chat.ID && a.Chat.Name == b.Chat.Name && a.Chat.Kind == b.Chat.Kind &&

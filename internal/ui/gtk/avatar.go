@@ -16,8 +16,25 @@ import (
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
+// avatarStyle selects the initials fallback palette.
+type avatarStyle int
+
+const (
+	avatarPerID    avatarStyle = iota // per-contact pastel palette (view.AvatarColor)
+	avatarWhatsApp                    // WhatsApp-style green palette (sender and typing avatars)
+)
+
+// WhatsApp-style initials background colors. The foreground is set in CSS
+// (.avatar-wa) so a theme switch restyles it; the circle itself is painted
+// here from these colors.
+const (
+	waAvatarBgLight = "#d9fdd3"
+	waAvatarBgDark  = "#103629"
+)
+
 // Avatar is a circular contact picture: the image from Backend.AvatarPath, or
-// initials on a per-ID background color. Main-thread only.
+// initials on a background color (per-ID by default, or WhatsApp green).
+// Main-thread only.
 type Avatar struct {
 	Root gtk.Widgetter
 
@@ -25,6 +42,7 @@ type Avatar struct {
 	box      *gtk.Box
 	initials *gtk.DrawingArea
 	image    *gtk.Image
+	style    avatarStyle
 	base     int // unscaled side from the constructor
 	size     int // shown side, follows the UI scale
 	id, name string
@@ -40,12 +58,26 @@ const (
 
 // NewAvatar creates an avatar of size×size pixels for id (JID) and name.
 func NewAvatar(c *Context, id, name string, size int) *Avatar {
+	return newAvatar(c, id, name, size, avatarPerID)
+}
+
+// newWhatsAppAvatar creates an avatar of size×size pixels for id (JID) and
+// name using the WhatsApp initials palette (message sender and typing
+// avatars).
+func newWhatsAppAvatar(c *Context, id, name string, size int) *Avatar {
+	return newAvatar(c, id, name, size, avatarWhatsApp)
+}
+
+func newAvatar(c *Context, id, name string, size int, style avatarStyle) *Avatar {
 	if size <= 0 {
 		size = 40
 	}
-	a := &Avatar{c: c, base: size, size: scaleSize(size, uiScalePercent)}
+	a := &Avatar{c: c, base: size, size: scaleSize(size, uiScalePercent), style: style}
 	a.box = gtk.NewBox(gtk.OrientationHorizontal, 0)
 	a.box.AddCSSClass("avatar")
+	if style == avatarWhatsApp {
+		a.box.AddCSSClass("avatar-wa")
+	}
 	a.box.SetSizeRequest(a.size, a.size)
 	a.box.SetHAlign(gtk.AlignCenter)
 	a.box.SetVAlign(gtk.AlignCenter)
@@ -113,8 +145,23 @@ func (a *Avatar) UpdateName(name string) {
 // current image stays until the new one is decoded, so there is no flash
 // of initials; a removed picture falls back to the initials.
 func (a *Avatar) Reload() {
+	if a == nil {
+		return
+	}
 	a.gen++
 	a.load(a.gen, true)
+}
+
+// Clear forgets the current contact and picture: loads in flight are
+// discarded and the empty initials fallback is shown until Update or Reload
+// targets a contact again.
+func (a *Avatar) Clear() {
+	if a == nil {
+		return
+	}
+	a.gen++
+	a.id, a.name, a.px = "", "", 0
+	a.showInitials()
 }
 
 func (a *Avatar) showInitials() {
@@ -184,14 +231,25 @@ func (a *Avatar) load(gen int, reload bool) {
 }
 
 // draw paints the initials fallback: a filled circle plus centered text whose
-// color comes from CSS (so a theme switch restyles and redraws it).
+// color comes from CSS (so a theme switch restyles and redraws it). The
+// WhatsApp palette uses a fixed green circle instead of the per-ID colors;
+// channels keep their derived avatar.
 func (a *Avatar) draw(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
 	dark := a.c != nil && a.c.Dark != nil && a.c.Dark()
-	if isChannelID(a.id) {
+	var r, g, b float64
+	switch {
+	case isChannelID(a.id):
 		drawChannelAvatar(cr, w, h, a.id, dark)
 		return
+	case a.style == avatarWhatsApp:
+		bg := waAvatarBgLight
+		if dark {
+			bg = waAvatarBgDark
+		}
+		r, g, b = hexRGB(bg)
+	default:
+		r, g, b = hexRGB(view.AvatarColor(a.id, dark))
 	}
-	r, g, b := hexRGB(view.AvatarColor(a.id, dark))
 	cx, cy := float64(w)/2, float64(h)/2
 	radius := math.Min(cx, cy)
 	cr.SetSourceRGB(r, g, b)

@@ -18,7 +18,6 @@ const (
 	bubbleMargin       = 20
 	senderAvatarSize   = 28
 	senderAvatarMargin = bubbleMargin
-	senderAvatarIcon   = 20 // [&_svg]:w-5
 	senderBubbleGap    = 12
 )
 
@@ -420,7 +419,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
 	if groupIn {
-		w.showSenderAvatar(r.FirstInGroup && !voice, m.SenderID)
+		w.showSenderAvatar(r.FirstInGroup && !voice, m.SenderID, w.profileName(m.SenderID))
 	}
 	w.spans = spans
 	if w.menu != nil {
@@ -635,7 +634,7 @@ func (w *timelineRow) senderProfile(widget gtk.Widgetter) {
 	target.AddController(click)
 }
 
-func (w *timelineRow) showSenderAvatar(first bool, id string) {
+func (w *timelineRow) showSenderAvatar(first bool, id, name string) {
 	if !first {
 		if w.avatar != nil {
 			w.avatar.root.SetVisible(false)
@@ -647,8 +646,26 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 		w.avatarSlot.Append(w.avatar.root)
 		w.senderProfile(w.avatar.root)
 	}
-	w.avatar.set(id)
+	w.avatar.set(id, name)
+	w.avatar.setLabel(senderName(name))
 	w.avatar.root.SetVisible(true)
+}
+
+// reloadAvatar fetches jid's changed picture for sender avatars bound to
+// this row: group gutter, announcement header and bubble parts (voice,
+// polls). Hidden sender avatars are refreshed too so re-showing them is
+// current.
+func (w *timelineRow) reloadAvatar(jid string) {
+	if w == nil || jid == "" {
+		return
+	}
+	if w.avatar != nil && w.avatar.id == jid {
+		w.avatar.Reload()
+	}
+	if w.annAvatar != nil && w.annAvatar.id == jid {
+		w.annAvatar.Reload()
+	}
+	w.parts.reloadAvatar(jid)
 }
 
 // showAnnouncementHeader shows (on) or hides the announcement header with
@@ -676,8 +693,10 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 		w.bubble.Prepend(w.annHeader)
 	}
 	w.annHeader.SetVisible(true)
-	w.annAvatar.set(m.SenderID)
-	name := senderName(w.profileName(m.SenderID))
+	rawName := w.profileName(m.SenderID)
+	w.annAvatar.set(m.SenderID, rawName)
+	name := senderName(rawName)
+	w.annAvatar.setLabel(name)
 	if key := name + "\x00" + m.SenderID; key != w.annShown || w.annDark != w.dark() {
 		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
@@ -736,12 +755,15 @@ func (w *timelineRow) bindSystem(m *model.Message, f SystemRowFactory) {
 
 // release drops everything the row holds for its bound message (list item
 // unbound or torn down, chat switched, logout): parts are unbound, an
-// open message menu closes and a system pill is removed.
+// open message menu closes, a system pill is removed and cached sender
+// avatars are forgotten so a later bind reloads their current pictures.
 func (w *timelineRow) release() {
 	w.swipe.reset()
 	w.msg = nil
 	w.menu.close()
 	w.parts.unbindAll(w.bubble)
+	w.avatar.invalidate()
+	w.annAvatar.invalidate()
 	if w.system != nil {
 		if old := w.system.FirstChild(); old != nil {
 			w.system.Remove(old)

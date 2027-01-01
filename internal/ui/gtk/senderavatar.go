@@ -1,125 +1,73 @@
 package gtkui
 
-import (
-	"log"
-	"weak"
+import "github.com/diamondburned/gotk4/pkg/gtk/v4"
 
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-)
-
-// senderAvatar shows a contact picture or a silhouette, in the group
-// sender gutter or inside a voice note. Main-thread
-// only; recycled by the list view through set.
+// senderAvatar is a WhatsApp-style contact avatar (picture or initials on
+// the green palette) shown in the group sender gutter, the announcement
+// header, voice notes and poll voter rows. It wraps Avatar so pictures,
+// initials, async loading, caching and UI scaling stay in one place.
+// Main-thread only; recycled by the list view through set/invalidate.
 type senderAvatar struct {
-	c     *Context
-	root  *gtk.Box
-	icon  *gtk.DrawingArea
-	image *gtk.Image
-	id    string
-	gen   int // bumps on set so stale loads are discarded
-	base  int // unscaled side from the constructor
-	size  int // shown side, follows the UI scale
-	px    int // device pixels of the last load (0: none)
+	*Avatar
+	root *gtk.Box
 }
 
 func newSenderAvatar(c *Context) *senderAvatar {
-	return newSizedSenderAvatar(c, senderAvatarSize, senderAvatarIcon)
+	return newSizedSenderAvatar(c, senderAvatarSize, 0)
 }
 
+// newSizedSenderAvatar creates a sender avatar with side size; iconSize is
+// kept for callers from the silhouette layout and is ignored.
 func newSizedSenderAvatar(c *Context, size, iconSize int) *senderAvatar {
-	a := &senderAvatar{c: c, base: size, size: scaleSize(size, uiScalePercent)}
-	a.root = gtk.NewBox(gtk.OrientationVertical, 0)
-	a.root.AddCSSClass("sender-avatar")
-	a.root.SetSizeRequest(a.size, a.size)
-	a.root.SetHAlign(gtk.AlignCenter)
-	a.root.SetVAlign(gtk.AlignStart)
-	a.root.SetOverflow(gtk.OverflowHidden)
-	a.icon = newIcon(iconChatUser, iconSize, "sender-avatar-icon")
-	a.icon.SetVExpand(true)
-	a.root.Append(a.icon)
-	wp := weak.Make(a)
-	followUIScale(a.root, func(percent int) {
-		if a := wp.Value(); a != nil {
-			a.applyScale(percent)
-		}
-	})
-	onScaleFactor(a.root, a.scaleChanged)
-	return a
+	_ = iconSize
+	a := newWhatsAppAvatar(c, "", "", size)
+	a.box.AddCSSClass("sender-avatar")
+	a.box.SetVAlign(gtk.AlignStart)
+	return &senderAvatar{Avatar: a, root: a.box}
 }
 
-// applyScale resizes the avatar for percent and reloads its picture at the
-// new device-pixel size.
-func (a *senderAvatar) applyScale(percent int) {
-	size := scaleSize(a.base, percent)
-	if size == a.size {
+// set shows the avatar for jid with an optional name for the initials.
+// Rebinding the same contact and name keeps the loaded picture; a changed
+// name redraws the initials only. An empty set clears the avatar.
+func (a *senderAvatar) set(jid string, name ...string) {
+	if a == nil || a.Avatar == nil {
 		return
 	}
-	a.size = size
-	a.root.SetSizeRequest(size, size)
-	if a.image != nil {
-		a.image.SetPixelSize(size)
+	if jid == "" && len(name) == 0 {
+		a.invalidate()
+		return
 	}
-	a.scaleChanged()
-}
-
-// scaleChanged reloads the picture at the new device-pixel size (the
-// current one stays until it arrives).
-func (a *senderAvatar) scaleChanged() {
-	if a.id != "" && a.px != 0 && avatarPx(a.size, widgetScale(a.root)) != a.px {
-		a.gen++
-		a.load()
+	n := a.name
+	if len(name) > 0 {
+		n = name[0]
+	} else if jid != a.id {
+		n = ""
 	}
-}
-
-// set shows the avatar for jid, loading its picture off the main thread.
-func (a *senderAvatar) set(jid string) {
 	if jid == a.id {
+		if n != a.name {
+			a.UpdateName(n)
+		}
 		return
 	}
-	a.id = jid
-	a.gen++
-	if a.image != nil {
-		a.root.Remove(a.image)
-		a.image = nil
-	}
-	a.icon.SetVisible(true)
-
-	a.load()
+	a.Update(jid, n)
 }
 
-// load resolves and decodes a.id's picture off the main thread and shows
-// it (replacing the shown one).
-func (a *senderAvatar) load() {
-	c, gen, jid := a.c, a.gen, a.id
-	if c == nil || c.Backend == nil || c.Post == nil || jid == "" {
+// invalidate forgets the cached contact and picture so a later set loads
+// the current picture again, even for the same JID; loads in flight are
+// discarded. Released rows use it so they retain no stale state.
+func (a *senderAvatar) invalidate() {
+	if a == nil || a.Avatar == nil {
 		return
 	}
-	px := avatarPx(a.size, widgetScale(a.root))
-	a.px = px
-	go func() {
-		path, err := c.Backend.AvatarPath(c.Ctx, jid)
-		if err != nil || path == "" {
-			if err != nil && c.Ctx.Err() == nil {
-				log.Printf("sender avatar %s: %v", jid, err)
-			}
-			return
-		}
-		e, err := avatars.get(path, px)
-		if err != nil {
-			log.Printf("sender avatar %s: %v", jid, err)
-			return
-		}
-		c.Post(func() {
-			if gen != a.gen {
-				return
-			}
-			if a.image == nil {
-				a.image = gtk.NewImage()
-				a.image.SetPixelSize(a.size)
-				a.root.Append(a.image)
-			}
-			a.image.SetFromPaintable(texPaintable(e.texture()))
-			a.icon.SetVisible(false)
-		})
-	}()
+	a.Clear()
+	a.setLabel("")
+}
+
+// setLabel names the avatar for tooltips and screen readers.
+func (a *senderAvatar) setLabel(label string) {
+	if a == nil || a.root == nil {
+		return
+	}
+	a.root.SetTooltipText(label)
+	setAccessibleLabel(a.root, label)
 }

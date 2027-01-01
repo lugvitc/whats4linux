@@ -204,8 +204,24 @@ func (p *pollPart) Bind(b BubbleBinding) bool {
 	return true
 }
 
-// Unbind drops the message (row recycled or message changed). Votes in
-// flight stay in the per-account state.
+// reloadAvatar refreshes the voter avatars showing jid when their
+// picture changed.
+func (p *pollPart) reloadAvatar(jid string) {
+	if p == nil || !p.bound || jid == "" {
+		return
+	}
+	for _, r := range p.rows {
+		for _, a := range r.avs {
+			if a != nil && a.id == jid {
+				a.Reload()
+			}
+		}
+	}
+}
+
+// Unbind drops the message (row recycled or message changed) and forgets
+// the voter avatars' cached pictures so a later bind reloads them. Votes
+// in flight stay in the per-account state.
 func (p *pollPart) Unbind() {
 	if p.cancelEnd != nil {
 		p.cancelEnd()
@@ -213,6 +229,11 @@ func (p *pollPart) Unbind() {
 	}
 	if p.h != nil && p.bound {
 		delete(pollStateOf(p.h).parts, p)
+	}
+	for _, r := range p.rows {
+		for _, a := range r.avs {
+			a.set("")
+		}
 	}
 	p.bound, p.chat, p.msg, p.shown = false, model.Chat{}, model.Message{}, nil
 }
@@ -333,7 +354,9 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 	for j, a := range r.avs {
 		a.root.SetVisible(j < shown)
 		if j < shown {
-			a.set(voters[j].VoterID)
+			name := pollVoterName(p.h, voters[j])
+			a.set(voters[j].VoterID, name)
+			a.setLabel(name)
 		} else {
 			a.set("")
 		}
