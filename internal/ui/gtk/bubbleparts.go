@@ -161,24 +161,22 @@ func (rp *rowParts) unbindAll(bubble *gtk.Box) {
 	rp.last, rp.content = nil, nil
 }
 
-// avatarReloader is implemented by bubble parts that show sender avatars
-// (voice notes, polls), so EventPictureUpdate can refresh them.
-type avatarReloader interface {
-	reloadAvatar(jid string)
-}
+// picturePart is a part that shows people's pictures.
+type picturePart interface{ pictureChanged(jid string) }
 
-// reloadAvatar refreshes the bound parts that cache jid's picture.
-func (rp *rowParts) reloadAvatar(jid string) {
-	if rp == nil || jid == "" {
+// pictureChanged loads jid's picture again in the parts that show it (unbound
+// ones too: see timelineRow.pictureChanged).
+func (rp *rowParts) pictureChanged(jid string) {
+	if rp == nil {
 		return
 	}
 	for _, ps := range rp.slots {
 		if ps == nil {
 			continue
 		}
-		for id := range ps.bound {
-			if r, ok := ps.parts[id].(avatarReloader); ok {
-				r.reloadAvatar(jid)
+		for _, p := range ps.parts {
+			if p, ok := p.(picturePart); ok {
+				p.pictureChanged(jid)
 			}
 		}
 	}
@@ -258,9 +256,13 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 	return content
 }
 
+// namesPart is a part that shows new names while it stays bound: a player
+// must not be interrupted for them.
+type namesPart interface{ namesChanged() }
+
 // rebindNames rebinds only the bound parts that show names (UsesNames)
-// after the names generation changed; images, posters, players and the
-// rest keep their binding.
+// after the names generation changed; images, posters and the rest keep
+// their binding.
 func (rp *rowParts) rebindNames(b BubbleBinding) {
 	for _, ps := range rp.slots {
 		if ps == nil {
@@ -271,6 +273,10 @@ func (rp *rowParts) rebindNames(b BubbleBinding) {
 				continue
 			}
 			p := ps.parts[spec.ID]
+			if n, ok := p.(namesPart); ok {
+				safeCall("bubble part "+spec.ID+" names", n.namesChanged)
+				continue
+			}
 			safeCall("bubble part "+spec.ID+" Unbind", p.Unbind)
 			ok := false
 			safeCall("bubble part "+spec.ID+" Bind", func() { ok = p.Bind(b) })

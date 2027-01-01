@@ -133,7 +133,7 @@ func newAudioPart(h *Host) BubblePart {
 	a.mid.Append(a.details)
 	a.mid.Append(a.open)
 
-	a.avatar = newSizedSenderAvatar(h.Context(), 54, 52)
+	a.avatar = newSizedSenderAvatar(h.Context(), 54)
 	a.portrait = gtk.NewOverlay()
 	a.portrait.SetVAlign(gtk.AlignCenter)
 	a.portrait.SetChild(a.avatar.root)
@@ -214,27 +214,14 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	a.face.SetVisible(md.Voice)
 	if md.Voice {
 		a.root.AddCSSClass("voice")
-		sender := a.msg.SenderID
 		if a.msg.FromMe {
-			if me := a.h.SelfJID(); me != "" {
-				sender = me
-			}
 			a.root.ReorderChildAfter(a.face, nil)
 		} else {
-			if sender == "" && a.chat.Kind != model.ChatGroup {
-				sender = a.chat.ID
-			}
 			a.root.ReorderChildAfter(a.face, a.mid)
 		}
-		name := ""
-		if n, ok := a.h.Name(sender); ok {
-			name = n
-		} else if sender == a.msg.SenderID {
-			name = a.msg.SenderName
-		}
-		a.avatar.set(sender, name)
-		a.avatar.setLabel(senderName(name))
+		a.showSender()
 	} else {
+		a.avatar.set("", "")
 		a.root.RemoveCSSClass("voice")
 	}
 	a.applyDesign(uiScalePercent)
@@ -244,12 +231,31 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	return true
 }
 
-// reloadAvatar refreshes the voice-note sender's picture when it changed.
-func (a *audioPart) reloadAvatar(jid string) {
-	if a == nil || !a.bound || a.avatar == nil || jid == "" || a.avatar.id != jid {
-		return
+// showSender shows who sent the bound voice note.
+func (a *audioPart) showSender() {
+	sender := a.msg.SenderID
+	if a.msg.FromMe {
+		if me := a.h.SelfJID(); me != "" {
+			sender = me
+		}
+	} else if sender == "" && a.chat.Kind != model.ChatGroup {
+		sender = a.chat.ID
 	}
-	a.avatar.Reload()
+	name, ok := a.h.Name(sender)
+	if !ok && sender == a.msg.SenderID {
+		name = a.msg.SenderName
+	}
+	a.avatar.set(sender, name)
+	a.avatar.setLabel(senderName(name))
+}
+
+func (a *audioPart) pictureChanged(jid string) { a.avatar.pictureChanged(jid) }
+
+// namesChanged shows the sender's new name; the player goes on.
+func (a *audioPart) namesChanged() {
+	if md := a.media(); md != nil && md.Voice {
+		a.showSender()
+	}
 }
 
 // Unbind parks the stream (a rebind of the same message takes it back,
@@ -261,7 +267,6 @@ func (a *audioPart) Unbind() {
 		a.stream = nil
 	}
 	if a.bound {
-		a.avatar.set("")
 		delete(playerPartsFor(a.h).audio, a)
 	}
 	a.ov.follow(nil, nil)

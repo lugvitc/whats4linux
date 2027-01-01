@@ -204,24 +204,16 @@ func (p *pollPart) Bind(b BubbleBinding) bool {
 	return true
 }
 
-// reloadAvatar refreshes the voter avatars showing jid when their
-// picture changed.
-func (p *pollPart) reloadAvatar(jid string) {
-	if p == nil || !p.bound || jid == "" {
-		return
-	}
+func (p *pollPart) pictureChanged(jid string) {
 	for _, r := range p.rows {
 		for _, a := range r.avs {
-			if a != nil && a.id == jid {
-				a.Reload()
-			}
+			a.pictureChanged(jid)
 		}
 	}
 }
 
-// Unbind drops the message (row recycled or message changed) and forgets
-// the voter avatars' cached pictures so a later bind reloads them. Votes
-// in flight stay in the per-account state.
+// Unbind drops the message (row recycled or message changed). Votes in
+// flight stay in the per-account state.
 func (p *pollPart) Unbind() {
 	if p.cancelEnd != nil {
 		p.cancelEnd()
@@ -229,11 +221,6 @@ func (p *pollPart) Unbind() {
 	}
 	if p.h != nil && p.bound {
 		delete(pollStateOf(p.h).parts, p)
-	}
-	for _, r := range p.rows {
-		for _, a := range r.avs {
-			a.set("")
-		}
 	}
 	p.bound, p.chat, p.msg, p.shown = false, model.Chat{}, model.Message{}, nil
 }
@@ -346,7 +333,7 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 	}
 	shown := min(len(voters), pollMaxVoterAvatars)
 	for len(r.avs) < shown {
-		a := newSizedSenderAvatar(p.h.Context(), pollVoterAvatarSize, pollVoterAvatarSize)
+		a := newSizedSenderAvatar(p.h.Context(), pollVoterAvatarSize)
 		a.root.AddCSSClass("poll-voter-avatar")
 		r.avatars.Append(a.root)
 		r.avs = append(r.avs, a)
@@ -355,10 +342,10 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 		a.root.SetVisible(j < shown)
 		if j < shown {
 			name := pollVoterName(p.h, voters[j])
-			a.set(voters[j].VoterID, name)
 			a.setLabel(name)
+			a.set(voters[j].VoterID, name)
 		} else {
-			a.set("")
+			a.set("", "")
 		}
 	}
 	r.avatars.SetVisible(shown > 0)

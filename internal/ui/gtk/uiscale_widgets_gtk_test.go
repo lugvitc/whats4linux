@@ -323,7 +323,7 @@ func TestAvatarsFollowUIScale(t *testing.T) {
 	c := mediaContext(&stubBackend{})
 	c.Ctx = context.Background()
 	a := NewAvatar(c, "", "Aarav Mehta", 40)
-	s := newSizedSenderAvatar(c, 28, 14)
+	s := newSizedSenderAvatar(c, 28)
 	q := newShapedAvatar(c.host(), "", "Group", 48, 12, iconPin, 24)
 	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	box.Append(a.Root)
@@ -357,6 +357,7 @@ func TestAvatarsFollowUIScale(t *testing.T) {
 	}
 	check(100, 40, 28, 48, 12, 24)
 	check(150, 60, 42, 72, 18, 36)
+	check(200, 80, 56, 96, 24, 48)
 	check(80, 32, 22, 38, 12*38.0/48, 24*38.0/48)
 	check(100, 40, 28, 48, 12, 24)
 	iterate(func() bool { return a.box.Width() == 40 && s.root.Width() == 28 && q.root.Width() == 48 })

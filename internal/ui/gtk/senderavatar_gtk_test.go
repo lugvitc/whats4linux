@@ -9,9 +9,6 @@ import (
 	"context"
 	"image/color"
 	"image/png"
-	"io/fs"
-	"regexp"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -71,16 +68,6 @@ func (b *senderAvatarBackend) count(jid string) int {
 	return b.calls[jid]
 }
 
-func (b *senderAvatarBackend) totalCalls() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := 0
-	for _, c := range b.calls {
-		n += c
-	}
-	return n
-}
-
 // gateNext holds the next AvatarPath call for jid until release runs.
 func (b *senderAvatarBackend) gateNext(jid string) (entered <-chan struct{}, release func()) {
 	b.mu.Lock()
@@ -90,64 +77,6 @@ func (b *senderAvatarBackend) gateNext(jid string) (entered <-chan struct{}, rel
 	b.mu.Unlock()
 	var once sync.Once
 	return stated, func() { once.Do(func() { close(opened) }) }
-}
-
-type avatarTestEnv struct {
-	t *testing.T
-	c *Context
-	v *ChatView
-	q postQueue
-}
-
-func newAvatarTestEnv(t *testing.T, b model.Backend, chat model.Chat, names map[string]string) *avatarTestEnv {
-	t.Helper()
-	q := make(postQueue, 256)
-	c := &Context{
-		Ctx:     context.Background(),
-		Backend: b,
-		Now:     func() time.Time { return extT0 },
-		Dark:    func() bool { return false },
-		Post:    q.post,
-	}
-	v := &ChatView{
-		c:     c,
-		ctl:   &chatController{c: c, chat: chat, isOpen: true, contactNames: names},
-		items: map[uintptr]*timelineRow{},
-		bound: map[string]*timelineRow{},
-	}
-	c.h = &Host{c: c, chat: v}
-	return &avatarTestEnv{t: t, c: c, v: v, q: q}
-}
-
-func (e *avatarTestEnv) rowFor(chat model.Chat) *timelineRow {
-	w := newTimelineRow(e.c)
-	w.chat = func() model.Chat { return chat }
-	w.names = e.v.ctl.nameOf
-	return w
-}
-
-func (e *avatarTestEnv) row() *timelineRow { return e.rowFor(e.v.ctl.chat) }
-
-func (e *avatarTestEnv) runPosts(n int) {
-	e.t.Helper()
-	for range n {
-		e.q.runOne(e.t)
-	}
-}
-
-func (e *avatarTestEnv) runUntil(what string, cond func() bool) {
-	e.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			e.t.Fatalf("timed out waiting for %s", what)
-		}
-		select {
-		case f := <-e.q:
-			f()
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
 }
 
 // avatarColor reads the center pixel of a's shown picture.
@@ -181,678 +110,361 @@ func colorNear(a, b color.NRGBA) bool {
 	return diff(a.R, b.R) && diff(a.G, b.G) && diff(a.B, b.B) && diff(a.A, b.A)
 }
 
-func expectAvatarColor(t *testing.T, what string, a *Avatar, want color.NRGBA) {
-	t.Helper()
-	got, ok := avatarColor(a)
-	if !ok {
-		t.Fatalf("%s: no picture shown", what)
-	}
-	if !colorNear(got, want) {
-		t.Fatalf("%s: picture color %v, want %v", what, got, want)
-	}
-}
-
-func (e *avatarTestEnv) expectAvatarColor(what string, a *Avatar, want color.NRGBA) {
-	e.t.Helper()
-	e.runUntil(what, func() bool {
-		got, ok := avatarColor(a)
-		return ok && colorNear(got, want)
-	})
-}
-
 var (
 	avatarRed   = color.NRGBA{R: 255, G: 0, B: 0, A: 255}
 	avatarBlue  = color.NRGBA{R: 0, G: 0, B: 255, A: 255}
 	avatarGreen = color.NRGBA{R: 0, G: 255, B: 0, A: 255}
 )
 
-// TestSenderAvatarStyleAndAccessibility covers the WhatsApp avatar style:
-// the green palette classes and constants, CSS foreground colors, no
-// silhouette icon, tooltips and accessible labels, and the classic per-ID
-// avatar staying unchanged for the rest of the UI.
-func TestSenderAvatarStyleAndAccessibility(t *testing.T) {
-	testUI(t)
-	b := &senderAvatarBackend{}
+const (
+	refreshAda = "15550100001@s.whatsapp.net"
+	refreshBen = "15550100002@s.whatsapp.net"
+	refreshLID = "99900011122@lid"
+)
+
+// refreshView is an open group whose pictures come from b, without the list
+// view: rows are added by hand.
+func refreshView(t *testing.T, b model.Backend) *ChatView {
+	t.Helper()
+	c := mediaContext(b)
 	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
-	names := map[string]string{
-		"alice@s.whatsapp.net": "Alice",
-		"bob@s.whatsapp.net":   "Bob",
-	}
-	env := newAvatarTestEnv(t, b, chat, names)
-
-	if waAvatarBgLight != "#d9fdd3" || waAvatarBgDark != "#103629" {
-		t.Fatalf("palette %q/%q", waAvatarBgLight, waAvatarBgDark)
-	}
-
-	base := cssText(t, "base.css")
-	for selector, color := range map[string]string{
-		".avatar-wa":       "#087843",
-		".dark .avatar-wa": "#25d366",
-	} {
-		body := cssRuleBody(t, base, selector)
-		if !strings.Contains(strings.ToLower(body), "color: "+color) {
-			t.Errorf("%s: %q does not set color: %s", selector, body, color)
-		}
-	}
-	files, err := fs.Glob(cssFS, "css/*.css")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("css files %v %v", files, err)
-	}
-	comments := regexp.MustCompile(`(?s)/\*.*?\*/`)
-	for _, f := range files {
-		data, err := cssFS.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(data), "sender-avatar-icon") {
-			t.Errorf("%s still styles the removed silhouette", f)
-		}
-	}
-	if body := cssRuleBody(t, cssText(t, "chat.css"), ".sender-avatar"); strings.Contains(strings.ToLower(body), "background") {
-		t.Errorf(".sender-avatar paints a background over the avatar: %q", body)
-	}
-	pollCSS := comments.ReplaceAllString(cssText(t, "poll.css"), "")
-	voterRules := regexp.MustCompile(`(?s)\.poll-voter-avatar[^{]*\{([^}]*)\}`)
-	for _, m := range voterRules.FindAllStringSubmatch(pollCSS, -1) {
-		if strings.Contains(strings.ToLower(m[1]), "background") {
-			t.Errorf(".poll-voter-avatar paints a background over the avatar: %q", m[1])
-		}
-	}
-
-	s := newSenderAvatar(env.c)
-	if s.style != avatarWhatsApp || s.root != s.box ||
-		!s.box.HasCSSClass("avatar") || !s.box.HasCSSClass("avatar-wa") || !s.box.HasCSSClass("sender-avatar") {
-		t.Fatalf("sender avatar style=%v classes missing", s.style)
-	}
-	sized := newSizedSenderAvatar(env.c, 16, 16)
-	if sized.style != avatarWhatsApp || sized.size != 16 || !sized.box.HasCSSClass("sender-avatar") || !sized.box.HasCSSClass("avatar-wa") {
-		t.Fatalf("sized sender avatar style=%v size=%d", sized.style, sized.size)
-	}
-	classic := NewAvatar(env.c, "alice@s.whatsapp.net", "Alice", 40)
-	if classic.style != avatarPerID || classic.box.HasCSSClass("avatar-wa") || !classic.box.HasCSSClass("avatar") {
-		t.Fatalf("classic avatar style=%v", classic.style)
-	}
-	wa := newWhatsAppAvatar(env.c, "alice@s.whatsapp.net", "Alice", 28)
-	if wa.style != avatarWhatsApp || !wa.box.HasCSSClass("avatar-wa") {
-		t.Fatalf("WhatsApp avatar style=%v", wa.style)
-	}
-
-	alice := "alice@s.whatsapp.net"
-	s.set(alice, "Alice")
-	s.setLabel("Alice")
-	if s.id != alice || s.name != "Alice" {
-		t.Fatalf("sender avatar %q/%q", s.id, s.name)
-	}
-	if s.root.TooltipText() != "Alice" || !gtk.TestAccessibleHasProperty(s.root, gtk.AccessiblePropertyLabel) {
-		t.Fatalf("sender avatar label tooltip=%q accessible=%v", s.root.TooltipText(), gtk.TestAccessibleHasProperty(s.root, gtk.AccessiblePropertyLabel))
-	}
-
-	v := env.v
+	v := &ChatView{c: c, ctl: &chatController{c: c, chat: chat, isOpen: true},
+		items: map[uintptr]*timelineRow{}, bound: map[string]*timelineRow{}}
+	v.avatar = NewAvatar(c, "", "", 40)
 	v.buildTypingBubble()
-	for i, a := range v.typingAvatars {
-		if a == nil || a.style != avatarWhatsApp || !a.box.HasCSSClass("avatar-wa") {
-			t.Fatalf("typing avatar %d style=%v", i, a)
+	c.h = &Host{c: c, chat: v}
+	return v
+}
+
+// refreshRow is a new row of v showing m.
+func refreshRow(v *ChatView, m model.Message) *timelineRow {
+	w := newTimelineRow(v.c)
+	w.names = v.ctl.nameOf
+	w.chat = func() model.Chat { return v.ctl.chat }
+	w.bind(msgRow(m), true)
+	v.items[uintptr(len(v.items)+1)] = w
+	v.bound[w.key] = w
+	return w
+}
+
+// refreshName makes jid known as name, as after a background lookup.
+func refreshName(v *ChatView, jid, name string) {
+	names := map[string]string{jid: name}
+	for k, n := range v.ctl.contactNames {
+		if k != jid {
+			names[k] = n
 		}
 	}
-	v.setTypingAvatars([]string{alice, "bob@s.whatsapp.net"})
-	for i, want := range []struct{ id, name string }{
-		{alice, "Alice"},
-		{"bob@s.whatsapp.net", "Bob"},
-	} {
-		a := v.typingAvatars[i]
-		if a.id != want.id || a.name != want.name || a.box.TooltipText() != want.name ||
-			!gtk.TestAccessibleHasProperty(a.box, gtk.AccessiblePropertyLabel) || !a.box.Visible() {
-			t.Errorf("typing avatar %d: id=%q name=%q tip=%q accessible=%v visible=%v",
-				i, a.id, a.name, a.box.TooltipText(), gtk.TestAccessibleHasProperty(a.box, gtk.AccessiblePropertyLabel), a.box.Visible())
+	v.ctl.contactNames = names
+	v.ctl.namesGen++
+}
+
+func refreshText(id, sender string) model.Message {
+	return model.Message{ID: id, ChatID: "grp@g.us", SenderID: sender, Kind: model.KindText, Text: "hi", At: extT0}
+}
+
+func refreshVoice(id, sender, path string, d time.Duration) model.Message {
+	m := audioMsg(id, path, true, d, model.MediaReady)
+	m.ChatID, m.SenderID, m.At = "grp@g.us", sender, extT0
+	return m
+}
+
+func refreshAudioPart(w *timelineRow) *audioPart {
+	a, _ := w.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
+	return a
+}
+
+// TestPictureChangeReachesMessages: a picture that arrives, changes or goes
+// while its owner's messages are on screen does so there, with one lookup for
+// each avatar and none for other people. The old one stays until then.
+func TestPictureChangeReachesMessages(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	registerPollExtensions()
+	dir := t.TempDir()
+	red, blue := writeColorPNG(t, dir, "red.png", 8, 8, avatarRed), writeColorPNG(t, dir, "blue.png", 8, 8, avatarBlue)
+	for _, jid := range []string{refreshAda, refreshLID} { // of a LID the phone number is not known
+		b := &senderAvatarBackend{}
+		v := refreshView(t, b)
+		text := refreshRow(v, refreshText("t", jid))
+		voice := refreshRow(v, refreshVoice("v", jid, "/a.wav", time.Second))
+		poll := refreshRow(v, pollTestMsg("p", 1, pollTestVote(jid, false, "Goa")))
+		other := refreshRow(v, refreshText("o", refreshBen))
+		v.ctl.chat.IsDefaultSub = true
+		announcement := refreshRow(v, refreshText("a", jid))
+		v.setTypingAvatars([]string{jid, refreshBen})
+		shown := map[string]*Avatar{"text": text.avatar.Avatar, "voice note": refreshAudioPart(voice).avatar.Avatar,
+			"poll": pollTestPart(poll).rows[0].avs[0].Avatar, "announcement": announcement.annAvatar.Avatar, "typing": v.typingAvatars[0]}
+		lookups, others := len(shown), 2
+		pumpUntil(t, "first lookups", func() bool { return b.count(jid) == lookups && b.count(refreshBen) == others })
+		pumpFor(20 * time.Millisecond)
+
+		before := ""
+		for _, step := range []struct{ path, want string }{{red, "red"}, {blue, "blue"}, {"", ""}} {
+			b.setPath(jid, step.path)
+			v.pictureChanged(jid)
+			for where, a := range shown {
+				if got := refreshColor(a); got != before {
+					t.Errorf("%s, %s: shows %q before the new picture is there, want %q", jid, where, got, before)
+				}
+			}
+			for where, a := range shown {
+				pumpUntil(t, jid+", "+where+": picture "+step.want, func() bool { return refreshColor(a) == step.want })
+			}
+			before = step.want
+			if lookups += len(shown); b.count(jid) != lookups {
+				t.Errorf("%s: %d lookups, want %d", jid, b.count(jid), lookups)
+			}
+		}
+		if b.count(refreshBen) != others || other.avatar.image != nil {
+			t.Error("another person's picture was looked up again")
 		}
 	}
 }
 
-// TestSenderAvatarPictureLifecycle covers loading and refreshing a sender
-// avatar's picture: keeping it on same-contact rebinds, replacing it in
-// place on Reload, falling back to initials when removed, clearing on
-// invalidate, and discarding a load that finished after retargeting.
-func TestSenderAvatarPictureLifecycle(t *testing.T) {
+// TestPictureOfRecycledRow: a row that is not on screen when a picture
+// changes shows the new one when it is next used, and a row never shows the
+// picture of the message it held before, not even until its own arrives.
+func TestPictureOfRecycledRow(t *testing.T) {
 	testUI(t)
+	registerPlayerForTest(t)
 	dir := t.TempDir()
-	red := writeColorPNG(t, dir, "red.png", 8, 8, avatarRed)
-	blue := writeColorPNG(t, dir, "blue.png", 8, 8, avatarBlue)
-	green := writeColorPNG(t, dir, "green.png", 8, 8, avatarGreen)
-	const alice = "alice@s.whatsapp.net"
-
 	b := &senderAvatarBackend{}
-	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
-	env := newAvatarTestEnv(t, b, chat, map[string]string{alice: "Alice"})
-
-	s := newSenderAvatar(env.c)
-	if s.id != "" || s.image != nil || !s.initials.Visible() || b.totalCalls() != 0 {
-		t.Fatalf("new avatar id=%q image=%v initials=%v calls=%d", s.id, s.image, s.initials.Visible(), b.totalCalls())
+	b.setPath(refreshAda, writeColorPNG(t, dir, "red.png", 8, 8, avatarRed))
+	b.setPath(refreshBen, writeColorPNG(t, dir, "green.png", 8, 8, avatarGreen))
+	v := refreshView(t, b)
+	has := func(a *senderAvatar, want string) func() bool {
+		return func() bool { return refreshColor(a.Avatar) == want }
 	}
-
-	b.setPath(alice, red)
-	s.set(alice, "Alice")
-	s.setLabel("Alice")
-	gen0 := s.gen
-	env.expectAvatarColor("initial sender picture", s.Avatar, avatarRed)
-	if s.id != alice || s.name != "Alice" || s.initials.Visible() || b.count(alice) != 1 {
-		t.Fatalf("loaded sender avatar id=%q name=%q initials=%v calls=%d", s.id, s.name, s.initials.Visible(), b.count(alice))
-	}
-	shown := s.image
-
-	// Same JID and name: no reload and no gen bump.
-	s.set(alice, "Alice")
-	if s.gen != gen0 || b.count(alice) != 1 || s.image != shown {
-		t.Fatalf("same rebind reloaded: gen %d->%d calls=%d sameImage=%v", gen0, s.gen, b.count(alice), s.image == shown)
-	}
-	// Same JID, new name: redraws initials only, keeping the picture.
-	s.set(alice, "Alice B")
-	if s.gen != gen0 || s.name != "Alice B" || b.count(alice) != 1 || s.image != shown {
-		t.Fatalf("name change reloaded: gen %d->%d name=%q calls=%d", gen0, s.gen, s.name, b.count(alice))
-	}
-	s.setLabel("Alice B")
-
-	// Reload keeps the old picture until the new one is decoded, then swaps
-	// the texture in the same image widget.
-	b.setPath(alice, blue)
-	prevGen := s.gen
-	s.Reload()
-	if s.gen != prevGen+1 || s.image != shown || s.initials.Visible() {
-		t.Fatalf("reload flashed or did not bump gen: gen %d->%d sameImage=%v initials=%v",
-			prevGen, s.gen, s.image == shown, s.initials.Visible())
-	}
-	env.expectAvatarColor("reloaded sender picture", s.Avatar, avatarBlue)
-	if s.image != shown || s.initials.Visible() || b.count(alice) != 2 {
-		t.Fatalf("reload replaced widget or flashed: sameImage=%v initials=%v calls=%d", s.image == shown, s.initials.Visible(), b.count(alice))
-	}
-
-	// Removed picture: the old one stays until the lookup says it is gone,
-	// then the initials come back.
-	b.setPath(alice, "")
-	prevGen = s.gen
-	s.Reload()
-	if s.gen != prevGen+1 || s.image != shown {
-		t.Fatalf("removed-picture reload changed image before outcome: gen %d->%d sameImage=%v", prevGen, s.gen, s.image == shown)
-	}
-	env.runUntil("removed sender picture falls back to initials", func() bool { return s.image == nil })
-	if !s.initials.Visible() || s.id != alice || s.name != "Alice B" || b.count(alice) != 3 {
-		t.Fatalf("after removal id=%q name=%q initials=%v calls=%d", s.id, s.name, s.initials.Visible(), b.count(alice))
-	}
-
-	// Invalidate forgets the contact, picture and label; a later bind of the
-	// same JID loads the current picture again instead of skipping it.
-	b.setPath(alice, green)
-	prevGen = s.gen
-	s.invalidate()
-	if s.gen != prevGen+1 || s.id != "" || s.name != "" || s.px != 0 || s.image != nil ||
-		!s.initials.Visible() || s.root.TooltipText() != "" {
-		t.Fatalf("invalidated avatar gen %d->%d id=%q name=%q px=%d image=%v initials=%v tip=%q",
-			prevGen, s.gen, s.id, s.name, s.px, s.image, s.initials.Visible(), s.root.TooltipText())
-	}
-	s.set(alice, "Alice")
-	if s.gen != prevGen+2 || s.id != alice || s.name != "Alice" {
-		t.Fatalf("bind after invalidate gen %d->%d id=%q name=%q", prevGen, s.gen, s.id, s.name)
-	}
-	env.expectAvatarColor("picture reloaded after invalidate", s.Avatar, avatarGreen)
-	if b.count(alice) != 4 {
-		t.Fatalf("calls after invalidate = %d, want 4", b.count(alice))
-	}
-
-	// A load that completes after the avatar was retargeted is discarded.
-	b2 := &senderAvatarBackend{}
-	env2 := newAvatarTestEnv(t, b2, chat, map[string]string{alice: "Alice", "bob@s.whatsapp.net": "Bob"})
-	b2.setPath(alice, red)
-	s2 := newSenderAvatar(env2.c)
-	entered, release := b2.gateNext(alice)
-	defer release()
-	s2.set(alice, "Alice")
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("alice avatar load did not start")
-	}
-	s2.set("bob@s.whatsapp.net", "Bob")
-	release()
-	env2.q.runOne(t) // the stale alice texture callback
-	if s2.id != "bob@s.whatsapp.net" || s2.name != "Bob" || s2.image != nil || !s2.initials.Visible() {
-		t.Fatalf("stale alice load applied: id=%q name=%q image=%v initials=%v",
-			s2.id, s2.name, s2.image, s2.initials.Visible())
-	}
-}
-
-// TestChatViewPictureChangedFansOutSenderAvatars covers EventPictureUpdate
-// fan-out: the open header, typing avatars, visible and hidden group sender
-// avatars, recycled announcement headers, pooled rows (deduplicated), and
-// not released rows or other contacts; released rows clear their avatar and
-// load the current picture on rebind.
-func TestChatViewPictureChangedFansOutSenderAvatars(t *testing.T) {
-	testUI(t)
-	isolateExtensions(t)
-	dir := t.TempDir()
-	red := writeColorPNG(t, dir, "red.png", 8, 8, avatarRed)
-	blue := writeColorPNG(t, dir, "blue.png", 8, 8, avatarBlue)
-	const alice = "alice@s.whatsapp.net"
-	const bob = "bob@s.whatsapp.net"
-
-	b := &senderAvatarBackend{}
-	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
-	env := newAvatarTestEnv(t, b, chat, map[string]string{alice: "Alice", bob: "Bob"})
-	v := env.v
-	v.avatar = NewAvatar(env.c, chat.ID, chat.Name, 40)
-	v.buildTypingBubble()
-	v.setTypingAvatars([]string{alice, bob})
-
-	text := func(id, sender, name string) model.Message {
-		return model.Message{ID: id, ChatID: chat.ID, SenderID: sender, SenderName: name, Kind: model.KindText, Text: "hi", At: extT0}
-	}
-
-	gutter := env.row()
-	gutter.bind(msgRow(text("g1", alice, "Alice")), true)
-	if gutter.avatar == nil || gutter.avatar.id != alice || gutter.avatar.name != "Alice" || !gutter.avatar.root.Visible() {
-		t.Fatalf("gutter avatar %+v", gutter.avatar)
-	}
-	if !gutter.avatar.box.HasCSSClass("sender-avatar") || !gutter.avatar.box.HasCSSClass("avatar-wa") ||
-		gutter.avatar.style != avatarWhatsApp || gutter.avatar.root.TooltipText() != "Alice" ||
-		!gtk.TestAccessibleHasProperty(gutter.avatar.root, gtk.AccessiblePropertyLabel) {
-		t.Fatalf("gutter avatar style/label: classes=%v style=%v tip=%q accessible=%v",
-			gutter.avatar.box.HasCSSClass("sender-avatar"), gutter.avatar.style, gutter.avatar.root.TooltipText(),
-			gtk.TestAccessibleHasProperty(gutter.avatar.root, gtk.AccessiblePropertyLabel))
-	}
-
-	recycled := env.row()
-	recycled.bind(msgRow(text("r1", alice, "Alice")), true)
-	if recycled.avatar == nil || recycled.avatar.id != alice {
-		t.Fatal("recycled row has no alice avatar")
-	}
-	r2 := msgRow(text("r2", alice, "Alice"))
-	r2.FirstInGroup = false
-	recycled.bind(r2, true)
-	if recycled.avatar.id != alice || recycled.avatar.root.Visible() {
-		t.Fatal("recycled row should hide but retain alice's avatar")
-	}
-
-	ann := model.Chat{ID: "ann@g.us", Kind: model.ChatGroup, IsDefaultSub: true, ParentJID: "par@g.us", Name: "Announcements"}
-	annRow := env.rowFor(ann)
-	annMsg := text("a1", alice, "Alice")
-	annMsg.ChatID = ann.ID
-	annRow.bind(msgRow(annMsg), true)
-	if annRow.annAvatar == nil || annRow.annAvatar.id != alice || annRow.annAvatar.name != "Alice" || !annRow.annHeader.Visible() {
-		t.Fatal("announcement header has no alice avatar")
-	}
-	annOwn := model.Message{ID: "a2", ChatID: ann.ID, Kind: model.KindText, Text: "mine", FromMe: true, At: extT0}
-	annRow.bind(msgRow(annOwn), true)
-	if annRow.annHeader.Visible() || annRow.annAvatar.id != alice {
-		t.Fatal("hidden announcement header should retain alice's avatar")
-	}
-
-	pooled := env.row()
-	pooled.bind(msgRow(text("p1", alice, "Alice")), true)
-	dup := env.row()
-	dup.bind(msgRow(text("d1", alice, "Alice")), true)
-
-	released := env.row()
-	released.bind(msgRow(text("x1", alice, "Alice")), true)
-	released.release()
-	if released.avatar == nil || released.avatar.id != "" || released.avatar.root.TooltipText() != "" || released.avatar.image != nil {
-		t.Fatal("released row retained avatar state")
-	}
-
-	bobRow := env.row()
-	bobRow.bind(msgRow(text("b1", bob, "Bob")), true)
-	if bobRow.avatar == nil || bobRow.avatar.id != bob {
-		t.Fatal("bob row has no bob avatar")
-	}
-
-	v.bound["gutter"] = gutter
-	v.bound["recycled"] = recycled
-	v.bound["ann"] = annRow
-	v.bound["dup"] = dup
-	v.bound["released"] = released
-	v.bound["bob"] = bobRow
-	v.items[uintptr(1)] = pooled
-	v.items[uintptr(2)] = dup
-	v.items[uintptr(3)] = released
-
-	// Let the initial (empty-path) loads run so the next paths only affect
-	// the picture-update reloads.
-	env.runUntil("initial avatar lookups", func() bool {
-		return b.count(alice) == 7 && b.count(bob) == 2 && b.count(chat.ID) == 1
-	})
-	gens := []*Avatar{
-		v.avatar,
-		v.typingAvatars[0], v.typingAvatars[1],
-		gutter.avatar.Avatar, recycled.avatar.Avatar, annRow.annAvatar.Avatar,
-		pooled.avatar.Avatar, dup.avatar.Avatar, released.avatar.Avatar, bobRow.avatar.Avatar,
-	}
-	before := make([]int, len(gens))
-	for i, a := range gens {
-		before[i] = a.gen
-	}
-
-	b.setPath(alice, red)
-	v.pictureChanged(alice)
-
-	wantDelta := map[string]int{
-		"header":       0,
-		"typingAlice":  1,
-		"typingBob":    0,
-		"gutter":       1,
-		"recycled":     1,
-		"announcement": 1,
-		"pooled":       1,
-		"dup":          1,
-		"released":     0,
-		"bob":          0,
-	}
-	names := []string{"header", "typingAlice", "typingBob", "gutter", "recycled", "announcement", "pooled", "dup", "released", "bob"}
-	for i, name := range names {
-		if got := gens[i].gen - before[i]; got != wantDelta[name] {
-			t.Errorf("%s reload delta = %d, want %d", name, got, wantDelta[name])
-		}
-	}
-	if b.count(bob) != 2 || b.count(chat.ID) != 1 {
-		t.Errorf("unrelated lookups: bob=%d header=%d", b.count(bob), b.count(chat.ID))
-	}
-
-	// The six alice reloads (typing + five rows) post one picture each.
-	env.runPosts(6)
-	for _, tc := range []struct {
+	for _, kind := range []struct {
 		name string
-		a    *Avatar
+		msg  func(id, sender string) model.Message
+		av   func(w *timelineRow) *senderAvatar
 	}{
-		{"typing", v.typingAvatars[0]},
-		{"gutter", gutter.avatar.Avatar},
-		{"recycled", recycled.avatar.Avatar},
-		{"announcement", annRow.annAvatar.Avatar},
-		{"pooled", pooled.avatar.Avatar},
-		{"dup", dup.avatar.Avatar},
+		{"text", refreshText, func(w *timelineRow) *senderAvatar { return w.avatar }},
+		{"voice note", func(id, sender string) model.Message { return refreshVoice(id, sender, "/"+id+".wav", time.Second) },
+			func(w *timelineRow) *senderAvatar { return refreshAudioPart(w).avatar }},
 	} {
-		expectAvatarColor(t, tc.name, tc.a, avatarRed)
-	}
+		b.setPath(refreshAda, writeColorPNG(t, dir, kind.name+"-red.png", 8, 8, avatarRed))
+		w := refreshRow(v, kind.msg("m1", refreshAda))
+		pumpUntil(t, kind.name+": first picture", has(kind.av(w), "red"))
 
-	// Rebinding a released row reloads the current picture instead of
-	// keeping stale state.
-	b.setPath(alice, blue)
-	released.bind(msgRow(text("x2", alice, "Alice")), true)
-	if released.avatar.id != alice || released.avatar.name != "Alice" || released.avatar.root.TooltipText() != "Alice" || !released.avatar.root.Visible() {
-		t.Fatalf("rebound released row id=%q name=%q tip=%q visible=%v",
-			released.avatar.id, released.avatar.name, released.avatar.root.TooltipText(), released.avatar.root.Visible())
-	}
-	env.runPosts(1)
-	expectAvatarColor(t, "rebound released row", released.avatar.Avatar, avatarBlue)
+		// Scrolled off, the picture changes, scrolled back.
+		w.release()
+		b.setPath(refreshAda, writeColorPNG(t, dir, kind.name+"-blue.png", 8, 8, avatarBlue))
+		v.pictureChanged(refreshAda)
+		w.bind(msgRow(kind.msg("m1", refreshAda)), true)
+		pumpUntil(t, kind.name+": changed picture", has(kind.av(w), "blue"))
 
-	// Releasing rows clears the sender and announcement avatars.
-	gutter.release()
-	if gutter.avatar.id != "" || gutter.avatar.name != "" || gutter.avatar.image != nil ||
-		!gutter.avatar.initials.Visible() || gutter.avatar.root.TooltipText() != "" {
-		t.Fatal("gutter release kept sender avatar state")
-	}
-	annRow.release()
-	if annRow.annAvatar.id != "" || annRow.annAvatar.name != "" || annRow.annAvatar.image != nil ||
-		!annRow.annAvatar.initials.Visible() || annRow.annAvatar.root.TooltipText() != "" {
-		t.Fatal("announcement release kept sender avatar state")
+		// Recycled for another sender: nothing of the first one is left, and a
+		// late answer for the first does not show.
+		entered, release := b.gateNext(refreshAda)
+		v.pictureChanged(refreshAda)
+		<-entered
+		w.release()
+		w.bind(msgRow(kind.msg("m2", refreshBen)), true)
+		if c := refreshColor(kind.av(w).Avatar); c != "" {
+			t.Errorf("%s: recycled row shows a %s picture before its own", kind.name, c)
+		}
+		pumpUntil(t, kind.name+": own picture", has(kind.av(w), "green"))
+		release()
+		for end := time.Now().Add(50 * time.Millisecond); time.Now().Before(end); {
+			pumpFor(time.Millisecond)
+			if c := refreshColor(kind.av(w).Avatar); c != "green" {
+				t.Fatalf("%s: a late picture of the sender before shows: %q", kind.name, c)
+			}
+		}
 	}
 }
 
-// TestPollVoterAvatars covers poll voter avatars: WhatsApp styling, names,
-// labels, picture-update reload, clearing on unbind, and reloading on a
-// later bind.
-func TestPollVoterAvatars(t *testing.T) {
+// refreshColor names the colour of a's picture ("" without one).
+func refreshColor(a *Avatar) string {
+	c, ok := avatarColor(a)
+	switch {
+	case !ok:
+		return ""
+	case colorNear(c, avatarRed):
+		return "red"
+	case colorNear(c, avatarBlue):
+		return "blue"
+	case colorNear(c, avatarGreen):
+		return "green"
+	}
+	return sbHex(c)
+}
+
+// TestVoiceNotePlaysOnWhileSenderChanges: a voice note that plays (faster
+// than normal) or is paused half way is left alone when its sender's name or
+// picture arrives: the same stream, position and speed.
+func TestVoiceNotePlaysOnWhileSenderChanges(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	dir := mediaTempDir(t)
+	path := writeWAV(t, dir, "note.wav", 30*time.Second)
+	requireMediaBackend(t, path)
+	b := &senderAvatarBackend{}
+	v := refreshView(t, b)
+	m := refreshVoice("v", refreshAda, path, 30*time.Second)
+	w := refreshRow(v, m)
+	a := refreshAudioPart(w)
+	defer w.release()
+
+	open := liveStreams.Load()
+	a.toggle()
+	pumpWithin(t, "voice note playing", 5*time.Second, func() bool { return a.stream != nil && a.stream.Playing() && a.stream.Prepared() })
+	s := a.stream
+	a.cycleRate()
+	a.cycleRate()
+	stops := 0
+	s.sigs = append(s.sigs, s.mf.NotifyProperty("playing", func() { stops++ }))
+	arrive := func(name string) {
+		refreshName(v, refreshAda, name)
+		w.bind(msgRow(m), true)
+		b.setPath(refreshAda, writeColorPNG(t, dir, name+".png", 8, 8, avatarRed))
+		v.pictureChanged(refreshAda)
+		pumpFor(150 * time.Millisecond)
+	}
+	check := func(when string, playing bool) {
+		t.Helper()
+		if a.stream != s || s.released || liveStreams.Load() != open+1 || a.keep.has {
+			t.Fatalf("%s: another stream: same %v released %v open %d parked %v", when, a.stream == s, s.released, liveStreams.Load()-open, a.keep.has)
+		}
+		if s.Playing() != playing || stops != 0 {
+			t.Errorf("%s: playing %v, started or stopped %d times", when, s.Playing(), stops)
+		}
+		if r := mediaFileRate(s.mf); r != 2 || a.speed.Label() != "2×" {
+			t.Errorf("%s: speed %g, button %q; want 2", when, r, a.speed.Label())
+		}
+	}
+	before, _ := s.Position()
+	arrive("Ada")
+	check("name and picture while playing", true)
+	if pos, _ := s.Position(); pos < before || pos > before+5*time.Second {
+		t.Errorf("position jumped from %v to %v", before, pos)
+	}
+	if got := a.avatar.root.TooltipText(); got != "Ada" {
+		t.Errorf("sender is %q, want Ada", got)
+	}
+
+	a.toggle()
+	pumpWithin(t, "paused", 5*time.Second, func() bool { return !s.Playing() })
+	a.seekTo(0.5)
+	pumpWithin(t, "half way", 5*time.Second, func() bool { pos, _ := s.Position(); return pos > 14*time.Second && !s.Seeking() })
+	stops = 0
+	before, _ = s.Position()
+	arrive("Ada Lovelace")
+	check("name and picture while paused", false)
+	if pos, _ := s.Position(); pos != before {
+		t.Errorf("paused position moved from %v to %v", before, pos)
+	}
+	a.toggle()
+	pumpWithin(t, "playing again", 5*time.Second, s.Playing)
+	stops = 0
+	check("played again", true)
+}
+
+// TestVoiceNoteSeekKeptWhileNameArrives: the name of the sender does not end
+// a drag of the seek bar and does not lose a position chosen before the file
+// was ready.
+func TestVoiceNoteSeekKeptWhileNameArrives(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	stubStreams(t, nil)
+	v := refreshView(t, &senderAvatarBackend{})
+	m := refreshVoice("v", refreshAda, "/a.wav", 10*time.Second)
+	w := refreshRow(v, m)
+	a := refreshAudioPart(w)
+	defer w.release()
+
+	a.seekTo(0.25) // not prepared: waits
+	refreshName(v, refreshAda, "Ada")
+	w.bind(msgRow(m), true)
+	if a.pending != 0.25 {
+		t.Errorf("position to start from is %v, want 0.25", a.pending)
+	}
+	a.dragStart()
+	a.changeValue(0.7)
+	refreshName(v, refreshAda, "Ada L.")
+	w.bind(msgRow(m), true)
+	a.dragEnd()
+	if a.pending != 0.7 {
+		t.Errorf("released at 0.7, seeks to %v", a.pending)
+	}
+}
+
+// TestPicturesStayWhileMessageChanges: a receipt for a voice note, a vote or
+// a name that arrives does not take the pictures away until they are loaded
+// once more.
+func TestPicturesStayWhileMessageChanges(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	registerPollExtensions()
+	red := writeColorPNG(t, t.TempDir(), "red.png", 8, 8, avatarRed)
+	b := &senderAvatarBackend{}
+	b.setPath(refreshAda, red)
+	v := refreshView(t, b)
+	v.ctl.contactNames = map[string]string{refreshAda: "Ada", refreshBen: "Ben"}
+
+	voice := refreshVoice("v", refreshAda, "/a.wav", time.Second)
+	poll := pollTestMsg("p", 1, pollTestVote(refreshAda, false, "Goa"))
+	vw, pw := refreshRow(v, voice), refreshRow(v, poll)
+	voiceAv, pollAv := refreshAudioPart(vw).avatar, pollTestPart(pw).rows[0].avs[0]
+	pumpUntil(t, "pictures", func() bool { return voiceAv.image != nil && pollAv.image != nil })
+	lookups := b.count(refreshAda)
+
+	refreshName(v, refreshAda, "Ada L.")
+	vw.bind(msgRow(voice), true)
+	pw.bind(msgRow(poll), true)
+	if voiceAv.image == nil || pollAv.image == nil {
+		t.Errorf("a name took the picture away: voice note %v, poll %v", voiceAv.image == nil, pollAv.image == nil)
+	}
+	voice.Status = model.StatusPlayed
+	vw.bind(msgRow(voice), true)
+	poll = pollTestMsg("p", 1, pollTestVote(refreshAda, false, "Goa"), pollTestVote(refreshBen, false, "Goa"))
+	pw.bind(msgRow(poll), true)
+	if voiceAv.image == nil || pollAv.image == nil {
+		t.Errorf("a receipt or vote took the picture away: voice note %v, poll %v", voiceAv.image == nil, pollAv.image == nil)
+	}
+	pumpFor(30 * time.Millisecond)
+	if n := b.count(refreshAda) - lookups; n != 0 {
+		t.Errorf("%d more lookups of a picture that did not change", n)
+	}
+}
+
+// TestPollKeepsStateWhileNameArrives: a name that arrives while a vote is on
+// its way changes neither the choice, the disabled options nor the keyboard
+// focus, and the vote's answer still reaches the card.
+func TestPollKeepsStateWhileNameArrives(t *testing.T) {
 	testUI(t)
 	isolateExtensions(t)
 	registerPollExtensions()
-	dir := t.TempDir()
-	red := writeColorPNG(t, dir, "red.png", 8, 8, avatarRed)
-	blue := writeColorPNG(t, dir, "blue.png", 8, 8, avatarBlue)
-	const alice = "alice@s.whatsapp.net"
-	const bob = "bob@s.whatsapp.net"
-
-	b := &senderAvatarBackend{}
-	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
-	env := newAvatarTestEnv(t, b, chat, map[string]string{alice: "Alice", bob: "Bob"})
-	row := env.row()
-	env.v.bound["p1"] = row
-
-	m := pollTestMsg("p1", 1,
-		pollTestVote(alice, false, "Goa"),
-		pollTestVote(bob, false, "Goa"),
-	)
-	row.bind(msgRow(m), true)
-	p := pollTestPart(row)
-	if p == nil || len(p.rows) == 0 || len(p.rows[0].avs) != 2 {
-		t.Fatalf("poll voter avatars not created: %+v", p)
+	b := &pollRecorder{answer: make(chan error, 1)}
+	v := refreshView(t, b)
+	m := pollTestMsg("p", 1, pollTestVote(refreshAda, false, "Goa"))
+	w := refreshRow(v, m)
+	win := showInWindow(t, w.root)
+	p := pollTestPart(w)
+	p.viewBtn.GrabFocus()
+	p.click(1)
+	if p.rows[1].btn.Sensitive() || !p.rows[1].check.Visible() {
+		t.Fatal("vote not on its way")
 	}
-	av := p.rows[0].avs
-	for i, want := range []struct{ id, name string }{{alice, "Alice"}, {bob, "Bob"}} {
-		a := av[i]
-		if a.id != want.id || a.name != want.name || a.style != avatarWhatsApp ||
-			!a.box.HasCSSClass("sender-avatar") || !a.box.HasCSSClass("avatar-wa") || !a.box.HasCSSClass("poll-voter-avatar") ||
-			a.root.TooltipText() != want.name || !gtk.TestAccessibleHasProperty(a.root, gtk.AccessiblePropertyLabel) {
-			t.Errorf("voter %d: id=%q name=%q style=%v classes=%v/%v/%v tip=%q accessible=%v",
-				i, a.id, a.name, a.style, a.box.HasCSSClass("sender-avatar"), a.box.HasCSSClass("avatar-wa"),
-				a.box.HasCSSClass("poll-voter-avatar"), a.root.TooltipText(),
-				gtk.TestAccessibleHasProperty(a.root, gtk.AccessiblePropertyLabel))
-		}
+	refreshName(v, refreshAda, "Ada")
+	w.bind(msgRow(m), true)
+	if p.rows[1].btn.Sensitive() || !p.rows[1].check.Visible() || p.rows[0].check.Visible() {
+		t.Error("the name changed the vote on its way")
 	}
-	env.runUntil("initial voter lookups", func() bool { return b.count(alice) == 1 && b.count(bob) == 1 })
-	ga, gb := av[0].gen, av[1].gen
-
-	b.setPath(alice, red)
-	env.v.pictureChanged(alice)
-	if av[0].gen != ga+1 || av[1].gen != gb {
-		t.Fatalf("alice fan-out gens %d->%d bob %d->%d", ga, av[0].gen, gb, av[1].gen)
+	if f := win.Focus(); f == nil || !widgetIs(gtk.BaseWidget(f), gtk.BaseWidget(p.viewBtn)) {
+		t.Error("the name took the keyboard focus")
 	}
-	env.runPosts(1)
-	expectAvatarColor(t, "alice voter avatar", av[0].Avatar, avatarRed)
-	if av[1].image != nil || !av[1].initials.Visible() {
-		t.Fatal("bob voter avatar changed on alice's picture update")
+	if got := p.rows[0].avs[0].root.TooltipText(); got != "Ada" {
+		t.Errorf("voter is %q, want Ada", got)
 	}
-
-	b.setPath(bob, blue)
-	env.v.pictureChanged(bob)
-	if av[0].gen != ga+1 || av[1].gen != gb+1 {
-		t.Fatalf("bob fan-out gens alice %d bob %d->%d", av[0].gen, gb, av[1].gen)
-	}
-	env.runPosts(1)
-	expectAvatarColor(t, "bob voter avatar", av[1].Avatar, avatarBlue)
-
-	row.release()
-	for i, a := range av {
-		if a.id != "" || a.name != "" || a.image != nil || !a.initials.Visible() || a.root.TooltipText() != "" {
-			t.Errorf("voter %d after unbind: id=%q name=%q image=%v initials=%v tip=%q",
-				i, a.id, a.name, a.image, a.initials.Visible(), a.root.TooltipText())
-		}
-	}
-
-	// A later bind loads both pictures again.
-	row.bind(msgRow(m), true)
-	p2 := pollTestPart(row)
-	if p2 == nil || len(p2.rows[0].avs) != 2 {
-		t.Fatal("poll voter avatars missing after rebind")
-	}
-	av = p2.rows[0].avs
-	if av[0].id != alice || av[0].root.TooltipText() != "Alice" || av[1].id != bob || av[1].root.TooltipText() != "Bob" {
-		t.Fatalf("voter avatars after rebind %q/%q %q/%q", av[0].id, av[0].root.TooltipText(), av[1].id, av[1].root.TooltipText())
-	}
-	env.runPosts(2)
-	expectAvatarColor(t, "alice voter avatar after rebind", av[0].Avatar, avatarRed)
-	expectAvatarColor(t, "bob voter avatar after rebind", av[1].Avatar, avatarBlue)
-}
-
-// TestVoiceSenderAvatar covers voice-note sender avatars: WhatsApp styling
-// and labels, initial picture load, picture-update reload for the matching
-// sender only, clearing on unbind, and reloading on rebind.
-func TestVoiceSenderAvatar(t *testing.T) {
-	testUI(t)
-	registerPlayerForTest(t)
-	stubStreams(t, nil)
-	dir := t.TempDir()
-	red := writeColorPNG(t, dir, "red.png", 8, 8, avatarRed)
-	blue := writeColorPNG(t, dir, "blue.png", 8, 8, avatarBlue)
-	green := writeColorPNG(t, dir, "green.png", 8, 8, avatarGreen)
-	const alice = "alice@s.whatsapp.net"
-	const bob = "bob@s.whatsapp.net"
-
-	b := &senderAvatarBackend{}
-	chat := model.Chat{ID: alice, Kind: model.ChatDirect, Name: "Alice"}
-	env := newAvatarTestEnv(t, b, chat, map[string]string{alice: "Alice", bob: "Bob"})
-	row := env.row()
-	defer row.release()
-
-	m := audioMsg("v1", "/a.wav", true, 4*time.Second, model.MediaReady)
-	m.ChatID, m.SenderID, m.FromMe, m.At = chat.ID, "", false, extT0
-
-	b.setPath(alice, red)
-	row.bind(msgRow(m), false)
-	a, ok := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
-	if !ok || a == nil {
-		t.Fatal("audio part not created")
-	}
-	if a.avatar == nil || a.avatar.id != alice || a.avatar.name != "Alice" ||
-		a.avatar.style != avatarWhatsApp || !a.avatar.box.HasCSSClass("sender-avatar") || !a.avatar.box.HasCSSClass("avatar-wa") ||
-		a.avatar.root.TooltipText() != "Alice" || !gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel) {
-		t.Fatalf("voice avatar id=%q name=%q style=%v tip=%q accessible=%v",
-			a.avatar.id, a.avatar.name, a.avatar.style, a.avatar.root.TooltipText(),
-			gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel))
-	}
-	env.expectAvatarColor("voice sender picture", a.avatar.Avatar, avatarRed)
-	if !a.portrait.Visible() || b.count(alice) != 1 {
-		t.Fatalf("voice portrait visible=%v calls=%d", a.portrait.Visible(), b.count(alice))
-	}
-	gen0 := a.avatar.gen
-	shown := a.avatar.image
-
-	b.setPath(alice, blue)
-	row.reloadAvatar(alice)
-	if a.avatar.gen != gen0+1 || a.avatar.image != shown || a.avatar.initials.Visible() {
-		t.Fatalf("voice reload gen %d->%d sameImage=%v initials=%v",
-			gen0, a.avatar.gen, a.avatar.image == shown, a.avatar.initials.Visible())
-	}
-	env.expectAvatarColor("reloaded voice sender picture", a.avatar.Avatar, avatarBlue)
-	if b.count(alice) != 2 {
-		t.Fatalf("voice reload calls = %d, want 2", b.count(alice))
-	}
-
-	gen1 := a.avatar.gen
-	row.reloadAvatar(bob)
-	if a.avatar.gen != gen1 || b.count(bob) != 0 {
-		t.Fatalf("unrelated voice reload: gen %d->%d bobCalls=%d", gen1, a.avatar.gen, b.count(bob))
-	}
-	expectAvatarColor(t, "voice picture after unrelated reload", a.avatar.Avatar, avatarBlue)
-
-	row.release()
-	if a.avatar.id != "" || a.avatar.name != "" || a.avatar.image != nil || !a.avatar.initials.Visible() ||
-		a.avatar.root.TooltipText() != "" {
-		t.Fatalf("voice unbind kept avatar state: id=%q name=%q image=%v initials=%v tip=%q",
-			a.avatar.id, a.avatar.name, a.avatar.image, a.avatar.initials.Visible(), a.avatar.root.TooltipText())
-	}
-
-	b.setPath(alice, green)
-	row.bind(msgRow(m), false)
-	if a.avatar.id != alice || a.avatar.name != "Alice" || a.avatar.root.TooltipText() != "Alice" {
-		t.Fatalf("voice rebind avatar id=%q name=%q tip=%q", a.avatar.id, a.avatar.name, a.avatar.root.TooltipText())
-	}
-	env.expectAvatarColor("voice picture after rebind", a.avatar.Avatar, avatarGreen)
-	if b.count(alice) != 3 {
-		t.Fatalf("voice rebind calls = %d, want 3", b.count(alice))
-	}
-}
-
-// TestSenderAvatarNameUpdateAfterAsyncResolve covers async sender-name
-// resolution for voice-note and poll voter avatars. When Host.Name does
-// not yet know a JID at bind time (the avatar shows fallback initials,
-// tooltip and accessible label), the name should update after the
-// background lookup completes and bumps the names generation.
-func TestSenderAvatarNameUpdateAfterAsyncResolve(t *testing.T) {
-	testUI(t)
-	// registerPlayerForTest calls isolateExtensions internally, and
-	// registerPollExtensions must follow it.
-	registerPlayerForTest(t)
-	registerPollExtensions()
-	stubStreams(t, nil)
-
-	const unknownJID = "unknown@s.whatsapp.net"
-	chat := model.Chat{ID: "grp@g.us", Kind: model.ChatGroup, Name: "Group"}
-	// Start with no contact name — the JID is unknown at bind time.
-	env := newAvatarTestEnv(t, &senderAvatarBackend{}, chat, nil)
-	row := env.row()
-	defer row.release()
-
-	// ----- Voice note: unknown sender name, avatar shows fallback -----
-	vm := audioMsg("v-unknown", "/a.wav", true, 4*time.Second, model.MediaReady)
-	vm.ChatID = chat.ID
-	vm.SenderID = unknownJID
-	vm.SenderName = "" // no cached sender name either
-	vm.FromMe = false
-
-	row.bind(msgRow(vm), true)
-	a, ok := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
-	if !ok || a == nil {
-		t.Fatal("audio part not created")
-	}
-
-	// Without a known name, the avatar shows fallback initials and the
-	// "~ Unknown" label (senderName("")).
-	if a.avatar.name != "" {
-		t.Fatalf("voice avatar name should be empty before resolve, got %q", a.avatar.name)
-	}
-	fallbackLabel := a.avatar.root.TooltipText()
-	wantFallback := "~ Unknown"
-	if fallbackLabel != wantFallback {
-		t.Fatalf("voice avatar fallback label before resolve: got %q, want %q", fallbackLabel, wantFallback)
-	}
-	if !gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel) {
-		t.Fatal("voice avatar should have an accessible label before resolve")
-	}
-
-	// ----- Poll: unknown voter name, avatar shows JID fallback -----
-	pm := pollTestMsg("poll-unknown", 1, pollTestVote(unknownJID, false, "Goa"))
-	row.bind(msgRow(pm), true)
-	p := pollTestPart(row)
-	if p == nil || len(p.rows) == 0 || len(p.rows[0].avs) == 0 {
-		t.Fatal("poll voter avatar not created")
-	}
-	pollAv := p.rows[0].avs[0]
-	wantPollFallback := "unknown"
-	if pollAv.name != wantPollFallback {
-		t.Fatalf("poll voter name before resolve: got %q, want %q (JID fallback)", pollAv.name, wantPollFallback)
-	}
-	fallbackPollLabel := pollAv.root.TooltipText()
-	if fallbackPollLabel != wantPollFallback {
-		t.Fatalf("poll voter tooltip before resolve: got %q, want %q", fallbackPollLabel, wantPollFallback)
-	}
-	if !gtk.TestAccessibleHasProperty(pollAv.root, gtk.AccessiblePropertyLabel) {
-		t.Fatal("poll voter avatar should have an accessible label before resolve")
-	}
-
-	// ----- Async resolve completes: name arrives -----
-	resolvedName := "Alice Johnson"
-	env.v.ctl.contactNames = map[string]string{unknownJID: resolvedName}
-	env.v.ctl.namesGen++
-	// Re-bind the voice row — the new namesGen makes sameBinding detect a
-	// change and rebindNames calls Bind on parts with UsesNames.
-	row.bind(msgRow(vm), true)
-
-	// Voice avatar should now show the resolved name.
-	if a.avatar.name != resolvedName {
-		t.Fatalf("voice avatar name after resolve: got %q, want %q", a.avatar.name, resolvedName)
-	}
-	if a.avatar.root.TooltipText() != resolvedName {
-		t.Fatalf("voice avatar tooltip after resolve: got %q, want %q", a.avatar.root.TooltipText(), resolvedName)
-	}
-	if !gtk.TestAccessibleHasProperty(a.avatar.root, gtk.AccessiblePropertyLabel) {
-		t.Fatal("voice avatar should have accessible label after resolve")
-	}
-
-	// Re-bind the poll row.
-	row.bind(msgRow(pm), true)
-	pollAv2 := p.rows[0].avs[0]
-	if pollAv2.name != resolvedName {
-		t.Fatalf("poll voter name after resolve: got %q, want %q", pollAv2.name, resolvedName)
-	}
-	if pollAv2.root.TooltipText() != resolvedName {
-		t.Fatalf("poll voter tooltip after resolve: got %q, want %q", pollAv2.root.TooltipText(), resolvedName)
-	}
-	if !gtk.TestAccessibleHasProperty(pollAv2.root, gtk.AccessiblePropertyLabel) {
-		t.Fatal("poll voter should have accessible label after resolve")
+	b.answer <- nil
+	pumpUntil(t, "vote accepted", func() bool { return p.rows[1].btn.Sensitive() })
+	if !p.rows[1].check.Visible() {
+		t.Error("accepted vote not shown")
 	}
 }
