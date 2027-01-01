@@ -148,16 +148,6 @@ window.main-window.dark {
   color: @badge_text;
 }
 
-/* WhatsApp-style sender and typing avatars: the green circle is painted by
- * Avatar; the initial color follows the theme. */
-.avatar-wa {
-  color: #087843;
-}
-
-.dark .avatar-wa {
-  color: #25d366;
-}
-
 /* ---------- toast (in-app notices) ---------- */
 
 .toast {

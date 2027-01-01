@@ -296,14 +296,6 @@ listview.message-list > row:selected {
   font-weight: 600;
 }
 
-/* MessageItem.tsx SenderAvatar: circular avatar in WhatsApp's green
- * initials palette (see .avatar-wa) or the sender's profile picture. */
-.sender-avatar {
-  border-radius: 9999px;
-  min-width: 28px;
-  min-height: 28px;
-}
-
 .bubble-text {
   caret-color: transparent;
   -gtk-secondary-caret-color: transparent;

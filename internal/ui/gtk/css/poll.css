@@ -88,8 +88,6 @@ button.poll-option:focus-visible, button.poll-view-votes:focus-visible {
 .dark .out .poll-check { color: @sent_bg_dark; }
 
 .poll-voters .poll-voter-avatar {
-  min-width: 16px;
-  min-height: 16px;
   box-shadow: 0 0 0 1px @recv_bg;
 }
 .poll-voters .poll-voter-avatar + .poll-voter-avatar { margin-left: -5px; }

@@ -909,7 +909,7 @@ func (v *ChatView) buildTypingBubble() {
 	v.typingMore.SetVisible(false)
 	v.typingStack.SetChild(v.typingMore)
 	for i := len(v.typingAvatars) - 1; i >= 0; i-- {
-		a := newWhatsAppAvatar(v.c, "", "", size)
+		a := NewAvatar(v.c, "", "", size)
 		a.box.SetHAlign(gtk.AlignStart)
 		a.box.SetMarginStart(i * stride)
 		a.box.SetVisible(false)
@@ -986,7 +986,6 @@ func (v *ChatView) setTypingAvatars(ids []string) {
 			avatar.UpdateName(name)
 		}
 		avatar.box.SetTooltipText(name)
-		setAccessibleLabel(avatar.box, name)
 		avatar.box.SetVisible(true)
 	}
 	extra := len(ids) - len(v.typingAvatars)

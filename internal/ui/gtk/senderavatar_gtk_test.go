@@ -9,6 +9,9 @@ import (
 	"context"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -466,5 +469,77 @@ func TestPollKeepsStateWhileNameArrives(t *testing.T) {
 	pumpUntil(t, "vote accepted", func() bool { return p.rows[1].btn.Sensitive() })
 	if !p.rows[1].check.Visible() {
 		t.Error("accepted vote not shown")
+	}
+}
+
+func hexNRGBA(hex string) color.NRGBA {
+	r, g, b := hexRGB(hex)
+	return color.NRGBA{uint8(r*255 + 0.5), uint8(g*255 + 0.5), uint8(b*255 + 0.5), 255}
+}
+
+// avatarPainted is a's picture as on screen (a must be in a window).
+func avatarPainted(t *testing.T, a *Avatar, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "avatar.png")
+	pumpUntil(t, "a painted avatar", func() bool { return saveWidgetPNG(a.box, a.size, a.size, path) == nil })
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// TestSenderAvatarWithoutPicture: a sender with a name looks as in the chat
+// list; one known by number only, or whose name has nothing to show, gets the
+// silhouette until the name arrives.
+func TestSenderAvatarWithoutPicture(t *testing.T) {
+	testUI(t)
+	dir := t.TempDir()
+	c := mediaContext(&stubBackend{})
+	s, silhouette, list := newSenderAvatar(c), newSenderAvatar(c), NewAvatar(c, refreshAda, "", senderAvatarSize)
+	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
+	box.Append(s.root)
+	box.Append(silhouette.root)
+	box.Append(list.Root)
+	showInWindow(t, box)
+	painted := func(a *Avatar) string { return avatarPainted(t, a, dir) }
+	same := func(what string, a *Avatar) {
+		t.Helper()
+		pumpUntil(t, what, func() bool { return painted(s.Avatar) == painted(a) })
+	}
+	silhouette.set(refreshBen, "")
+	for _, name := range []string{"", "+1 555 010 0001", "15550100001", "(555) 010-0001", " ", "\u200e", "...", "\xff"} {
+		s.set(refreshAda, "Ada")
+		pumpUntil(t, "initials", func() bool { return painted(s.Avatar) != painted(silhouette.Avatar) })
+		s.set(refreshAda, name)
+		same("silhouette for "+strconv.Quote(name), silhouette.Avatar)
+	}
+	for _, name := range []string{"Ada", "ada lovelace", "王小明", "محمد علي", "🙂", "E\u0301lan", "Team 7"} {
+		s.set(refreshAda, name)
+		list.Update(refreshAda, name)
+		pumpUntil(t, "initials of "+name, func() bool { return painted(s.Avatar) != painted(silhouette.Avatar) })
+		same("the look of the chat list for "+name, list)
+	}
+}
+
+// TestOwnAvatarIsSilhouette: our own voice notes and votes never show our
+// initials, whatever name we have, and are labelled "You".
+func TestOwnAvatarIsSilhouette(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	registerPollExtensions()
+	v := refreshView(t, &senderAvatarBackend{})
+	v.ctl.contactNames = map[string]string{refreshAda: "Ada"}
+	m := refreshVoice("v", refreshAda, "/a.wav", time.Second)
+	m.FromMe = true
+	voice := refreshAudioPart(refreshRow(v, m)).avatar
+	if c := contrastRatio(hexNRGBA(silhouetteCircleOwn), hexNRGBA("#1b8755")); voice.silhouette != silhouetteCircleOwn || c < 3 {
+		t.Errorf("own voice note: figure on %s, %.2f:1", voice.silhouette, c)
+	}
+	vote := pollTestPart(refreshRow(v, pollTestMsg("p", 1, pollTestVote(refreshAda, true, "Goa")))).rows[0].avs[0]
+	for where, a := range map[string]*senderAvatar{"voice note": voice, "vote": vote} {
+		if a.id != refreshAda || a.name != "" || a.silhouette == "" || a.root.TooltipText() != "You" {
+			t.Errorf("%s: id %q, name %q, label %q", where, a.id, a.name, a.root.TooltipText())
+		}
 	}
 }

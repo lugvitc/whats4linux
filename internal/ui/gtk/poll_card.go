@@ -343,6 +343,9 @@ func (p *pollPart) renderOption(r *pollOptionRow, text string, checked bool, tal
 		if j < shown {
 			name := pollVoterName(p.h, voters[j])
 			a.setLabel(name)
+			if voters[j].FromMe {
+				name = ""
+			}
 			a.set(voters[j].VoterID, name)
 		} else {
 			a.set("", "")

@@ -3,8 +3,10 @@ package gtkui
 import "github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 // senderAvatar is the avatar of somebody who wrote a message or voted: in the
-// group sender gutter, an announcement's header, a voice note or a poll.
-// Main-thread only; recycled by the list view through set.
+// group sender gutter, an announcement's header, a voice note or a poll. Like
+// WhatsApp Web it shows a silhouette for a sender without a name (only a
+// number, or ourselves). Main-thread only; recycled by the list view through
+// set.
 type senderAvatar struct {
 	*Avatar
 	root *gtk.Box
@@ -13,7 +15,8 @@ type senderAvatar struct {
 func newSenderAvatar(c *Context) *senderAvatar { return newSizedSenderAvatar(c, senderAvatarSize) }
 
 func newSizedSenderAvatar(c *Context, size int) *senderAvatar {
-	a := newWhatsAppAvatar(c, "", "", size)
+	a := NewAvatar(c, "", "", size)
+	a.silhouette = silhouetteCircle
 	a.box.AddCSSClass("sender-avatar")
 	a.box.SetVAlign(gtk.AlignStart)
 	return &senderAvatar{Avatar: a, root: a.box}

@@ -233,20 +233,25 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 
 // showSender shows who sent the bound voice note.
 func (a *audioPart) showSender() {
-	sender := a.msg.SenderID
+	sender, name := a.msg.SenderID, ""
+	a.avatar.silhouette = silhouetteCircle
 	if a.msg.FromMe {
+		a.avatar.silhouette = silhouetteCircleOwn
 		if me := a.h.SelfJID(); me != "" {
 			sender = me
 		}
-	} else if sender == "" && a.chat.Kind != model.ChatGroup {
-		sender = a.chat.ID
-	}
-	name, ok := a.h.Name(sender)
-	if !ok && sender == a.msg.SenderID {
-		name = a.msg.SenderName
+		a.avatar.setLabel(i18n.T("You"))
+	} else {
+		if sender == "" && a.chat.Kind != model.ChatGroup {
+			sender = a.chat.ID
+		}
+		var ok bool
+		if name, ok = a.h.Name(sender); !ok {
+			name = a.msg.SenderName
+		}
+		a.avatar.setLabel(senderName(name))
 	}
 	a.avatar.set(sender, name)
-	a.avatar.setLabel(senderName(name))
 }
 
 func (a *audioPart) pictureChanged(jid string) { a.avatar.pictureChanged(jid) }
