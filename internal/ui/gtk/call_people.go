@@ -35,9 +35,10 @@ type callPeople struct {
 	rows     []*callPersonRow
 	avatars  *Context
 
-	group  *model.CallGroup // shown (nil: none)
-	open   bool
-	opened func() // the list opens: the card makes room for it
+	group    *model.CallGroup // shown (nil: none)
+	speaking []string         // CallPerson.IDs (call_status.go)
+	open     bool
+	opened   func() // the list opens: the card makes room for it
 }
 
 func newCallPeople(h *Host) *callPeople {
@@ -87,7 +88,7 @@ func newCallPeople(h *Host) *callPeople {
 
 // show shows c's people, or nothing in a call between two or one that is over.
 func (p *callPeople) show(c model.Call) {
-	if c.Group == nil || !callInProgress(c) {
+	if c.Group == nil || !callInProgress(c) || callPeopleUnknown(c) {
 		p.hide()
 		return
 	}
@@ -98,20 +99,24 @@ func (p *callPeople) show(c model.Call) {
 	p.root.SetVisible(true)
 	p.fill()
 	var ids []string
-	if callHasVideo(c) && callGroupService(p.h) != nil {
+	us := callSelf(p.h, c)
+	if callHasVideo(c) && callGroupService(p.h) != nil && !callInWindow(p.h, c) {
 		prev := make([]string, len(p.tiles))
 		for i, t := range p.tiles {
 			prev[i] = t.id
 		}
 		ids = callTileIDs(prev, c.Group)
+		if us != nil {
+			ids = callIDsWithSelf(prev, ids)
+		}
 	}
-	p.showTiles(ids)
+	p.showTiles(ids, append(us, c.Group.People...))
 }
 
 func (p *callPeople) hide() {
 	p.group = nil
 	p.setOpen(false)
-	p.showTiles(nil)
+	p.showTiles(nil, nil)
 	p.root.SetVisible(false)
 }
 
@@ -147,52 +152,70 @@ func (p *callPeople) fill() {
 		last := p.rows[len(p.rows)-1]
 		last.release()
 		p.list.Remove(last.root)
+		releaseGoHandlers(last.root)
 		p.rows = p.rows[:len(p.rows)-1]
 	}
 	for len(p.rows) < len(people) {
 		r := newCallPersonRow(p.avatars)
+		r.again = newCallRingButton(p.h)
+		r.root.Append(r.again.btn)
 		p.rows = append(p.rows, r)
 		p.list.Append(r.root)
 	}
 	for i, r := range p.rows {
 		r.bind(people[i])
+		r.again.bind(people[i])
 	}
+	p.markSpeaking(p.speaking)
 }
 
-// showTiles has a tile for each of ids, in this order.
-func (p *callPeople) showTiles(ids []string) {
+// showTiles has a tile for each of ids, who are among people, in this order.
+func (p *callPeople) showTiles(ids []string, people []model.CallPerson) {
 	keep := p.tiles[:0:0]
 	for _, t := range p.tiles {
 		if slices.Contains(ids, t.id) {
 			keep = append(keep, t)
 		} else {
 			p.tileBox.Remove(t.root)
+			t.pic.SetPaintable(nil)
+			releaseGoHandlers(t.root)
 		}
 	}
 	p.tiles = keep
 	for i, id := range ids {
-		person := p.group.People[slices.IndexFunc(p.group.People, func(c model.CallPerson) bool { return c.ID == id })]
+		person := people[slices.IndexFunc(people, func(c model.CallPerson) bool { return c.ID == id })]
 		if i == len(p.tiles) { // those that stay come first (callTileIDs)
-			t := newCallTile(p.h, id)
+			t := newCallTile(p.h, id, callTileAvatar)
 			p.tiles = append(p.tiles, t)
 			p.tileBox.Append(t.root)
 		}
 		p.tiles[i].bind(person)
 	}
+	p.markSpeaking(p.speaking)
 	p.tileBox.SetVisible(len(ids) > 0)
 }
 
 // poll shows the newest pictures.
-func (p *callPeople) poll(gs model.CallGroupService) {
+func (p *callPeople) poll() {
 	for _, t := range p.tiles {
-		f, seq := gs.CallPersonVideo(t.id)
+		f, seq := callPicture(p.h, t.id)
+		if seq == 0 && t.id == callSelfID {
+			t.clear()
+		}
 		if seq == 0 || seq == t.seq || !callFrameValid(f) || t.broken {
 			continue
 		}
 		t.seq = seq
-		showTileFrame(t.root, t.pic, f)
+		showTileFrame(t.root, t.pic, f, t.id == callSelfID)
 		t.pic.SetVisible(true)
 	}
+}
+
+// clear takes the picture down: the last one must not stand there like a live
+// one.
+func (t *callTile) clear() {
+	t.pic.SetVisible(false)
+	t.pic.SetPaintable(nil)
 }
 
 // callTile is the picture of one person, their avatar until there is one, and
@@ -203,15 +226,17 @@ type callTile struct {
 	pic    *gtk.Picture
 	avatar *Avatar
 	name   *gtk.Label
+	voice  *callVoice
 	seq    uint64
 	broken bool // their pictures cannot be shown
+	hand   *gtk.Label
 }
 
-func newCallTile(h *Host, id string) *callTile {
+func newCallTile(h *Host, id string, avatar int) *callTile {
 	t := &callTile{id: id, root: gtk.NewOverlay(), pic: gtk.NewPicture(), name: gtk.NewLabel("")}
 	t.root.AddCSSClass("call-tile")
 	t.root.SetOverflow(gtk.OverflowHidden) // round corners
-	t.avatar = NewAvatar(h.Context(), "", "", callTileAvatar)
+	t.avatar = NewAvatar(h.Context(), "", "", avatar)
 	face := gtk.BaseWidget(t.avatar.Root)
 	face.SetHAlign(gtk.AlignCenter)
 	face.SetVAlign(gtk.AlignCenter)
@@ -219,11 +244,16 @@ func newCallTile(h *Host, id string) *callTile {
 	t.pic.SetContentFit(gtk.ContentFitCover)
 	t.pic.SetVisible(false)
 	t.root.AddOverlay(t.pic)
+	t.hand = newCallTileHand(t.root)
 	t.name.AddCSSClass("call-tile-name")
 	t.name.SetEllipsize(pango.EllipsizeEnd)
 	t.name.SetHAlign(gtk.AlignStart)
 	t.name.SetVAlign(gtk.AlignEnd)
 	t.root.AddOverlay(t.name)
+	t.voice = newTileVoice(t.root)
+	if id == callSelfID {
+		limitCallTile(t.root)
+	}
 	return t
 }
 
@@ -232,16 +262,22 @@ func (t *callTile) bind(p model.CallPerson) {
 	if name != t.name.Text() || t.broken != p.VideoError {
 		t.avatar.Update(p.JID, name)
 		t.name.SetText(name)
-		setAccessibleLabel(t.pic, i18n.Tf("Video of %s", name))
+		t.name.SetEllipsize(callNameCut(p))
+		label := i18n.T("Your video")
+		if p.ID != callSelfID {
+			label = i18n.Tf("Video of %s", name)
+		}
+		setAccessibleLabel(t.pic, label)
 	}
+	t.voice.bind(p)
 	t.broken = p.VideoError
 	tip := ""
 	if t.broken {
-		t.pic.SetVisible(false) // the last picture must not stand there like a live one
-		t.pic.SetPaintable(nil)
+		t.clear()
 		tip = callPersonState(p)
 	}
 	t.root.SetTooltipText(tip)
+	t.hand.SetVisible(p.HandRaised)
 }
 
 // callPersonRow is one person in the open list.
@@ -249,8 +285,11 @@ type callPersonRow struct {
 	root        *gtk.Box
 	avatar      *Avatar
 	name, state *gtk.Label
+	voice       *callVoice
 	jid         string
 	jobs        *avatarJobs
+	hand        *gtk.Label
+	again       *callRingButton
 }
 
 func newCallPersonRow(avatars *Context) *callPersonRow {
@@ -263,9 +302,13 @@ func newCallPersonRow(avatars *Context) *callPersonRow {
 	r.name.SetHExpand(true)
 	r.name.SetEllipsize(pango.EllipsizeEnd)
 	r.root.Append(r.name)
+	r.voice = newCallVoice(r.avatar.Root)
+	r.root.Append(r.voice.icon)
 	r.state = gtk.NewLabel("")
 	r.state.AddCSSClass("call-person-state")
 	r.root.Append(r.state)
+	r.hand = newCallHand()
+	r.root.InsertChildAfter(r.hand, r.name)
 	return r
 }
 
@@ -277,9 +320,12 @@ func (r *callPersonRow) bind(p model.CallPerson) {
 		r.jobs.add(p.JID)
 		r.avatar.Update(p.JID, name)
 		r.name.SetText(name)
+		r.name.SetEllipsize(callNameCut(p))
 	}
+	r.voice.bind(p)
 	r.state.SetText(callPersonState(p))
 	setClass(&r.root.Widget, "away", p.State != model.CallPersonJoined)
+	r.hand.SetVisible(p.HandRaised)
 }
 
 func (r *callPersonRow) release() {

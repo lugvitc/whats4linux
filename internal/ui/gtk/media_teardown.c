@@ -66,6 +66,11 @@ static gpointer (*w4l_gst_play_get_message_bus)(gpointer play);
 static gpointer (*w4l_gst_play_get_pipeline)(gpointer play);
 static void (*w4l_gst_play_set_rate)(gpointer play, double rate);
 static double (*w4l_gst_play_get_rate)(gpointer play);
+static void (*w4l_gst_play_set_mute)(gpointer play, gboolean mute);
+static gboolean (*w4l_gst_play_get_mute)(gpointer play);
+static void (*w4l_gst_play_set_volume)(gpointer play, double volume);
+static double (*w4l_gst_play_get_volume)(gpointer play);
+static gpointer (*w4l_gst_element_factory_make)(const char *factory, const char *name);
 static void (*w4l_gst_bus_set_flushing)(gpointer bus, gboolean flushing);
 static gboolean (*w4l_gst_bus_have_pending)(gpointer bus);
 static GSource *(*w4l_gst_bus_create_watch)(gpointer bus);
@@ -98,6 +103,11 @@ static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
 	gpointer get_pipeline = w4l_symbol(play_lib, "gst_play_get_pipeline");
 	gpointer set_rate = w4l_symbol(play_lib, "gst_play_set_rate");
 	gpointer get_rate = w4l_symbol(play_lib, "gst_play_get_rate");
+	gpointer set_mute = w4l_symbol(play_lib, "gst_play_set_mute");
+	gpointer get_mute = w4l_symbol(play_lib, "gst_play_get_mute");
+	gpointer set_volume = w4l_symbol(play_lib, "gst_play_set_volume");
+	gpointer get_volume = w4l_symbol(play_lib, "gst_play_get_volume");
+	gpointer make = w4l_symbol(gst_lib, "gst_element_factory_make");
 	gpointer set_flushing = w4l_symbol(gst_lib, "gst_bus_set_flushing");
 	gpointer have_pending = w4l_symbol(gst_lib, "gst_bus_have_pending");
 	gpointer create_watch = w4l_symbol(gst_lib, "gst_bus_create_watch");
@@ -107,6 +117,11 @@ static gboolean w4l_gst_resolve_with(void *play_lib, void *gst_lib) {
 	w4l_gst_play_get_pipeline = get_pipeline;
 	w4l_gst_play_set_rate = set_rate;
 	w4l_gst_play_get_rate = get_rate;
+	w4l_gst_play_set_mute = set_mute;
+	w4l_gst_play_get_mute = get_mute;
+	w4l_gst_play_set_volume = set_volume;
+	w4l_gst_play_get_volume = get_volume;
+	w4l_gst_element_factory_make = make;
 	w4l_gst_bus_set_flushing = set_flushing;
 	w4l_gst_bus_have_pending = have_pending;
 	w4l_gst_bus_create_watch = create_watch;
@@ -270,6 +285,55 @@ int w4l_media_file_set_rate(uintptr_t mf_ptr, double rate) {
 double w4l_media_file_get_rate(uintptr_t mf_ptr) {
 	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
 	return play && w4l_gst_play_get_rate ? w4l_gst_play_get_rate(play) : 0;
+}
+
+/* Sends the sound of a just opened mf nowhere, in step with its clock (a
+ * file with nothing but sound still plays), so that the sound server never
+ * sees it. 0: its GstPlay or GStreamer's fakesink cannot be reached. */
+int w4l_media_file_silence(uintptr_t mf_ptr) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	if (!play || !w4l_gst_element_factory_make) return 0;
+	gpointer pipeline = w4l_gst_play_get_pipeline(play);
+	gpointer sink = pipeline ? w4l_gst_element_factory_make("fakesink", NULL) : NULL;
+	if (sink != NULL) {
+		g_object_set(sink, "sync", TRUE, NULL);
+		g_object_set(pipeline, "audio-sink", sink, NULL); /* takes the floating reference */
+	}
+	if (pipeline != NULL) g_object_unref(pipeline);
+	return sink != NULL;
+}
+
+/* Whether mf's sound can reach the sound server (tests). */
+int w4l_media_file_sound(uintptr_t mf_ptr) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	gpointer pipeline = play ? w4l_gst_play_get_pipeline(play) : NULL;
+	gpointer sink = NULL;
+	if (pipeline == NULL) return 0;
+	g_object_get(pipeline, "audio-sink", &sink, NULL);
+	g_object_unref(pipeline);
+	if (sink == NULL) return 1; /* the default one */
+	int sound = g_strcmp0(G_OBJECT_TYPE_NAME(sink), "GstFakeSink") != 0;
+	g_object_unref(sink);
+	return sound;
+}
+
+/* How the sound server plays mf, whatever GTK's own state. */
+int w4l_media_file_server_muted(uintptr_t mf_ptr) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	return play && w4l_gst_play_get_mute && w4l_gst_play_get_mute(play);
+}
+
+double w4l_media_file_server_volume(uintptr_t mf_ptr) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	return play && w4l_gst_play_get_volume ? w4l_gst_play_get_volume(play) : 0;
+}
+
+/* Unmutes mf in the sound server; volume 0: that stays as it is. */
+void w4l_media_file_server_repair(uintptr_t mf_ptr, double volume) {
+	gpointer play = w4l_media_file_play(GTK_MEDIA_FILE((gpointer)mf_ptr));
+	if (!play || !w4l_gst_play_set_mute || !w4l_gst_play_set_volume) return;
+	if (volume > 0) w4l_gst_play_set_volume(play, volume);
+	w4l_gst_play_set_mute(play, FALSE);
 }
 
 /* Closes mf; 1 when its GstPlay was guarded. Main thread only. */

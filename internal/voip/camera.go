@@ -72,14 +72,15 @@ func cameraFFmpegArgs(input []string, encoder string) []string {
 	return append(args, "-flush_packets", "1", "-f", "h264", "pipe:1")
 }
 
-// openCamera starts ffmpeg capturing the local camera. The capture ends, and
-// the camera is free, once ctx ends or Close returns.
-func openCamera(ctx context.Context) (cameraCapture, error) {
+// openCamera starts ffmpeg capturing the local camera with id ("": the first
+// one). The capture ends, and the camera is free, once ctx ends or Close
+// returns.
+func openCamera(ctx context.Context, id string) (cameraCapture, error) {
 	encoder, err := misc.H264Encoder(ctx)
 	if err != nil {
 		return nil, err
 	}
-	input, err := cameraInput(ctx)
+	input, err := cameraInput(ctx, id)
 	if err != nil {
 		return nil, err
 	}

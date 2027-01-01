@@ -19,6 +19,8 @@ type trayBackend struct {
 	env     []string
 }
 
+func (b *trayBackend) SetWindowVisible(bool) {}
+
 func (b *trayBackend) SetWindowHandler(func(model.WindowCommand)) {}
 func (b *trayBackend) StartTray(env []string) error {
 	b.env = env
@@ -89,6 +91,56 @@ func TestTrayHelperEnvironment(t *testing.T) {
 	if !slices.Contains(b.env, "W4L_USER_VAR=kept") {
 		t.Fatalf("user variable dropped: %v", b.env)
 	}
+}
+
+// trayWindowBackend records the window states reported for the tray menu.
+type trayWindowBackend struct {
+	*extBackend
+	visible chan bool
+}
+
+func (b *trayWindowBackend) SetWindowHandler(func(model.WindowCommand)) {}
+func (b *trayWindowBackend) StartTray([]string) error                   { return nil }
+func (b *trayWindowBackend) SetWindowVisible(v bool)                    { b.visible <- v }
+
+// The tray menu offers Open or Hide by the window's real state, so every way
+// of showing and hiding the window is reported, once per change.
+func TestWindowVisibilityReported(t *testing.T) {
+	isolateExtensions(t)
+	b := &trayWindowBackend{newExtBackend(), make(chan bool, 16)}
+	expect := func(what string, want bool) {
+		select {
+		case got := <-b.visible:
+			if got != want {
+				failf("%s: reported visible = %v", what, got)
+			}
+		case <-time.After(5 * time.Second):
+			failf("%s: not reported", what)
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"visibility", func(u *ui) bool {
+			expect("window opened", true)
+			u.trayRunning, u.closeToTray = true, true
+			if !u.closeRequested() {
+				failf("close-to-tray did not hide")
+			}
+			expect("closed to the tray", false)
+			u.windowCommand(model.WindowHide) // already hidden: no report
+			u.windowCommand(model.WindowShow)
+			expect("opened from the tray", true)
+			u.windowCommand(model.WindowHide)
+			expect("hidden from the tray", false)
+			u.window.Present() // a second start or a clicked notification
+			expect("presented", true)
+			if n := len(b.visible); n != 0 {
+				failf("%d extra reports", n)
+			}
+			u.closeToTray = false
+			return true
+		}},
+	)...)
 }
 
 func TestHelperEnv(t *testing.T) {

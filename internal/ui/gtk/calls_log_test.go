@@ -72,3 +72,26 @@ func TestCallsDialJID(t *testing.T) {
 		}
 	}
 }
+
+// A call that the user took or declined on the phone is an ordinary one. Older
+// versions wrote it down as missed.
+func TestCallsTakenElsewhere(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct{ state, reason, want string }{
+		{"ended", "accepted_elsewhere", "Incoming"},
+		{"ended", "rejected_elsewhere", "Incoming"},
+		{"ended", "elsewhere", "Incoming"},
+		{"missed", "accepted_elsewhere", "Incoming"},
+		{"missed", "rejected_elsewhere", "Incoming"},
+		{"missed", "", "Missed"},
+		{"missed", "timeout", "Missed"},
+		{"ended", "rejected", "Incoming"}, // here
+		{"missed", "rejected", "Incoming"},
+	} {
+		got := recentCalls([]model.CallRecord{{ID: "1", PeerJID: "12345@s.whatsapp.net", Direction: model.CallIncoming,
+			State: tc.state, Reason: tc.reason, StartedAt: now, EndedAt: now.Add(time.Minute)}})
+		if len(got) != 1 || got[0].status != tc.want {
+			t.Errorf("%s, %s: %+v", tc.state, tc.reason, got)
+		}
+	}
+}

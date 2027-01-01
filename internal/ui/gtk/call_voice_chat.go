@@ -21,8 +21,8 @@ const callVoiceChatMax = time.Hour
 // iconVoiceChat is a sound wave (Material graphic_eq).
 var iconVoiceChat = iconDef{24, "M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z"}
 
-// startVoiceChat starts the voice chat of the group chat, with the rules of
-// placeCall. Main thread.
+// startVoiceChat starts the voice chat of the group chat, or joins the one that
+// runs there, with the rules of placeCall. Main thread.
 func startVoiceChat(h *Host, chat model.Chat) {
 	gs := callGroupService(h)
 	if gs == nil || !callGroupChat(chat) {
@@ -30,6 +30,10 @@ func startVoiceChat(h *Host, chat model.Chat) {
 		return
 	}
 	ctl := callCtlOf(h)
+	if n, runs := ctl.voice.open[chat.ID]; runs {
+		ctl.joinVoiceChat(n.CallID)
+		return
+	}
 	if ctl.placing || callInProgress(ctl.call) {
 		h.Toast(i18n.T("A call is already in progress"))
 		return
@@ -76,10 +80,16 @@ func callEndReason(reason string) string {
 		return i18n.T("This group is too large to start a voice chat from here. Start it on your phone, or call some members with the camera button.")
 	case model.CallEndRefused:
 		return i18n.T("WhatsApp refused the call")
+	case model.CallEndJoinRefused:
+		return voiceJoinRefused()
 	case model.CallEndNoReply:
 		return i18n.T("WhatsApp didn't answer. Check your connection and try again.")
+	case model.CallEndNotLetIn:
+		return i18n.T("You weren't let into the call")
 	case model.CallEndNoSpeaker:
 		return i18n.T("Couldn't open a speaker for the call")
+	case model.CallEndNoConnection:
+		return i18n.T("Couldn't connect the call")
 	}
 	return ""
 }

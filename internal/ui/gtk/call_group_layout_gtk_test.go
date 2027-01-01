@@ -9,6 +9,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,6 +37,7 @@ type groupSheetState struct {
 	name  string
 	call  model.Call
 	cams  [][2]int // per person; {0, 0}: on without a picture, {-1, 0}: off
+	noOwn bool     // ours is off
 	cam   callCamera
 	list  bool // the people list is open
 	voice bool
@@ -87,7 +89,7 @@ func groupSheetShow(u *ui, b groupSheetBackend, st groupSheetState, id string) {
 	*b.seq += 100
 	g := *st.call.Group
 	g.People = append([]model.CallPerson(nil), g.People...)
-	st.call.CameraOn = st.call.State == model.CallStateActive && st.call.Video
+	st.call.CameraOn = st.call.State == model.CallStateActive && st.call.Video && !st.noOwn
 	for i, c := range st.cams {
 		on := c[0] >= 0
 		g.People[i].Video = on
@@ -124,7 +126,11 @@ func TestGroupCallCardFits(t *testing.T) {
 					w := minOf(u.sidebar.Root, gtk.OrientationHorizontal, -1)
 					h := minOf(u.sidebar.Root, gtk.OrientationVertical, w)
 					if limit := map[int]int{100: 300, 80: 300, 150: 393}[pc]; w > limit || pc <= 100 && h > 498 {
-						t.Errorf("%s: minimum %dx%d:\n  %s", name, w, h, strings.Join(minChain(o.root, gtk.OrientationVertical), "\n  "))
+						way := gtk.OrientationVertical
+						if w > limit {
+							way = gtk.OrientationHorizontal
+						}
+						t.Errorf("%s: minimum %dx%d:\n  %s", name, w, h, strings.Join(minChain(o.root, way), "\n  "))
 					}
 					if pc > 100 {
 						return // needs a higher window, as every call card does
@@ -150,24 +156,37 @@ func TestGroupCallCardFits(t *testing.T) {
 	runUISteps(t, b, Options{}, append(all, sbStepScale(100)...)...)
 }
 
-// One picture keeps its shape; more are equal tiles in two columns that
-// together are no higher than one picture may be.
+// One picture keeps its shape; more are equal tiles in two columns, or three from
+// five on, that together are no higher than one picture may be. Ours is the last.
 func TestGroupCallTiles(t *testing.T) {
 	b := newGroupSheetBackend(t)
 	all := steps(patient(stepLoaded, 3))
 	for _, pc := range []int{100, 150} {
 		all = append(all, sbStepScale(pc)...)
-		for i, st := range groupSheetStates() {
+		for i, st := range slices.Concat(groupSheetStates(), groupSheetStates()) {
 			if len(st.cams) == 0 {
 				continue
 			}
-			name := fmt.Sprintf("%s at %d%%", st.name, pc)
+			st.noOwn = i < len(groupSheetStates())
+			want := 1
+			if st.noOwn {
+				want = 0
+			}
+			for _, c := range st.cams {
+				if c[0] >= 0 {
+					want++
+				}
+			}
+			name := fmt.Sprintf("%s at %d%%, ours off: %v", st.name, pc, st.noOwn)
 			all = append(all, camDo(name, func(u *ui) { groupSheetShow(u, b, st, fmt.Sprintf("t-%d-%d", pc, i)) }), sbStepPainted(4),
 				camDo("measure "+name, func(u *ui) {
 					p := callTestOverlay(u).people
 					room, limit := p.tileBox.Width(), scaleSize(callVideoMaxHeight, pc)
 					if p.tileBox.Height() > limit {
 						failf("%s: %d high, limit %d", name, p.tileBox.Height(), limit)
+					}
+					if len(p.tiles) != want {
+						failf("%s: %d tiles, want %d", name, len(p.tiles), want)
 					}
 					var rects []sbRect
 					for _, tl := range p.tiles {
@@ -196,6 +215,9 @@ func TestGroupCallTiles(t *testing.T) {
 					}
 					if len(rects) == 3 && (rects[2].x < rects[0].x+4 || rects[2].right() > rects[1].right()-4) {
 						failf("%s: the odd tile %+v is not in the middle", name, rects[2])
+					}
+					if n := len(rects); n == 5 && (rects[2].y != rects[0].y || rects[3].y == rects[0].y || rects[3].x < rects[0].x+4 || rects[4].right() > rects[2].right()-4) {
+						failf("%s: not three and two: %+v", name, rects)
 					}
 				}))
 		}

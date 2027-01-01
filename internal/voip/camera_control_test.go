@@ -57,7 +57,7 @@ func cameraTestCall(t *testing.T, s *voipTestSeams, direction string, video bool
 func cameraTestConnected(t *testing.T, s *voipTestSeams, video bool) (*Manager, *meowcaller.Call) {
 	t.Helper()
 	m, call := cameraTestCall(t, s, "incoming", video)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(call)
@@ -69,10 +69,17 @@ func cameraTestConnected(t *testing.T, s *voipTestSeams, video bool) (*Manager, 
 	return m, call
 }
 
+// voipTestTheirVideo makes it a video call in which only the other side is seen.
+func voipTestTheirVideo(m *Manager) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.video, m.videoActive, m.peerCamera = true, true, true
+}
+
 // setCamera runs SetCamera in the background.
 func setCamera(m *Manager, on bool) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- m.SetCamera(on) }()
+	go func() { done <- m.SetCamera("", on) }()
 	return done
 }
 
@@ -199,14 +206,14 @@ func TestVideoCallOpensCameraOnceConnected(t *testing.T) {
 				if n, _ := s.opens(); n != 0 {
 					t.Fatal("camera open while ringing")
 				}
-				if err := m.Answer(); err != nil {
+				if err := m.Answer(""); err != nil {
 					t.Fatal(err)
 				}
 			} else { // as place does
 				m.startCallCamera(call)
 				m.startAudio(call, true)
 			}
-			time.Sleep(time.Minute)
+			time.Sleep(30 * time.Second) // less than connectMax
 			synctest.Wait()
 			if n, _ := s.opens(); n != 0 {
 				t.Fatal("camera open before the call connected")
@@ -284,18 +291,18 @@ func TestCameraOffBeforeConnected(t *testing.T) {
 			}
 			m, call := cameraTestCall(t, s, direction, true)
 			off := func() {
-				if err := m.SetCamera(false); err != nil {
+				if err := m.SetCamera("", false); err != nil {
 					t.Fatal(err)
 				}
 			}
 			switch when {
 			case "ringing":
 				off()
-				if err := m.Answer(); err != nil {
+				if err := m.Answer(""); err != nil {
 					t.Fatal(err)
 				}
 			case "answered":
-				if err := m.Answer(); err != nil {
+				if err := m.Answer(""); err != nil {
 					t.Fatal(err)
 				}
 				off()
@@ -316,7 +323,7 @@ func TestCameraOffBeforeConnected(t *testing.T) {
 			}
 			wantCamera(t, m, false, false)
 			// The offer promised video: the peer learns that none comes.
-			if told := s.told(); !slices.Equal(told, []string{"disable"}) {
+			if told := s.told(); !slices.Equal(told, []string{"stop"}) {
 				t.Fatalf("%s: told %v", when, told)
 			}
 			// Turning it on later works.
@@ -337,6 +344,7 @@ func TestCameraInVoiceCallAsksFirst(t *testing.T) {
 		"accept": {Raw: signaling.VideoStateUpgradeAccept},
 		"video":  {Raw: signaling.VideoStateEnabled, Active: true},
 	} {
+		want := []string{"start", "enable"}
 		synctest.Test(t, func(t *testing.T) {
 			s := voipTestInstall(t)
 			m, call := cameraTestConnected(t, s, false)
@@ -359,21 +367,21 @@ func TestCameraInVoiceCallAsksFirst(t *testing.T) {
 			if i := m.Info(); !i.Video || i.VideoActive != answer.Active || !i.CameraOn {
 				t.Fatalf("%s: %+v", name, i)
 			}
-			if told := s.told(); !slices.Equal(told, []string{"start"}) { // the library announces it
+			if told := s.told(); !slices.Equal(told, want) {
 				t.Fatalf("%s: told %v", name, told)
 			}
 			if v := h.videoStates(); !slices.Equal(v, []bool{true}) {
 				t.Fatalf("%s: history %v", name, v)
 			}
 			// Off keeps it a video call, with their video.
-			if err := m.SetCamera(false); err != nil {
+			if err := m.SetCamera("", false); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
 			if i := m.Info(); !i.Video || i.CameraOn || i.CameraError {
 				t.Fatalf("%s: after off %+v", name, i)
 			}
-			if told := s.told(); !slices.Equal(told, []string{"start", "disable"}) {
+			if told := s.told(); !slices.Equal(told, append(want, "stop")) {
 				t.Fatalf("%s: told %v", name, told)
 			}
 			m.endCall(call)
@@ -445,7 +453,7 @@ func TestAskForVideoFails(t *testing.T) {
 		m, call := cameraTestConnected(t, s, false)
 		lost := errors.New("not connected")
 		s.wireErr["start"] = lost
-		if err := m.SetCamera(true); !errors.Is(err, lost) || errors.Is(err, ErrVideoDeclined) {
+		if err := m.SetCamera("", true); !errors.Is(err, lost) || errors.Is(err, ErrVideoDeclined) {
 			t.Fatalf("on: %v", err)
 		}
 		wantCamera(t, m, false, false)
@@ -480,6 +488,40 @@ func TestBothSidesAskForVideo(t *testing.T) {
 	})
 }
 
+// The peer turns the camera on, off before we said yes, and on again: they ask
+// again, although the call is a video call for us by now. Whoever asks gets an
+// answer, also if we think that their camera is on.
+func TestPeerAsksForVideoAgain(t *testing.T) {
+	prev := acceptVideoFn
+	t.Cleanup(func() { acceptVideoFn = prev })
+	synctest.Test(t, func(t *testing.T) {
+		s := voipTestInstall(t)
+		var accepted atomic.Int32
+		acceptVideoFn = func(*meowcaller.Call) error { accepted.Add(1); return nil }
+		m, call := cameraTestConnected(t, s, false)
+		ask := meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true}
+		for n := int32(1); n <= 3; n++ {
+			m.onVideoState(call, ask)
+			synctest.Wait()
+			if got := accepted.Load(); got != n {
+				t.Fatalf("accepted %d of %d", got, n)
+			}
+			m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateStopped})
+		}
+		m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
+		m.onVideoState(call, ask)
+		synctest.Wait()
+		if got := accepted.Load(); got != 4 {
+			t.Fatalf("accepted %d times", got)
+		}
+		if i := m.Info(); !i.Video || i.VideoActive || i.CameraOn {
+			t.Fatalf("%+v", i)
+		}
+		m.endCall(call)
+		synctest.Wait()
+	})
+}
+
 // While the peer's request is being accepted, ours waits for the result.
 func TestCameraOnWhileAcceptingUpgrade(t *testing.T) {
 	for _, fails := range []bool{false, true} {
@@ -506,7 +548,7 @@ func TestCameraOnWhileAcceptingUpgrade(t *testing.T) {
 			synctest.Wait()
 			want := []string{"enable"}
 			if fails {
-				want = []string{"start"}
+				want = []string{"start", "enable"}
 				m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeAccept})
 				synctest.Wait()
 			}
@@ -531,13 +573,13 @@ func TestCameraFailures(t *testing.T) {
 		want    error
 		told    []string
 	}{
-		"cannot open":                   {func(s *voipTestSeams) { s.cameraErr = boom }, nil, boom, []string{"disable"}},
-		"dies before the first picture": {nil, func(t *testing.T, s *voipTestSeams) { s.camera(t, 0).fail(boom) }, boom, []string{"disable"}},
-		"ends before the first picture": {nil, func(t *testing.T, s *voipTestSeams) { s.camera(t, 0).fail(nil) }, errCameraEnded, []string{"disable"}},
-		"no picture":                    {nil, func(*testing.T, *voipTestSeams) { time.Sleep(cameraStartTimeout) }, errNoPicture, []string{"disable"}},
+		"cannot open":                   {func(s *voipTestSeams) { s.cameraErr = boom }, nil, boom, []string{"stop"}},
+		"dies before the first picture": {nil, func(t *testing.T, s *voipTestSeams) { s.camera(t, 0).fail(boom) }, boom, []string{"stop"}},
+		"ends before the first picture": {nil, func(t *testing.T, s *voipTestSeams) { s.camera(t, 0).fail(nil) }, errCameraEnded, []string{"stop"}},
+		"no picture":                    {nil, func(*testing.T, *voipTestSeams) { time.Sleep(cameraStartTimeout) }, errNoPicture, []string{"stop"}},
 		"hangs while opening": {func(s *voipTestSeams) {
 			s.openCamera = func(ctx context.Context) (cameraCapture, error) { <-ctx.Done(); return nil, context.Cause(ctx) }
-		}, func(*testing.T, *voipTestSeams) { time.Sleep(cameraStartTimeout) }, errNoPicture, []string{"disable"}},
+		}, func(*testing.T, *voipTestSeams) { time.Sleep(cameraStartTimeout) }, errNoPicture, []string{"stop"}},
 		"cannot be announced": {func(s *voipTestSeams) { s.sending = false; s.wireErr["enable"] = boom },
 			func(t *testing.T, s *voipTestSeams) { s.camera(t, 0).push("a") }, boom, []string{"enable"}},
 	} {
@@ -547,7 +589,7 @@ func TestCameraFailures(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(s)
 			}
-			if err := m.Answer(); err != nil {
+			if err := m.Answer(""); err != nil {
 				t.Fatal(err)
 			}
 			m.mediaFlows(call)
@@ -587,7 +629,7 @@ func TestCameraFailures(t *testing.T) {
 				t.Fatalf("%s: died, but device open %d, sending %v", name, now, callSendingFn(call))
 			}
 			// Turning the dead camera off acknowledges the error.
-			if err := m.SetCamera(false); err != nil {
+			if err := m.SetCamera("", false); err != nil {
 				t.Fatal(err)
 			}
 			wantCamera(t, m, false, false)
@@ -613,20 +655,20 @@ func TestCameraOffWinsAtEveryStage(t *testing.T) {
 		"opening": func(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call, <-chan error) {
 			s.openCamera = func(ctx context.Context) (cameraCapture, error) { <-ctx.Done(); return nil, ctx.Err() }
 			m, call := cameraTestCall(t, s, "incoming", true)
-			_ = m.Answer()
+			_ = m.Answer("")
 			m.mediaFlows(call)
 			return m, call, setCamera(m, true)
 		},
 		"opened too late": func(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call, <-chan error) {
 			s.openCamera = func(ctx context.Context) (cameraCapture, error) { <-ctx.Done(); return s.newCamera(), nil }
 			m, call := cameraTestCall(t, s, "incoming", true)
-			_ = m.Answer()
+			_ = m.Answer("")
 			m.mediaFlows(call)
 			return m, call, setCamera(m, true)
 		},
 		"waiting for a picture": func(t *testing.T, s *voipTestSeams) (*Manager, *meowcaller.Call, <-chan error) {
 			m, call := cameraTestCall(t, s, "incoming", true)
-			_ = m.Answer()
+			_ = m.Answer("")
 			m.mediaFlows(call)
 			return m, call, setCamera(m, true)
 		},
@@ -645,7 +687,7 @@ func TestCameraOffWinsAtEveryStage(t *testing.T) {
 				began := time.Now()
 				want := ErrCameraOff
 				if how == "off" {
-					if err := m.SetCamera(false); err != nil {
+					if err := m.SetCamera("", false); err != nil {
 						t.Fatal(err)
 					}
 				} else {
@@ -719,9 +761,7 @@ func TestCameraOnUntilReleased(t *testing.T) {
 func TestCameraOffWhileAnnouncing(t *testing.T) {
 	s := voipTestInstall(t)
 	m, call := cameraTestConnected(t, s, false)
-	m.mu.Lock()
-	m.video = true
-	m.mu.Unlock()
+	voipTestTheirVideo(m)
 	entered, release := make(chan struct{}), make(chan struct{})
 	s.onWire = func(kind string) {
 		if kind == "enable" {
@@ -739,7 +779,7 @@ func TestCameraOffWhileAnnouncing(t *testing.T) {
 		t.Fatal("device open")
 	}
 	close(release)
-	voipTestWait(t, "peer told", func() bool { return slices.Equal(s.told(), []string{"enable", "disable"}) })
+	voipTestWait(t, "peer told", func() bool { return slices.Equal(s.told(), []string{"enable", "stop"}) })
 	m.endCall(call)
 }
 
@@ -747,9 +787,7 @@ func TestSetCameraIsIdempotent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := voipTestInstall(t)
 		m, call := cameraTestConnected(t, s, false)
-		m.mu.Lock()
-		m.video = true
-		m.mu.Unlock()
+		voipTestTheirVideo(m)
 		a, b := setCamera(m, true), setCamera(m, true)
 		synctest.Wait()
 		s.camera(t, 0).push("a")
@@ -762,7 +800,7 @@ func TestSetCameraIsIdempotent(t *testing.T) {
 		if n, now := s.opens(); n != 1 || now != 0 {
 			t.Fatalf("%d cameras, %d open", n, now)
 		}
-		if told := s.told(); !slices.Equal(told, []string{"enable", "disable"}) {
+		if told := s.told(); !slices.Equal(told, []string{"enable", "stop"}) {
 			t.Fatalf("told %v", told)
 		}
 		m.endCall(call)
@@ -773,11 +811,11 @@ func TestSetCameraIsIdempotent(t *testing.T) {
 func TestSetCameraWithoutCall(t *testing.T) {
 	s := voipTestInstall(t)
 	var none *Manager
-	if none.SetCamera(true) == nil {
+	if none.SetCamera("", true) == nil {
 		t.Fatal("nil manager")
 	}
 	for _, on := range []bool{true, false} {
-		if err := (&Manager{}).SetCamera(on); !errors.Is(err, ErrNoActiveCall) {
+		if err := (&Manager{}).SetCamera("", on); !errors.Is(err, ErrNoActiveCall) {
 			t.Fatalf("no call, %v: %v", on, err)
 		}
 	}
@@ -785,7 +823,7 @@ func TestSetCameraWithoutCall(t *testing.T) {
 	t.Cleanup(func() { callEndedFn = prev })
 	m, _ := cameraTestCall(t, s, "incoming", true)
 	callEndedFn = func(*meowcaller.Call) bool { return true }
-	if err := m.SetCamera(true); !errors.Is(err, ErrNoActiveCall) {
+	if err := m.SetCamera("", true); !errors.Is(err, ErrNoActiveCall) {
 		t.Fatalf("ended call: %v", err)
 	}
 	if n, _ := s.opens(); n != 0 {
@@ -793,7 +831,8 @@ func TestSetCameraWithoutCall(t *testing.T) {
 	}
 }
 
-// The peer turning the video call back into a voice call turns ours off.
+// The peer ending the video of both sides turns our camera off. What the call
+// was so far stays in the history.
 func TestCameraAndPeerRollback(t *testing.T) {
 	for _, base := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
@@ -809,11 +848,10 @@ func TestCameraAndPeerRollback(t *testing.T) {
 			}
 			m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeCancel})
 			synctest.Wait()
-			// A call that began as a video call stays one.
-			if i := m.Info(); i.Video != base || i.CameraOn != base || i.CameraError {
+			if i := m.Info(); !i.Video || i.VideoActive || i.CameraOn || i.CameraError {
 				t.Fatalf("base %v: %+v", base, i)
 			}
-			if _, now := s.opens(); (now == 1) != base || callSendingFn(call) != base {
+			if _, now := s.opens(); now != 0 || callSendingFn(call) {
 				t.Fatalf("base %v: %d open, sending %v", base, now, callSendingFn(call))
 			}
 			m.endCall(call)
@@ -856,14 +894,14 @@ func TestCameraToggleRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for n := range 25 {
-				if err := m.SetCamera((i+n)%2 == 0); err != nil && !errors.Is(err, ErrCameraOff) {
+				if err := m.SetCamera("", (i+n)%2 == 0); err != nil && !errors.Is(err, ErrCameraOff) {
 					t.Errorf("toggle: %v", err)
 				}
 			}
 		}()
 	}
 	wg.Wait()
-	if err := m.SetCamera(false); err != nil {
+	if err := m.SetCamera("", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, now := s.opens(); now != 0 || m.Info().CameraOn {
@@ -894,7 +932,7 @@ func TestCameraOfNextCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCamera(t, m, false, false)
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	m.mediaFlows(next)
@@ -919,7 +957,7 @@ func TestCameraListenerReenters(t *testing.T) {
 				if i.CameraOn {
 					once.Do(func() {
 						if how == "off" {
-							_ = m.SetCamera(false)
+							_ = m.SetCamera("", false)
 						} else {
 							m.endCall(call)
 						}
@@ -927,7 +965,7 @@ func TestCameraListenerReenters(t *testing.T) {
 					})
 				}
 			})
-			if err := m.Answer(); err != nil {
+			if err := m.Answer(""); err != nil {
 				t.Fatal(err)
 			}
 			m.mediaFlows(call)
@@ -977,4 +1015,43 @@ func TestNotificationsInOrder(t *testing.T) {
 		t.Fatalf("last notification %q, state %q", last, m.Info().InputID)
 	}
 	m.endCall(call)
+}
+
+// Whoever turns the camera off is not kept waiting by a later "on", but only as
+// long as the device takes to close.
+func TestCameraOffDoesNotWaitForTheNextRun(t *testing.T) {
+	s := voipTestInstall(t)
+	m, _ := cameraTestConnected(t, s, true)
+	first := s.camera(t, 0)
+	first.hold = make(chan struct{})
+	offs := []<-chan error{setCamera(m, false)}
+	<-first.closing
+	var ons []<-chan error
+	for range 20 {
+		m.mu.Lock()
+		last := m.camera
+		m.mu.Unlock()
+		ons = append(ons, setCamera(m, true))
+		voipTestWait(t, "another run", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.camera != last })
+		offs = append(offs, setCamera(m, false))
+		voipTestWait(t, "stopped", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return !m.cameraWantedLocked() })
+	}
+	on := setCamera(m, true)
+	time.Sleep(20 * time.Millisecond)
+	for _, off := range offs {
+		if len(off) != 0 {
+			t.Fatal("off returned while the device is open")
+		}
+	}
+	close(first.hold)
+	voipTestWait(t, "camera open", func() bool { n, _ := s.opens(); return n == 2 })
+	s.camera(t, 1).push("me")
+	wantResult(t, "on", on, nil)
+	for _, off := range offs {
+		wantResult(t, "off", off, nil)
+	}
+	for _, on := range ons {
+		wantResult(t, "on, called off", on, ErrCameraOff)
+	}
+	wantCamera(t, m, true, false)
 }

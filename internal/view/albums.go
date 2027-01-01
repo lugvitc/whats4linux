@@ -48,6 +48,11 @@ func AlbumRows(rows []Row) []Row {
 	return out
 }
 
+// IsAlbumItem reports whether row r can participate in an album group.
+func IsAlbumItem(r Row) bool {
+	return albumItem(r)
+}
+
 func albumItem(r Row) bool {
 	m := r.Msg
 	if m == nil || m.Deleted || m.ViewOnce || m.Status == model.StatusFailed || m.Media == nil ||
