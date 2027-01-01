@@ -122,11 +122,6 @@ cd whats4linux
 To build just the app, run `go build -o whats4linux .`. The Linux tray icon
 requires the `whats4linux_tray` helper alongside the binary.
 
-For a white icon on a dark panel, quit the app completely and start it with
-`WHATS4LINUX_TRAY_ICON=symbolic whats4linux`. This changes only the tray
-icon. It does not follow the panel colour automatically. Start the app
-without the variable to restore the standard colour icon.
-
 ### First launch and data migration
 
 Scan the QR code from WhatsApp on your phone under **Linked devices → Link a device**.
@@ -492,7 +487,9 @@ preview a new picture before saving, remove the current one or copy your
 phone number. Manage reserved usernames on your phone.
 
 - **General** includes language, font size, start at login, close to tray,
-  theme and [renderer](#rendering-and-memory). Change text size with
+  theme and [renderer](#rendering-and-memory). **Tray icon** is the app's own
+  icon, or a plain white or black one that fits next to one-colour icons. It
+  does not follow the colour of the panel. Change text size with
   `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
   `Ctrl+Shift+D`. Until you choose a language, the app uses the one of your
   system if it is translated. Restart to apply language or renderer

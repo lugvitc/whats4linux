@@ -13,6 +13,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // SettingsItem is an entry of the settings list. Label and Description
@@ -117,6 +118,18 @@ func ThemeModeLabel(mode string) string {
 		return i18n.T("Dark")
 	}
 	return i18n.T("System default")
+}
+
+// TrayIconLabel is the translated label of a look of the tray icon
+// (trayicon.Styles); an unknown one reads as the default, as it is loaded.
+func TrayIconLabel(style string) string {
+	switch style {
+	case trayicon.White:
+		return i18n.T("White")
+	case trayicon.Black:
+		return i18n.T("Black")
+	}
+	return i18n.T("Colour")
 }
 
 // Renderers are the choices of the Renderer dropdown (model.Renderers).

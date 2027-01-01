@@ -23,8 +23,18 @@ public static class DesktopCheck {
     public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+    public static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    public static extern IntPtr LoadImage(IntPtr module, IntPtr name, uint type, int cx, int cy, uint flags);
 }
 '@
+
+# The app icon and the two other looks of the tray icon (trayicon.Styles).
+$module = [DesktopCheck]::LoadLibraryEx($exe, [IntPtr]::Zero, 2) # LOAD_LIBRARY_AS_DATAFILE
+foreach ($id in 1..3) {
+    if ([DesktopCheck]::LoadImage($module, [IntPtr]$id, 1, 16, 16, 0) -eq [IntPtr]::Zero) { throw "Missing icon $id" }
+}
 
 $app = Start-Process -FilePath $exe -ArgumentList '--fake','default','--theme','dark' -PassThru -RedirectStandardError desktop.log
 try {

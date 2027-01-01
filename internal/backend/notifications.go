@@ -178,7 +178,10 @@ func (b *Backend) trayCommandHandler(cmd string) (string, bool) {
 	case socket.CmdGetWindowState:
 		// Sent here, not returned: a reply written after a newer push would
 		// leave the tray with the old state.
-		b.sendWindowState()
+		b.sendTray(b.windowStateMessage)
+		return "", true
+	case socket.CmdGetTrayIcon:
+		b.sendTray(trayIconMessage) // as above
 		return "", true
 	}
 	return "", false
@@ -210,23 +213,31 @@ func (b *Backend) windowCommand(c model.WindowCommand) {
 // Performs socket I/O; never call it on the GTK main thread.
 func (b *Backend) SetWindowVisible(visible bool) {
 	if b.windowVisible.Swap(visible) != visible {
-		b.sendWindowState()
+		b.sendTray(b.windowStateMessage)
 	}
 }
 
-// sendWindowState sends the current window state to the tray, if one runs.
-// The state is read under the lock, so the last message sent is always the
-// latest state.
-func (b *Backend) sendWindowState() {
+func (b *Backend) windowStateMessage() string {
+	return socket.WindowStateMessage(b.windowVisible.Load())
+}
+
+// trayIconMessage is the saved look of the tray icon.
+func trayIconMessage() string {
+	return socket.TrayIconMessage(settingsFromMap(settings.Snapshot()).TrayIcon)
+}
+
+// sendTray sends a state to the tray, if one runs. The state is read under
+// the lock, so the last message sent is always the latest state.
+func (b *Backend) sendTray(state func() string) {
 	b.lifecycleMu.Lock()
 	tray := b.tray
 	b.lifecycleMu.Unlock()
 	if tray == nil {
 		return
 	}
-	b.windowStateMu.Lock()
-	defer b.windowStateMu.Unlock()
-	_ = tray.SendCommand(socket.WindowStateMessage(b.windowVisible.Load())) // best effort: a new helper asks
+	b.trayStateMu.Lock()
+	defer b.trayStateMu.Unlock()
+	_ = tray.SendCommand(state()) // best effort: a new helper asks
 }
 
 // NotificationsEnabled reports the global desktop notification switch.
@@ -250,10 +261,5 @@ func (b *Backend) SetNotificationsEnabled(enabled bool) error {
 // EventNotificationsToggled event and the systray checkbox.
 func (b *Backend) notificationsToggled(enabled bool) {
 	b.publish(model.Event{Type: model.EventNotificationsToggled, Enabled: enabled})
-	b.lifecycleMu.Lock()
-	tray := b.tray
-	b.lifecycleMu.Unlock()
-	if tray != nil {
-		_ = tray.SendCommand(notificationsStateMessage(enabled)) // best effort
-	}
+	b.sendTray(func() string { return notificationsStateMessage(settings.GetNotificationsEnabled()) })
 }

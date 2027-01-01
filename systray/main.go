@@ -9,6 +9,7 @@ import (
 
 	"github.com/getlantern/systray"
 	"github.com/lugvitc/whats4linux/shared/socket"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 var conn net.Conn
@@ -23,6 +24,9 @@ var notifStateCh = make(chan bool, 8)
 // window also changes without the tray (its close button, a second start), so
 // the menu follows these reports and never its own clicks.
 var windowVisibleCh = make(chan bool, 8)
+
+// iconCh carries the look of the icon (trayicon.Styles) the app pushes.
+var iconCh = make(chan string, 8)
 
 func connectSocket() error {
 	c, err := net.Dial("unix", socket.HelperPath())
@@ -65,18 +69,23 @@ func readCommands() error {
 	}
 }
 
-// askStates asks the app for the states the menu shows, so it is right from
+// askStates asks the app for the states the tray shows, so it is right from
 // the start and after reconnecting.
 func askStates() {
 	sendCommand("get_notifications_state")
 	sendCommand(socket.CmdGetWindowState)
+	sendCommand(socket.CmdGetTrayIcon)
 }
 
-// handleState queues a state pushed by the app for the menu; it reports
+// handleState queues a state pushed by the app for the tray; it reports
 // whether msg was one.
 func handleState(msg string) bool {
 	if visible, ok := socket.ParseWindowState(msg); ok {
 		pushLatest(windowVisibleCh, visible)
+		return true
+	}
+	if style, ok := socket.ParseTrayIcon(msg); ok {
+		pushLatest(iconCh, style)
 		return true
 	}
 	switch msg {
@@ -90,10 +99,10 @@ func handleState(msg string) bool {
 	return true
 }
 
-// pushLatest queues a state for the menu without ever blocking the socket
+// pushLatest queues a state for the tray without ever blocking the socket
 // read loop: if the buffer is full (menu not ready yet), the oldest state is
 // dropped so the latest always wins.
-func pushLatest(ch chan bool, state bool) {
+func pushLatest[T any](ch chan T, state T) {
 	for {
 		select {
 		case ch <- state:
@@ -118,6 +127,14 @@ func sendCommand(cmd string) {
 	}
 }
 
+// trayIcon is the picture of a look the app asked for.
+func trayIcon(style string) []byte {
+	if img := trayicon.Image(style); img != nil {
+		return img
+	}
+	return icon
+}
+
 func main() {
 	menu, err := socket.HelperMenuTexts(os.Getenv)
 	if err != nil {
@@ -139,7 +156,11 @@ func main() {
 	}()
 	setName("Whats4Linux")
 	systray.Run(func() {
-		systray.SetTemplateIcon(icon, trayIcon(os.Getenv("WHATS4LINUX_TRAY_ICON")))
+		go func() {
+			for style := range iconCh {
+				systray.SetIcon(trayIcon(style))
+			}
+		}()
 		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
 		mQuitOrig := systray.AddMenuItem(menu.Quit, "")
 		go func() {

@@ -1,7 +1,9 @@
 //go:build ignore
 
-// Generate a multi-resolution Windows icon from the project's PNG at build
-// time. Vista and newer support PNG images inside an ICO directory.
+// Generate a multi-resolution Windows icon at build time:
+// windows-icon.go OUT [STYLE]. The picture is the project's PNG, or the tray
+// icon in STYLE (shared/trayicon). Vista and newer support PNG images inside an
+// ICO directory.
 package main
 
 import (
@@ -13,15 +15,19 @@ import (
 	"os"
 
 	"golang.org/x/image/draw"
+
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 func main() {
-	file, err := os.Open("build/appicon.png")
+	picture, err := os.ReadFile("build/appicon.png")
+	if len(os.Args) > 2 {
+		picture = trayicon.Image(os.Args[2])
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer file.Close()
-	src, err := png.Decode(file)
+	src, err := png.Decode(bytes.NewReader(picture))
 	if err != nil {
 		log.Fatal(err)
 	}

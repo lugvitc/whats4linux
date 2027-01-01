@@ -9,7 +9,7 @@ import (
 
 func TestSettingsDefaults(t *testing.T) {
 	d := DefaultSettings()
-	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "system" || d.FontScale != 100 || d.Renderer != "auto" {
+	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "system" || d.FontScale != 100 || d.Renderer != "auto" || d.TrayIcon != "color" {
 		t.Fatalf("defaults: %+v", d)
 	}
 	if d.IncomingCallRingtone != SoundPresetClassic || d.IncomingMessageSound != SoundPresetClassic {
@@ -73,6 +73,8 @@ func TestSettingsValidate(t *testing.T) {
 		"theme empty":                 with(func(s *Settings) { s.Theme = "" }),
 		"theme unknown":               with(func(s *Settings) { s.Theme = "blue" }),
 		"theme case":                  with(func(s *Settings) { s.Theme = "Dark" }),
+		"tray icon empty":             with(func(s *Settings) { s.TrayIcon = "" }),
+		"tray icon unknown":           with(func(s *Settings) { s.TrayIcon = "symbolic" }),
 		"font 85":                     with(func(s *Settings) { s.FontScale = 85 }),
 		"font 0":                      with(func(s *Settings) { s.FontScale = 0 }),
 		"font 160":                    with(func(s *Settings) { s.FontScale = 160 }),

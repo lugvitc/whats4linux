@@ -144,6 +144,20 @@ func TestThemeModeLabel(t *testing.T) {
 	}
 }
 
+func TestTrayIconLabel(t *testing.T) {
+	want := map[string]string{
+		"color": "Colour",
+		"white": "White",
+		"black": "Black",
+		"":      "Colour", // as the settings loader reads it
+	}
+	for style, w := range want {
+		if got := TrayIconLabel(style); got != w {
+			t.Errorf("%q: %q, want %q", style, got, w)
+		}
+	}
+}
+
 func TestRendererLabel(t *testing.T) {
 	want := map[string]string{
 		"auto":   "Automatic (Cairo on small screens, OpenGL on HiDPI)",
