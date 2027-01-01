@@ -105,8 +105,9 @@ func setupNotificationBackend() bool {
 	if !linuxDesktop {
 		return false // let GIO select the platform backend
 	}
-	defer func() { go notifyPrefMarkup() }()
 	be := notificationBackend(os.Getenv, fileExists, AppID)
+	notifyPrefEnvBackend = os.Getenv(envNotifyBackend)
+	notifyPrefEnvSnap = os.Getenv("SNAP")
 	if be == "" {
 		return false
 	}
@@ -114,6 +115,7 @@ func setupNotificationBackend() bool {
 		log.Printf("notifications: %v", err)
 		return false
 	}
+	notifyPrefEnvBackend = be
 	notifyPrefForcedFdo.Store(be == notifyFallbackBackend)
 	return true
 }
@@ -126,22 +128,26 @@ func setupNotificationBackend() bool {
 // the app launches (link handlers) then get the user's own environment.
 // Main thread.
 func (u *ui) scrubEnv() {
-	if len(u.opts.TransientEnv) == 0 {
-		return
-	}
-	if !u.window.Realized() {
-		u.window.ConnectRealize(func() { u.scrubEnv() })
-		return
-	}
-	for _, k := range u.opts.TransientEnv {
-		if k == envNotifyBackend {
-			u.app.WithdrawNotification(notifyIDPrefix) // instantiate the backend
+	if len(u.opts.TransientEnv) > 0 {
+		if !u.window.Realized() {
+			u.window.ConnectRealize(func() { u.scrubEnv() })
+			return
 		}
-		if err := os.Unsetenv(k); err != nil {
-			log.Printf("env: unset %s: %v", k, err)
+		for _, k := range u.opts.TransientEnv {
+			if k == envNotifyBackend {
+				u.app.WithdrawNotification(notifyIDPrefix) // instantiate the backend
+			}
+			if err := os.Unsetenv(k); err != nil {
+				log.Printf("env: unset %s: %v", k, err)
+			}
 		}
+		u.opts.TransientEnv = nil
 	}
-	u.opts.TransientEnv = nil
+	// Warm the markup-handling probe now that unsetInitEnv and scrubEnv
+	// have finished mutating the process environment.
+	if linuxDesktop {
+		go notifyPrefMarkup()
+	}
 }
 
 // installNotificationActions registers app.open-chat. Main thread.
@@ -365,8 +371,23 @@ var notifyPrefForcedFdo atomic.Bool
 // notifyPrefMarkup reports, once per process, whether notification
 // bodies may be read as markup (notifyPrefBodyMarkup). The first call
 // may query D-Bus: make it off the main thread.
+// Snapshot of env vars captured on the main thread before any os.Unsetenv runs.
+var (
+	notifyPrefEnvBackend string
+	notifyPrefEnvSnap    string
+)
+
 var notifyPrefMarkup = sync.OnceValue(func() bool {
-	return linuxDesktop && notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), os.Getenv, fileExists, notifyPrefGtkOwned)
+	snapEnv := func(k string) string {
+		switch k {
+		case envNotifyBackend:
+			return notifyPrefEnvBackend
+		case "SNAP":
+			return notifyPrefEnvSnap
+		}
+		return ""
+	}
+	return linuxDesktop && notifyPrefBodyMarkup(notifyPrefForcedFdo.Load(), snapEnv, fileExists, notifyPrefGtkOwned)
 })
 
 // notifyPrefBodyMarkup reports whether GLib sends notifications through

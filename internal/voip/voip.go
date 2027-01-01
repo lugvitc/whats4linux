@@ -412,7 +412,7 @@ func (m *Manager) Reject(id string) error {
 		}
 		call = w.call
 	}
-	answered := m.media == call
+	answered := m.media == call || (m.call == call && m.record != nil && m.record.answered)
 	m.mu.Unlock()
 	if answered {
 		return errAnswered

@@ -122,13 +122,22 @@ func printErrWithCallback(ctx *cli.Context, err error, callback func()) error {
 	if estr == "flag: help requested" {
 		return Help(ctx)
 	}
-	if strings.Contains(estr, "-version") ||
-		strings.Contains(estr, "-v") {
+	if isVersionFlagErr(estr) {
 		return GetVersion(ctx)
 	}
 	fmt.Printf("%s: %s\n\n", ctx.App.HelpName, err.Error())
 	callback()
 	return nil
+}
+
+func isVersionFlagErr(estr string) bool {
+	for _, f := range strings.Fields(estr) {
+		f = strings.Trim(f, `"'`+"`.,:;")
+		if f == "-v" || f == "--version" || f == "-version" {
+			return true
+		}
+	}
+	return false
 }
 
 // UsageErrorCallback handles usage errors from the CLI framework.

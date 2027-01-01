@@ -114,6 +114,7 @@ func (d *channelBrowser) initHeader() {
 	pop.SetHasArrow(false)
 	pop.AddCSSClass("chat-menu")
 	d.menu.SetPopover(pop)
+	guardMenuButton(d.menu)
 	list := gtk.NewBox(gtk.OrientationVertical, 0)
 	for _, item := range []struct {
 		name string

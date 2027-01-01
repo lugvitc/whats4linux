@@ -232,8 +232,9 @@ func zipFirstEntry(head []byte) (name string, data []byte, ok bool) {
 	}
 	name = string(head[30 : 30+n])
 	if method := binary.LittleEndian.Uint16(head[8:10]); method == 0 {
-		size := int(binary.LittleEndian.Uint32(head[18:22]))
-		if start := 30 + n + extra; start+size <= len(head) {
+		size := uint64(binary.LittleEndian.Uint32(head[18:22]))
+		start := uint64(30 + n + extra)
+		if start <= uint64(len(head)) && size <= uint64(len(head))-start {
 			data = head[start : start+size]
 		}
 	}

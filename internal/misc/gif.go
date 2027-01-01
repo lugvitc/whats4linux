@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // AnimatedGIF reports whether r is a GIF of at least two frames. It walks
@@ -101,6 +102,9 @@ func GIFToMP4(ctx context.Context, src *os.File, dst string) error {
 	// WhatsApp plays nothing but H.264; left alone, an FFmpeg without x264
 	// would pick MPEG-4 Part 2 for an MP4.
 	for _, encoder := range H264Encoders {
+		if ctx.Err() != nil {
+			return fmt.Errorf("gif to mp4: %w", ctx.Err())
+		}
 		if _, serr := src.Seek(0, io.SeekStart); serr != nil {
 			return errors.New("gif to mp4: the file cannot be read again")
 		}
@@ -111,7 +115,7 @@ func GIFToMP4(ctx context.Context, src *os.File, dst string) error {
 			// The GIF's own clock (a guessed frame rate drops frames); with
 			// B-frames the last frame would lose its delay.
 			"-fps_mode", "vfr", "-enc_time_base", "1/100", "-c:v", encoder, "-bf", "0", "-pix_fmt", "yuv420p",
-			"-movflags", "+faststart", "-f", "mp4", dst,
+			"-movflags", "+faststart", "-f", "mp4", "file:"+filepath.Clean(dst),
 		)
 		cmd.Stdin = src
 		if err = cmd.Run(); err == nil {

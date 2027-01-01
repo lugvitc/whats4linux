@@ -71,6 +71,7 @@ func statusPopup(b *gtk.MenuButton, options ...statusOption) {
 	}
 	pop.SetChild(col)
 	b.SetPopover(pop)
+	guardMenuButton(b)
 }
 
 type statusOption struct {
@@ -98,6 +99,7 @@ func statusEmoji(h *Host, pick func(string)) *gtk.MenuButton {
 		}
 	})
 	b.SetPopover(pop)
+	guardMenuButton(b)
 	opensUpwards(b)
 	return b
 }

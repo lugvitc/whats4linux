@@ -41,7 +41,7 @@ func attachPasteStartup(h *Host) {
 		keys := gtk.NewEventControllerKey()
 		keys.SetPropagationPhase(gtk.PhaseCapture)
 		keys.ConnectKeyPressed(func(keyval, _ uint, state gdk.ModifierType) bool {
-			if !attachPasteShortcut(keyval, state) || h.chatCovered() {
+			if !attachPasteShortcut(keyval, state) || h.chatCovered() || focusIsOtherEditable(win, v) {
 				return false
 			}
 			return attachPaste(h, win.Clipboard())
@@ -53,6 +53,33 @@ func attachPasteStartup(h *Host) {
 			v.StopEmission("paste-clipboard")
 		}
 	})
+}
+
+// focusIsOtherEditable reports whether the focused widget in win is an
+// editable input other than the chat composer view v.
+func focusIsOtherEditable(win *gtk.Window, v *gtk.TextView) bool {
+	if win == nil {
+		return false
+	}
+	w := win.Focus()
+	for w != nil {
+		bw := gtk.BaseWidget(w)
+		if v != nil && nativeOf(bw) == nativeOf(v) {
+			return false
+		}
+		if tv, ok := bw.Cast().(*gtk.TextView); ok && tv.Editable() {
+			return true
+		}
+		switch bw.Cast().(type) {
+		case *gtk.Text, *gtk.Entry, *gtk.SearchEntry, *gtk.PasswordEntry, *gtk.SpinButton:
+			return true
+		}
+		if ed, ok := bw.Cast().(interface{ Editable() bool }); ok && ed.Editable() {
+			return true
+		}
+		w = bw.Parent()
+	}
+	return false
 }
 
 func attachPasteShortcut(keyval uint, state gdk.ModifierType) bool {

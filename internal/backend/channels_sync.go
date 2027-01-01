@@ -875,6 +875,18 @@ func (b *Backend) subscribeChannelLive(s *session, gen uint64, renewal bool) {
 	})
 }
 
+// Close stops any active live-subscription renewal timer so a closed
+// session is not retained in the runtime timer heap.
+func (st *channelState) Close() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.live.gen++
+	if st.live.timer != nil {
+		st.live.timer.Stop()
+		st.live.timer = nil
+	}
+}
+
 // resubscribeChannelLive subscribes the open, watched channel again after
 // a reconnect (the server forgets the subscription with the connection; a
 // channel opened offline gets its first one) and fetches its posts when

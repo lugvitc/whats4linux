@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"runtime"
 	"runtime/cgo"
@@ -220,8 +221,12 @@ func decodeScaled(src jpegSource, minW, minH int, lim Limits) (*image.RGBA, erro
 	}
 	n, ow, oh := info.ScaledSize(minW, minH)
 	img := image.NewRGBA(image.Rect(0, 0, ow, oh))
+	maxMem := lim.MaxMemory
+	if maxMem > math.MaxInt32 {
+		maxMem = math.MaxInt32
+	}
 	var errbuf [C.W4L_JPEG_ERRLEN]C.char
-	rc := C.w4l_jpeg_decode(p, ln, fd, C.int(n), C.long(lim.MaxMemory), C.int(lim.MaxScans),
+	rc := C.w4l_jpeg_decode(p, ln, fd, C.int(n), C.long(maxMem), C.int(lim.MaxScans),
 		(*C.uchar)(unsafe.Pointer(&img.Pix[0])), C.int(ow), C.int(oh), C.int(img.Stride), &errbuf[0])
 	runtime.KeepAlive(src.data)
 	runtime.KeepAlive(src.f)

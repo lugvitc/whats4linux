@@ -342,6 +342,10 @@ func (m *Manager) cameraWorks(ctx context.Context, run *cameraRun) error {
 		return fmt.Errorf("announce our video: %w", err)
 	}
 	m.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return context.Cause(ctx)
+	}
 	if run.ctx.Err() != nil {
 		m.mu.Unlock()
 		return run.ctx.Err()

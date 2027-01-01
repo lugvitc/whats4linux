@@ -587,8 +587,8 @@ func (s *Store) RetimeMessage(chatJID, id string, at time.Time) error {
 		switch {
 		case last.Valid && last.String == id:
 			_, err = tx.Exec(`UPDATE chats SET (last_message_id, last_activity) =
-				(SELECT id, ts FROM messages WHERE chat_jid = ?1 ORDER BY ts DESC, seq DESC, id DESC LIMIT 1)
-				WHERE jid = ?1`, chatJID)
+				(SELECT m.id, m.ts FROM messages m WHERE m.chat_jid = ?1 AND `+visibleRow("m")+` AND m.kind <> ?2 ORDER BY m.ts DESC, m.seq DESC, m.id DESC LIMIT 1)
+				WHERE jid = ?1`, chatJID, model.KindGroupNotice)
 		case at.Unix() >= activity:
 			_, err = tx.Exec(`UPDATE chats SET last_message_id = ?, last_activity = ? WHERE jid = ?`, id, at.Unix(), chatJID)
 		}

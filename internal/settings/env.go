@@ -56,13 +56,15 @@ func applyEnvFrom(ptr any, lookup func(string) (string, bool)) {
 
 		switch val.Type().Field(i).Type.Kind() {
 		case reflect.Int:
-			ev, _ := strconv.ParseInt(envVal, 10, 64)
-			val.Field(i).SetInt(ev)
+			if ev, err := strconv.ParseInt(envVal, 10, 64); err == nil {
+				val.Field(i).SetInt(ev)
+			}
 		case reflect.String:
 			val.Field(i).SetString(envVal)
 		case reflect.Bool:
-			ev, _ := strconv.ParseBool(envVal)
-			val.Field(i).SetBool(ev)
+			if ev, err := strconv.ParseBool(envVal); err == nil {
+				val.Field(i).SetBool(ev)
+			}
 		}
 	}
 }

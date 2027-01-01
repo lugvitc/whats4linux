@@ -261,6 +261,7 @@ func fakeFFmpeg(t *testing.T, script string) {
 func TestGIFToMP4Encoders(t *testing.T) {
 	data := testGIF(t, 8, 8, false, 10, 10)
 	fakeFFmpeg(t, `for out; do :; done
+out=${out#file:}
 case " $* " in
 *" -c:v libopenh264 "*) cat > "$out" ;;
 *) cat > /dev/null; exit 8 ;;

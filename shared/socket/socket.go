@@ -25,9 +25,16 @@ import (
 // replace) a file somewhere else.
 var UDSPath = defaultUDSPath(os.Getenv, os.UserCacheDir)
 
+var udsPathMu sync.Mutex
+
 // HelperPath is the socket the tray helper connects to: the app's path
 // handed over in $WHATS4LINUX_SOCKET when absolute, else UDSPath.
-func HelperPath() string { return helperPath(os.Getenv, UDSPath) }
+func HelperPath() string {
+	udsPathMu.Lock()
+	p := UDSPath
+	udsPathMu.Unlock()
+	return helperPath(os.Getenv, p)
+}
 
 func helperPath(getenv func(string) string, fallback string) string {
 	if p := getenv(EnvPath); filepath.IsAbs(p) {
@@ -57,20 +64,22 @@ var mkdirTemp = os.MkdirTemp
 
 // ensurePath resolves an empty UDSPath to a socket in a new private temp
 // directory and returns that directory ("" when UDSPath was already set).
-func ensurePath() (string, error) {
+func ensurePath() (string, string, error) {
+	udsPathMu.Lock()
+	defer udsPathMu.Unlock()
 	if UDSPath != "" {
-		return "", nil
+		return UDSPath, "", nil
 	}
 	dir, err := mkdirTemp(os.TempDir(), "whats4linux-")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		_ = os.Remove(dir)
-		return "", err
+		return "", "", err
 	}
 	UDSPath = filepath.Join(dir, sockName)
-	return dir, nil
+	return UDSPath, dir, nil
 }
 
 // CommandHandler is invoked for every command received from the systray,
@@ -85,7 +94,8 @@ type UnixSocket struct {
 	listener net.Listener
 	handler  CommandHandler
 	closed   bool
-	bound    bool   // this socket created the file at UDSPath (Close removes only that)
+	bound    bool   // this socket created the file at boundPath (Close removes only that)
+	boundPath string
 	tempDir  string // last-resort directory Listen created (Close removes it)
 }
 
@@ -121,7 +131,7 @@ func (s *UnixSocket) Listen() error {
 		return errors.New("socket: already listening")
 	}
 	s.mu.Unlock()
-	tmp, err := ensurePath()
+	path, tmp, err := ensurePath()
 	if err != nil {
 		return err
 	}
@@ -130,23 +140,28 @@ func (s *UnixSocket) Listen() error {
 		s.tempDir = tmp
 		s.mu.Unlock()
 	}
-	// The runtime dir exists already (its mode is left alone); the cache
-	// fallback is created private.
-	if err := os.MkdirAll(filepath.Dir(UDSPath), 0o700); err != nil {
+	// Ensure the socket parent directory exists and is private.
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if c, err := net.DialTimeout("unix", UDSPath, probeTimeout); err == nil {
+	if dir != os.TempDir() {
+		if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(dir, 0o700)
+		}
+	}
+	if c, err := net.DialTimeout("unix", path, probeTimeout); err == nil {
 		_ = c.Close()
 		return ErrInUse
 	}
-	if err := removeStaleSocket(UDSPath); err != nil {
+	if err := removeStaleSocket(path); err != nil {
 		return err
 	}
-	listener, err := net.Listen("unix", UDSPath)
+	listener, err := net.Listen("unix", path)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(UDSPath, 0o600); err != nil {
+	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
 		return err
 	}
@@ -154,11 +169,12 @@ func (s *UnixSocket) Listen() error {
 	defer s.mu.Unlock()
 	if s.closed {
 		_ = listener.Close()
-		_ = os.Remove(UDSPath)
+		_ = os.Remove(path)
 		return nil
 	}
 	s.listener = listener
 	s.bound = true
+	s.boundPath = path
 	return nil
 }
 
@@ -218,7 +234,7 @@ func (s *UnixSocket) Serve() error {
 			log.Println("accept error:", err)
 			continue
 		}
-		s.handleConn(conn)
+		go s.handleConn(conn)
 	}
 }
 
@@ -235,9 +251,13 @@ func (s *UnixSocket) ListenAndServe() error {
 // on the same connection via SendCommand.
 func (s *UnixSocket) handleConn(conn net.Conn) {
 	s.mu.Lock()
+	prev := s.conn
 	s.conn = conn
 	handler := s.handler
 	s.mu.Unlock()
+	if prev != nil && prev != conn {
+		_ = prev.Close()
+	}
 
 	defer func() {
 		s.mu.Lock()
@@ -275,14 +295,21 @@ func (s *UnixSocket) handleConn(conn net.Conn) {
 // SendCommand writes a newline-framed message to the connected client.
 func (s *UnixSocket) SendCommand(cmd string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn == nil {
+	conn := s.conn
+	s.mu.Unlock()
+	if conn == nil {
 		return fmt.Errorf("not connected to socket")
 	}
-	_, err := s.conn.Write([]byte(cmd + "\n"))
+	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, err := conn.Write([]byte(cmd + "\n"))
+	_ = conn.SetWriteDeadline(time.Time{})
 	if err != nil {
-		defer s.conn.Close()
-		s.conn = nil
+		_ = conn.Close()
+		s.mu.Lock()
+		if s.conn == conn {
+			s.conn = nil
+		}
+		s.mu.Unlock()
 	}
 	return err
 }
@@ -299,7 +326,7 @@ func (s *UnixSocket) Close() error {
 	s.closed = true
 	listener := s.listener
 	conn := s.conn
-	bound, tempDir := s.bound, s.tempDir
+	bound, boundPath, tempDir := s.bound, s.boundPath, s.tempDir
 	s.listener = nil
 	s.conn = nil
 	s.mu.Unlock()
@@ -313,8 +340,8 @@ func (s *UnixSocket) Close() error {
 			closeErr = err
 		}
 	}
-	if bound {
-		if err := os.Remove(UDSPath); err != nil && !os.IsNotExist(err) && closeErr == nil {
+	if bound && boundPath != "" {
+		if err := os.Remove(boundPath); err != nil && !os.IsNotExist(err) && closeErr == nil {
 			closeErr = err
 		}
 	}
@@ -322,9 +349,11 @@ func (s *UnixSocket) Close() error {
 		_ = os.Remove(tempDir) // our own last-resort directory, empty by now
 		// A later Listen makes a fresh private directory instead of
 		// recreating this (now listed, hence guessable) name.
+		udsPathMu.Lock()
 		if filepath.Dir(UDSPath) == tempDir {
 			UDSPath = ""
 		}
+		udsPathMu.Unlock()
 	}
 	return closeErr
 }

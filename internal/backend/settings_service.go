@@ -205,8 +205,12 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 	}
 	switchChanged := s.MessageNotifications != old.MessageNotifications
 	rrKept := s.ReadReceipts == old.ReadReceipts
+	rrForgottenNow := rrForgotten.Load()
 	err := settings.Update(func(m map[string]any) {
 		_, rrHad := m[keyReadReceipts].(bool)
+		if rrForgottenNow {
+			rrHad = false
+		}
 		next := settingsToMap(m, s)
 		if !rrHad && rrKept {
 			// Unknown read-receipt setting the user did not touch: the
@@ -222,6 +226,9 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 	if err != nil {
 		undo(autoChanged)
 		return model.Settings{}, fmt.Errorf("backend: save settings: %w", err)
+	}
+	if !rrKept {
+		rrForgotten.Store(false)
 	}
 	if switchChanged {
 		b.notificationsToggled(s.MessageNotifications)

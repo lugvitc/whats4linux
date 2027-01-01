@@ -20,6 +20,8 @@ func NewVMap[kT comparable, vT any]() VMap[kT, vT] {
 
 // Make initializes the internal map. Call this to reset the map or if using a zero-value VMap.
 func (vm *VMap[kT, vT]) Make() {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
 	vm.kv = make(map[kT]vT)
 }
 
@@ -55,15 +57,14 @@ func (kv *VMap[kT, vT]) GetMapWithMutex() (map[kT]vT, *sync.RWMutex) {
 	return kv.kv, &kv.mu
 }
 
-// Dump returns all keys and values as separate slices with write lock protection.
+// Dump returns all keys and values as separate slices with read lock protection.
 func (vm *VMap[kT, vT]) Dump() (keys []kT, vals []vT) {
-	n := len(vm.kv)
+	vm.mu.RLock()
+	defer vm.mu.RUnlock()
 
+	n := len(vm.kv)
 	keys = make([]kT, n)
 	vals = make([]vT, n)
-
-	vm.mu.Lock()
-	defer vm.mu.Unlock()
 
 	var i int
 	for key, val := range vm.kv {

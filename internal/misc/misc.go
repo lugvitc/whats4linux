@@ -2,10 +2,10 @@ package misc
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const APP_NAME = "whats4linux"
@@ -15,9 +15,11 @@ const APP_ID = "net.lugvitc.whats4linux"
 // writes into it creates it with EnsurePrivateDir (0700).
 var ConfigDir = defaultConfigDir()
 
+var sqlitePathEscaper = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23")
+
 func GetSQLiteAddress(dbName string) string {
 	path := filepath.Join(ConfigDir, dbName)
-	return fmt.Sprintf("file:%s?_foreign_keys=on", path)
+	return "file:" + sqlitePathEscaper.Replace(path) + "?_foreign_keys=on"
 }
 
 func defaultConfigDir() string {

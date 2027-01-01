@@ -207,6 +207,7 @@ func (b *Backend) remoteLogout(sess *session) {
 // fail), the files are wiped, and the UI is told a restart is needed.
 func (b *Backend) resetSession() error {
 	old := b.cur()
+	ownJID := b.ownJID()
 	// 1. End the session: new operations, its events and a supervisor
 	//    start are refused from here on; blocked operations are cancelled.
 	old.end()
@@ -215,6 +216,7 @@ func (b *Backend) resetSession() error {
 	}
 	b.stopPrivacySync()
 	b.forgetAccountPrivacy() // the next account's receipts fail closed
+	b.forgetAccountChatOptions(ownJID)
 	b.lifecycleMu.Lock()
 	loginCancel := b.loginCancel
 	b.loginCancel = nil

@@ -199,6 +199,10 @@ func (b *Backend) trackDisappearing(chat types.JID, msg *waE2E.Message, at time.
 	if !isDirect(chat) || msg == nil {
 		return false
 	}
+	msg = unwrapMessage(msg)
+	if msg == nil {
+		return false
+	}
 	id := chat.String()
 	if p := msg.GetProtocolMessage(); p != nil {
 		if p.GetType() != waE2E.ProtocolMessage_EPHEMERAL_SETTING {
