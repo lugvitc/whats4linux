@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -175,7 +176,7 @@ func (d *composeDrawer) groupForm(ids []string) {
 				}
 			}
 			if result.failed > 0 {
-				d.h.Toast(i18n.Tf("Group created. Couldn’t add %d people.", result.failed))
+				d.h.Toast(fmt.Sprintf(i18n.N("Group created. Couldn’t add %d person.", "Group created. Couldn’t add %d people.", result.failed), result.failed))
 			}
 		})
 	})
