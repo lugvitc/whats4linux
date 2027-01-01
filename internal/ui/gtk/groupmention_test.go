@@ -58,9 +58,6 @@ func TestGroupMentionNameSources(t *testing.T) {
 
 	// The chat list answers at once, for the bubbles and the list alike.
 	for jid, want := range map[string]string{listed: "Book club", year: "2024", old: "Old friends", noName: "", stored: "", unknown: ""} {
-		if !view.MentionGroup(jid) {
-			continue // not a group mention for the parser
-		}
 		for from, name := range map[string]view.NameFunc{"bubble": h.k.nameOf, "list": s.mentionName} {
 			if got, ok := name(jid); got != want || ok != (want != "") {
 				t.Errorf("%s: %s = %q %v, want %q", from, jid, got, ok, want)

@@ -19,6 +19,7 @@ import (
 const (
 	bookClub  = "120363000000000009@g.us"
 	chessClub = "120363000000000010@g.us"
+	oldClub   = "46700000001-1500000000@g.us" // the creator's number and a time
 )
 
 // groupText is a text whose app sent along the names of the groups it
@@ -54,6 +55,7 @@ func TestGroupMentionNames(t *testing.T) {
 		want []string
 	}{
 		{"name", groupText("see @"+bookClub+" now", bookClub, "Book club"), []string{"@" + bookClub + "=Book club"}},
+		{"old group", groupText("see @"+oldClub+" now", oldClub, "Old club"), []string{"@" + oldClub + "=Old club"}},
 		{"bold", groupText("see *@"+bookClub+"* now", bookClub, "Book club"), []string{"@" + bookClub + "=Book club"}},
 		{"two groups", groupText("@"+chessClub+" or @"+bookClub, bookClub, "Böcker 📚", chessClub, "שחמט"),
 			[]string{"@" + chessClub + "=שחמט", "@" + bookClub + "=Böcker 📚"}},
