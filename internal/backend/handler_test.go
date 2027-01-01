@@ -14,6 +14,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/settings"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -569,4 +570,50 @@ func TestPictureEventRemovesAvatar(t *testing.T) {
 func testPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	return encodePNG(t, image.NewRGBA(image.Rect(0, 0, w, h)))
+}
+
+func TestAutoUnarchiveOnIncomingMessage(t *testing.T) {
+	b, _ := newTestBackend(t)
+	at := time.Unix(1700000000, 0)
+	b.handleEvent(&events.Archive{JID: jid(dm), Timestamp: at, Action: &waSyncAction.ArchiveChatAction{Archived: proto.Bool(true)}})
+	set := func(enabled bool) {
+		b.handleEvent(&events.UnarchiveChatsSetting{Timestamp: at, Action: &waSyncAction.UnarchiveChatsSetting{UnarchiveChats: &enabled}})
+	}
+	set(true)
+	b.handleEvent(msgEvent(dm, dm, "old", false, at.Add(-time.Second), text("delayed")))
+	if !mustChat(t, b, dm).Archived {
+		t.Fatal("delayed message undid archive")
+	}
+	set(false)
+	b.handleEvent(msgEvent(dm, dm, "keep", false, at.Add(time.Second), text("keep")))
+	if !mustChat(t, b, dm).Archived {
+		t.Fatal("Keep chats archived ignored")
+	}
+	set(true)
+	drain(b)
+	b.handleEvent(msgEvent(dm, dm, "new", false, at.Add(2*time.Second), text("new")))
+	if mustChat(t, b, dm).Archived {
+		t.Fatal("new incoming message left chat archived with auto-unarchive enabled")
+	}
+	updates := ofType(drain(b), model.EventChatUpdate)
+	if len(updates) != 1 || updates[0].Chat.Archived {
+		t.Fatalf("chat updates: %+v", updates)
+	}
+}
+
+func TestAutoUnarchivePairingSkipsHistoryAndOwnMessages(t *testing.T) {
+	b, _ := newTestBackend(t)
+	b.handleEvent(&events.Archive{JID: jid(dm), Timestamp: t0, Action: &waSyncAction.ArchiveChatAction{Archived: proto.Bool(true)}})
+	sync := syncOf(waHistorySync.HistorySync_INITIAL_BOOTSTRAP,
+		conversation(dm, webMsg("history", dm, false, t0.Unix()+1, text("history"))))
+	sync.Data.GlobalSettings = &waHistorySync.GlobalSettings{AutoUnarchiveChats: proto.Bool(true)}
+	b.handleEvent(sync)
+	b.handleEvent(msgEvent(dm, dm, "own", true, t0.Add(2*time.Second), text("own")))
+	if !mustChat(t, b, dm).Archived {
+		t.Fatal("history or own message moved archived chat")
+	}
+	b.handleEvent(msgEvent(dm, dm, "incoming", false, t0.Add(3*time.Second), text("incoming")))
+	if mustChat(t, b, dm).Archived {
+		t.Fatal("pairing preference did not apply to incoming message")
+	}
 }

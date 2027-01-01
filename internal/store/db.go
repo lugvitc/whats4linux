@@ -203,6 +203,18 @@ func migrate(tx *sql.Tx, from, to int) error {
 		from = 11
 	}
 	for v := from; v < to; v++ {
+		if v == 18 {
+			// Older user_version values can replay migrations on an already upgraded database.
+			var n int
+			if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('chats') WHERE name = 'archive_at'`).Scan(&n); err != nil {
+				return fmt.Errorf("migrate to version 19: %w", err)
+			}
+			if n == 0 {
+				if _, err := tx.Exec(`ALTER TABLE chats ADD COLUMN archive_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+					return fmt.Errorf("migrate to version 19: %w", err)
+				}
+			}
+		}
 		if v == 12 {
 			for _, col := range []struct{ name, ddl string }{
 				{"hide_voter_names", addPollHideNames},

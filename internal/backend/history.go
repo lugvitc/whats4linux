@@ -36,6 +36,11 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	// Only the pairing snapshot carries the phone's unread counts; later
 	// chunks (FULL, PUSH_NAME …) would overwrite counts changed since.
 	seed := syncType == waHistorySync.HistorySync_INITIAL_BOOTSTRAP || syncType == waHistorySync.HistorySync_RECENT
+	if settings := data.GetGlobalSettings(); seed && settings != nil && settings.AutoUnarchiveChats != nil {
+		if err := b.st().SetAutoUnarchive(settings.GetAutoUnarchiveChats(), time.Time{}); err != nil {
+			b.log.Warnf("seed auto-unarchive: %v", err)
+		}
+	}
 	stored := 0
 	var previews previewStats
 	for _, conv := range data.GetConversations() {

@@ -371,7 +371,8 @@ func (b *Backend) ToggleChatArchive(ctx context.Context, chatID string, archived
 	}
 	jid = b.canon(jid)
 	id := jid.String()
-	apply := func() error { return b.applyArchive(id, archived) }
+	at := b.now()
+	apply := func() error { return b.applyArchive(id, archived, at) }
 	if err := apply(); err != nil {
 		return err
 	}

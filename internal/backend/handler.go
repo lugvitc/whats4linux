@@ -69,8 +69,14 @@ func (b *Backend) handleBuiltin(evt any) {
 	case *events.Mute:
 		// Mutes set on other devices, including during app-state full sync.
 		_ = b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
+	case *events.UnarchiveChatsSetting:
+		if v.Action != nil && v.Action.UnarchiveChats != nil {
+			if err := b.st().SetAutoUnarchive(v.Action.GetUnarchiveChats(), v.Timestamp); err != nil {
+				b.log.Warnf("persist auto-unarchive: %v", err)
+			}
+		}
 	case *events.Archive:
-		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived())
+		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived(), v.Timestamp)
 	case *events.Pin:
 		_ = b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
 	case *events.MarkChatAsRead:
@@ -320,6 +326,13 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
+	if live && !hidden && !m.FromMe && !m.Kind.IsNotice() && !c.noBump {
+		changed, err := b.st().UnarchiveOnMessage(m.ChatID, m.At)
+		b.warnIf(err, "auto-unarchive", m)
+		if changed {
+			b.publishChatUpdate(m.ChatID)
+		}
+	}
 	if live && !hidden {
 		pub := []model.Message{m} // enriched copy; m stays as stored
 		b.enrich(m.ChatID, pub)
@@ -479,8 +492,8 @@ func mutedUntil(muted bool, end int64) time.Time {
 	}
 }
 
-func (b *Backend) applyArchive(chatID string, archived bool) error {
-	if err := b.st().UpsertChat(store.ChatPatch{JID: chatID, Archived: &archived}); err != nil {
+func (b *Backend) applyArchive(chatID string, archived bool, at time.Time) error {
+	if err := b.st().SetArchive(chatID, archived, at); err != nil {
 		b.log.Warnf("persist archive %s: %v", chatID, err)
 		return err
 	}
