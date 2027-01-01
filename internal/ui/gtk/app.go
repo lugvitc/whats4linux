@@ -23,6 +23,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/notify"
+	"github.com/lugvitc/whats4linux/internal/updater"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -57,6 +58,7 @@ const (
 
 // Options configures Run.
 type Options struct {
+	Version       string // version stamped into the binary at build time
 	Theme         string // "system" | "light" | "dark"
 	CSSDevDir     string // "" = embedded CSS; else load dir/*.css and live-reload
 	Screenshot    string // "" = interactive; else write PNG and exit
@@ -89,6 +91,13 @@ type Options struct {
 	// Show names a registered screenshot action (registerScreenshotAction)
 	// run before the screenshot is taken ("" = none; needs Screenshot).
 	Show string
+
+	// Updates looks for newer versions (nil: a build that is never told to
+	// update, such as a local one, and tests).
+	Updates *updater.Manager
+	// AutoUpdateCheck lets Updates check once a day, if the user's setting
+	// allows it. Without it only the button in the settings checks.
+	AutoUpdateCheck bool
 
 	// prefs are the saved settings loaded by RunOpen (nil = defaults).
 	prefs *model.Settings

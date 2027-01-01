@@ -99,6 +99,7 @@ func openReal(dirs dataDirs, log waLog.Logger) (model.Backend, error) {
 		log.Infof("removed legacy data: %s", p)
 	}
 	logCleanupErrors(log, err)
+	keepWayBack(dirs, log)
 	b, err := newBackend(backend.Options{ConfigDir: dirs.config, CacheDir: dirs.cache, Log: log, Wake: wake.Watch})
 	if err != nil {
 		return nil, fmt.Errorf("open backend: %w", err)

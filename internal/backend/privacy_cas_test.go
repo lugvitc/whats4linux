@@ -499,10 +499,7 @@ func TestPrivacyPhoneChangeOlderThanSave(t *testing.T) {
 	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}) // captured now
 	time.Sleep(10 * time.Millisecond)
 	settingsSvcMu.Unlock()
-	// Make the worker see a save between capture and apply.
-	b.privacy.mu.Lock()
-	b.privacy.latest, b.privacy.latestS, b.privacy.running = &types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, b.privacy.saveGen, true
-	b.privacy.mu.Unlock()
+	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}) // again, maybe while the worker runs
 	waitPrivacyIdle(t, b)
 	setLocalReadReceipts(t, true)
 	pw.pmu.Lock()
@@ -513,14 +510,11 @@ func TestPrivacyPhoneChangeOlderThanSave(t *testing.T) {
 	if !reconcile || rrStored() != true {
 		t.Fatalf("older change applied: reconcile %v stored %v", reconcile, rrStored())
 	}
-	// Through the worker: reconciled from the server.
-	b.privacy.mu.Lock()
-	gen := b.privacy.saveGen
-	b.privacy.mu.Unlock()
-	b.notePrivacyChange(types.PrivacySettings{ReadReceipts: types.PrivacySettingNone})
-	b.privacy.mu.Lock()
-	b.privacy.latestS = gen - 1 // as if captured before the last save
-	b.privacy.mu.Unlock()
+	// Through the worker: reconciled from the server. It may start at once, so
+	// the change must be an old one from the beginning.
+	b.queuePrivacyWork(func(w *privacyWork) {
+		w.latest, w.latestS = &types.PrivacySettings{ReadReceipts: types.PrivacySettingNone}, w.saveGen-1
+	})
 	waitPrivacyIdle(t, b)
 	if rrStored() != true {
 		t.Fatalf("stored %v", rrStored())

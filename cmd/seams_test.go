@@ -92,8 +92,8 @@ func TestStartRealResolvesDirs(t *testing.T) {
 	if code := startReal(gtkConfig{}); code != 0 {
 		t.Fatalf("code %d", code)
 	}
-	if len(*runs) != 1 || !(*runs)[0].Unique {
-		t.Fatalf("runs %+v", *runs)
+	if len(*runs) != 1 || !(*runs)[0].Unique || !(*runs)[0].AutoUpdateCheck || (*runs)[0].Updates != nil {
+		t.Fatalf("runs %+v", *runs) // a local build has no updater
 	}
 	if len(opened) != 2 || opened[0] != misc.ConfigDir || opened[1] != filepath.Join(cache, misc.APP_NAME) {
 		t.Fatalf("opened %v", opened)

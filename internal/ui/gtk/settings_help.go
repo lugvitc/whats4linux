@@ -5,8 +5,6 @@ package gtkui
 // the licence.
 
 import (
-	"runtime/debug"
-
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
@@ -20,23 +18,20 @@ const (
 	settingsSourceURL  = "https://github.com/lugvitc/whats4linux"
 )
 
-// settingsBuildInfo is debug.ReadBuildInfo (tests replace it).
-var settingsBuildInfo = debug.ReadBuildInfo
-
-// settingsVersion is the version shown in Help: the main module's
-// version, or "development build" for a local build.
-func settingsVersion() string {
-	info, ok := settingsBuildInfo()
-	if !ok || info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+// settingsVersion is the version shown in Help: the one stamped into the
+// program, as the version command prints it, or "development build" for a
+// local build.
+func settingsVersion(h *Host) string {
+	if h == nil || h.u == nil || h.u.opts.Version == "" || h.u.opts.Version == "0.0.0" {
 		return i18n.T("development build")
 	}
-	return info.Main.Version
+	return h.u.opts.Version
 }
 
 func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	col := newSettingsColumn("settings-help")
 	sc.build(col, settingsHelpRows(sc.Host))
-	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion()))
+	v := newSettingsParagraph(i18n.Tf("Whats4Linux %s", settingsVersion(sc.Host)))
 	v.AddCSSClass("settings-version")
 	mouseSelectable(v) // copyable, but no Tab stop (label_select.go)
 	col.Append(v)
@@ -46,12 +41,16 @@ func newSettingsHelp(sc *settingsCtx) gtk.Widgetter {
 	return col
 }
 
-func settingsHelpRows(*Host) []settingsRow {
+func settingsHelpRows(h *Host) []settingsRow {
 	link := func(url string) func(*settingsCtx) { return func(*settingsCtx) { openLinkFn(url) } }
-	return []settingsRow{
+	rows := []settingsRow{
 		settingsLinkRow("help-centre", iconSettingsHelp, i18n.T("Help centre"), link(settingsHelpURL)),
 		settingsLinkRow("report", iconInfoReport, i18n.T("Report a problem"), link(settingsIssuesURL)),
 		settingsLinkRow("privacy-policy", iconSettingsLock, i18n.T("Privacy policy"), link(settingsPrivacyURL)),
 		settingsLinkRow("source", iconSettingsCode, i18n.T("Source code"), link(settingsSourceURL)),
 	}
+	if updatesOf(h) != nil {
+		rows = append(rows, settingsUpdatesRow())
+	}
+	return rows
 }
