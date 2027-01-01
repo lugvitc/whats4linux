@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -40,7 +41,7 @@ func (p *chatInfoPanel) changeGroup(c model.GroupChange, done func(bool)) {
 			p.h.Toast(i18n.T("Couldn’t update the group. Check your permissions and connection."))
 		} else if r.failed > 0 {
 			if c.Action == model.AddMembers {
-				p.h.Toast(i18n.Tf("Couldn’t add %d people. Try sharing the invite link.", r.failed))
+				p.h.Toast(fmt.Sprintf(i18n.N("Couldn’t add %d person. Try sharing the invite link.", "Couldn’t add %d people. Try sharing the invite link.", r.failed), r.failed))
 			} else {
 				p.h.Toast(i18n.T("WhatsApp declined this change."))
 			}

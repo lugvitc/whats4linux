@@ -67,11 +67,40 @@ func TestLoadSavedSettingsLanguage(t *testing.T) {
 	}
 }
 
+// A new user gets the system's language when there is a catalog for it, and
+// the setting stays "system": it follows a later change.
+func TestLoadSavedSettingsSystemLanguage(t *testing.T) {
+	langTestCatalog.Do(func() { i18n.Register("x-langtest", "Langtest Name", map[string]string{}) })
+	prev := i18n.Current()
+	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
+	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		t.Setenv(k, "")
+	}
+	for _, c := range []struct{ languages, want string }{
+		{"x_LANGTEST.UTF-8", "x-langtest"},
+		{"sv_FI.UTF-8:en", "sv"},
+		{"en_GB:sv", "en"},
+		{"tlh", "en"},
+		{"C", "en"},
+	} {
+		t.Setenv("LANGUAGE", c.languages)
+		_ = i18n.SetLanguage("en")
+		buf := langTestLog(t)
+		b := newExtBackend()
+		s := model.DefaultSettings()
+		b.settings = &s
+		got := loadSavedSettings(settingsBackend{b})
+		if got == nil || got.Language != model.LanguageSystem || i18n.Current() != c.want || buf.Len() != 0 {
+			t.Errorf("%s: language %q, want %q (prefs %+v, logged %q)", c.languages, i18n.Current(), c.want, got, buf)
+		}
+	}
+}
+
 // TestLanguageIndex: the settings dropdown shows the saved language
 // whether it holds a code or a name; unknown values select nothing.
 func TestLanguageIndex(t *testing.T) {
-	langs := []i18n.Language{{Tag: "en", Name: "English"}, {Tag: "de", Name: "Deutsch"}}
-	for in, want := range map[string]int{"en": 0, "English": 0, "EN": 0, "de": 1, "xx": -1, "": -1} {
+	langs := []i18n.Language{{Tag: "system", Name: "System default"}, {Tag: "en", Name: "English"}, {Tag: "de", Name: "Deutsch"}}
+	for in, want := range map[string]int{"system": 0, "en": 1, "English": 1, "EN": 1, "de": 2, "xx": -1, "": -1} {
 		if got := languageIndex(langs, in); got != want {
 			t.Errorf("languageIndex(%q) = %d; want %d", in, got, want)
 		}

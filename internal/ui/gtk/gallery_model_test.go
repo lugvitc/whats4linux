@@ -42,14 +42,6 @@ func TestGalleryMonthLabel(t *testing.T) {
 	}
 }
 
-func TestGalleryMonthName(t *testing.T) {
-	for m := time.January; m <= time.December; m++ {
-		if got := galleryMonthName(m); got != m.String() {
-			t.Errorf("%v: %q", m, got)
-		}
-	}
-}
-
 func gmsg(id string, at time.Time) model.Message {
 	return model.Message{ID: id, At: at, Kind: model.KindImage}
 }
@@ -293,13 +285,7 @@ func TestGalleryDurationAndThumbPath(t *testing.T) {
 	}
 }
 
-func TestGalleryDateAndMonths(t *testing.T) {
-	want := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
-	for m := time.January; m <= time.December; m++ {
-		if got := galleryMonthAbbr(m); got != want[m-1] {
-			t.Errorf("%v: %q", m, got)
-		}
-	}
+func TestGalleryDate(t *testing.T) {
 	if got := galleryDate(time.Date(2026, time.May, 9, 0, 0, 0, 0, time.UTC)); got != "9 May 2026" {
 		t.Errorf("date %q", got)
 	}

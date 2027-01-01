@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/lugvitc/whats4linux/packaging"
 )
 
 func envOf(m map[string]string) func(string) string {
@@ -42,7 +44,7 @@ func TestIntegrate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(icon, appIcon) {
+	if !bytes.Equal(icon, packaging.Icon) {
 		t.Fatal("installed icon does not match the embedded icon")
 	}
 
@@ -162,17 +164,36 @@ func TestIntegrateSkips(t *testing.T) {
 	}
 }
 
-func TestAppIconMatchesSource(t *testing.T) {
-	for _, path := range []string{
-		filepath.Join("..", "..", "build", "appicon.png"),
-		filepath.Join("..", "..", "packaging", "AppImage", "AppDir", "usr", "share", "hicolor", "512x512", "apps", AppID+".png"),
-	} {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+// The builds for other systems make their icons from this copy.
+func TestBuildIconMatchesPackaged(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "build", "appicon.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, packaging.Icon) {
+		t.Fatal("build/appicon.png differs from the packaged icon")
+	}
+}
+
+// A standalone build installs the launcher of the packages; only the paths
+// are its own.
+func TestDesktopEntryIsThePackagedOne(t *testing.T) {
+	got, mark, ok := strings.Cut(desktopEntry("/opt/w4l", "/icons/w4l.png"), marker)
+	if !ok || strings.Count(mark, "\n") != 1 {
+		t.Fatalf("no marker line: %q", mark)
+	}
+	want, own := strings.Split(packaging.DesktopEntry, "\n"), strings.Split(got, "\n")
+	if len(own) != len(want) || want[len(want)-1] != "" {
+		t.Fatalf("%d lines, packaged %d:\n%s", len(own), len(want), got)
+	}
+	changed := map[string]string{}
+	for i := range want {
+		if own[i] != want[i] {
+			changed[want[i]] = own[i]
 		}
-		if !bytes.Equal(data, appIcon) {
-			t.Fatalf("%s differs from embedded appicon.png", path)
-		}
+	}
+	if len(changed) != 2 || changed["Exec=whats4linux"] != `Exec="/opt/w4l"` && changed["Exec=whats4linux"] != "Exec=/opt/w4l" ||
+		changed["Icon="+AppID] != "Icon=/icons/w4l.png" {
+		t.Fatalf("changed lines: %q", changed)
 	}
 }

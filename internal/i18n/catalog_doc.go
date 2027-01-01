@@ -26,12 +26,16 @@ package i18n
 //   - Keys are msgids exactly as written in the source (string literals
 //     passed to T, Tf and N, or the msgid constants and registered labels
 //     that reach them); a missing key shows the English text.
-//   - Tf keys keep their verbs: the translation must use the same verbs in
-//     the same order ("%d of %d" → "%d de %d").
-//   - The language is chosen at startup (Settings → General → Language
-//     takes effect after a restart).
+//   - Tf keys keep their verbs: the translation must use the same verbs
+//     ("%d of %d" → "%d de %d"). To change their order, number them
+//     ("%d of %s" → "%[2]s: %[1]d").
+//   - The language is chosen at startup: the one the user picked in
+//     Settings → General → Language, or else the system's (Match). A change
+//     takes effect after a restart.
 //
 // catalog_lint_test.go checks the source and the catalogs: T, Tf and N
 // must get a literal (or msgid constant) as msgid, so every text can be
 // found, and a catalog may hold no key that no source file uses any more
-// (stale). It logs how much of the source each language translates.
+// (stale). With go test -v it lists the texts each language lacks.
+// catalog_test.go compares every translation with its msgid: same verbs,
+// same markup.

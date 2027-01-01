@@ -16,9 +16,6 @@ func channelProfileSubtitle(m model.ChannelSummary, region string) string {
 	if !channelCountKnown(m) {
 		return title
 	}
-	if m.Followers == 1 {
-		return title + " · " + i18n.T("1 follower")
-	}
 	n := strconv.Itoa(m.Followers)
 	for i := len(n) - 3; i > 0; {
 		n = n[:i] + "," + n[i:]
@@ -28,7 +25,7 @@ func channelProfileSubtitle(m model.ChannelSummary, region string) string {
 			i -= 3
 		}
 	}
-	return title + " · " + i18n.Tf("%s followers", n)
+	return title + " · " + channelFollowers(m.Followers, n)
 }
 
 func (s *profileSection) channelHeader() {

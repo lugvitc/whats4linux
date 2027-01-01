@@ -638,6 +638,21 @@ func TestPollDialogSend(t *testing.T) {
 	)...)
 }
 
+// The end date is typed and read back in the app's language.
+func TestPollEndMonthInTheAppsLanguage(t *testing.T) {
+	testUI(t)
+	useTestLanguage(t, "x-polltest", map[string]string{"January": "Jänner", "March": "MARÇO"})
+	d := &pollDialog{endYear: gtk.NewEntry(), endMonth: gtk.NewEntry(), endDay: gtk.NewEntry()}
+	d.endYear.SetText("2027")
+	d.endDay.SetText("31")
+	for text, want := range map[string]int{"Jänner": 1, " jänner ": 1, "março": 3, "May": 5, "January": 0, "": 0} {
+		d.endMonth.SetText(text)
+		if got := d.endMonthNumber(); got != want || d.validEndDate() != (want != 0) {
+			t.Errorf("%q: month %d, want %d; valid %v", text, got, want, d.validEndDate())
+		}
+	}
+}
+
 func TestPollEndDateValidation(t *testing.T) {
 	testUI(t)
 	d := &pollDialog{endYear: gtk.NewEntry(), endMonth: gtk.NewEntry(), endDay: gtk.NewEntry(), endHour: gtk.NewEntry(), endMinute: gtk.NewEntry(), endPeriod: gtk.NewEntry()}

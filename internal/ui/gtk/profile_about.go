@@ -18,7 +18,7 @@ func aboutUntil(until time.Time) string {
 	}
 	day := view.Date(until)
 	if time.Until(until) <= 7*24*time.Hour {
-		day = until.Weekday().String()
+		day = view.WeekdayName(until.Weekday())
 	}
 	return i18n.Tf("Until %s at %s", day, view.Clock(until))
 }

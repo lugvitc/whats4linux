@@ -65,7 +65,11 @@ func eventPicker(icon iconDef, label string, content gtk.Widgetter) *gtk.MenuBut
 	return menu
 }
 
-func eventInputDate(t time.Time) string { return t.Format("2 January 2006") }
+// eventInputDate spells out the month: in a field to fill in, day and month
+// must not be mixed up.
+func eventInputDate(t time.Time) string {
+	return i18n.Tf("%[1]d %[2]s %[3]d", t.Day(), view.MonthName(t.Month()), t.Year())
+}
 
 func (d *eventDateTime) set(t time.Time) {
 	d.day = t.Local()

@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"strings"
 	"time"
@@ -244,10 +245,7 @@ func (d *eventDetails) renderGuests(guests []model.EventGuest) {
 	if len(guests) == 0 {
 		n = d.ev.Going + d.ev.Maybe
 	}
-	d.summary.SetText(i18n.Tf("%d people responded", n))
-	if n == 1 {
-		d.summary.SetText(i18n.T("1 person responded"))
-	}
+	d.summary.SetText(fmt.Sprintf(i18n.N("%d person responded", "%d people responded", n), n))
 	for _, k := range []model.EventRSVP{model.EventRSVPGoing, model.EventRSVPMaybe, model.EventRSVPDeclined, model.EventRSVPNone} {
 		rows := buckets[k]
 		if len(rows) == 0 {
@@ -256,11 +254,7 @@ func (d *eventDetails) renderGuests(guests []model.EventGuest) {
 		header := gtk.NewBox(gtk.OrientationHorizontal, 8)
 		header.AddCSSClass("event-guest-heading")
 		header.Append(eventLabel(eventRSVPLabel(k), "event-header-text"))
-		count := i18n.Tf("%d people", len(rows))
-		if len(rows) == 1 {
-			count = i18n.T("1 person")
-		}
-		l := gtk.NewLabel(count)
+		l := gtk.NewLabel(fmt.Sprintf(i18n.N("%d person", "%d people", len(rows)), len(rows)))
 		l.AddCSSClass("event-muted")
 		header.Append(l)
 		d.list.Append(header)

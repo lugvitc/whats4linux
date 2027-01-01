@@ -494,8 +494,9 @@ phone number. Manage reserved usernames on your phone.
 - **General** includes language, font size, start at login, close to tray,
   theme and [renderer](#rendering-and-memory). Change text size with
   `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
-  `Ctrl+Shift+D`. Only translated languages appear. Restart to apply
-  language or renderer changes. The `GSK_RENDERER` environment variable
+  `Ctrl+Shift+D`. Until you choose a language, the app uses the one of your
+  system if it is translated. Restart to apply language or renderer
+  changes. The `GSK_RENDERER` environment variable
   overrides the saved renderer.
 - **Account** lets you turn on notifications when a contact's security code changes.
 - **Privacy** controls who can see your last seen, online status, profile

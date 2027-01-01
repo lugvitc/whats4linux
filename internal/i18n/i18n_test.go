@@ -3,19 +3,21 @@ package i18n
 import (
 	"errors"
 	"fmt"
-	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
 
-// reset snapshots the registry and the current language and restores both
-// after the test, whatever it registered or selected.
+// reset gives the test a registry with English only, whatever catalogs the
+// app has, and restores the registry and the current language after it.
 func reset(t *testing.T) {
 	t.Helper()
 	mu.Lock()
-	saved := maps.Clone(langs)
+	saved, cur := langs, current.Load()
+	langs = map[string]*language{english.Tag: english}
+	current.Store(english)
 	mu.Unlock()
-	cur := current.Load()
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -55,26 +57,9 @@ func TestRegisterSetLanguage(t *testing.T) {
 	})
 	Register("ar", "العربية", map[string]string{"Settings": "الإعدادات"})
 	Register("de-AT", "Deutsch (Österreich)", nil)
-	got := Languages()
-	if got[0] != (Language{"en", "English"}) {
-		t.Fatalf("Languages = %v; want English first", got)
-	}
-	var mine []Language
-	for _, l := range got[1:] {
-		if l.Tag == "en" {
-			t.Fatalf("English listed twice: %v", got)
-		}
-		if l.Tag == "ar" || l.Tag == "de" || l.Tag == "de-AT" {
-			mine = append(mine, l)
-		}
-	}
-	if fmt.Sprint(mine) != fmt.Sprint([]Language{{"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}) {
+	want := []Language{{"en", "English"}, {"ar", "العربية"}, {"de", "Deutsch"}, {"de-AT", "Deutsch (Österreich)"}}
+	if got := Languages(); !slices.Equal(got, want) { // English first, then by tag
 		t.Fatalf("Languages = %v", got)
-	}
-	for i := 2; i < len(got); i++ {
-		if got[i-1].Tag >= got[i].Tag {
-			t.Fatalf("not sorted by tag after en: %v", got)
-		}
 	}
 	if err := SetLanguage("de"); err != nil {
 		t.Fatal(err)
@@ -275,5 +260,46 @@ func TestResolve(t *testing.T) {
 	}
 	if DefaultTag != "en" {
 		t.Fatalf("DefaultTag = %q", DefaultTag)
+	}
+}
+
+func TestMatch(t *testing.T) {
+	reset(t)
+	for _, tag := range []string{"de", "de-AT", "no", "pt-BR", "sr-Latn", "zh-Hans", "zh-Hant"} {
+		Register(tag, tag, nil)
+	}
+	for _, c := range []struct {
+		locales string // as GLib lists them, best first
+		want    string
+	}{
+		{"de_DE.UTF-8 de_DE de.UTF-8 de C", "de"},
+		{"de_AT.UTF-8 de_AT de C", "de-AT"},
+		{"de_CH@euro de C", "de"},
+		{"DE", "de"},
+		{"de-at", "de-AT"},
+		{"pt_BR.UTF-8 pt_BR pt C", "pt-BR"},
+		{"pt_PT.UTF-8 pt_PT pt C", "pt-BR"}, // the nearest there is
+		{"nb_NO.UTF-8 nb_NO nb C", "no"},
+		{"zh_TW.UTF-8 zh_TW zh C", "zh-Hant"},
+		{"zh_HK zh C", "zh-Hant"},
+		{"zh_CN.UTF-8 zh_CN zh C", "zh-Hans"},
+		{"nl_NL nl C", "en"}, // related to German, but another language
+		{"en_GB.UTF-8 en_GB en C", "en"},
+		{"fr_FR fr de C", "de"}, // LANGUAGE=fr_FR:de
+		{"en_US en de C", "en"}, // English before German
+		{"fr_FR.UTF-8 fr_FR fr C", "en"},
+		{"dev_XX d", "en"}, // only whole language codes count
+		{"C", "en"},
+		{"POSIX", "en"},
+		{"C.UTF-8 C", "en"},
+		{"", "en"},
+		{". @ _ -", "en"},
+	} {
+		if got := Match(strings.Split(c.locales, " ")); got != c.want {
+			t.Errorf("Match(%s) = %q, want %q", c.locales, got, c.want)
+		}
+	}
+	if got := Match(nil); got != DefaultTag {
+		t.Errorf("Match(nil) = %q", got)
 	}
 }
