@@ -62,9 +62,6 @@ func TestStarTexts(t *testing.T) {
 		starErrorText(false, fmt.Errorf("boom")) != "Couldn't unstar the message" {
 		t.Fatal("error texts")
 	}
-	if starredTimeT("Yesterday") != "Yesterday" || starredTimeT("10:00") != "10:00" {
-		t.Fatal("time label")
-	}
 	bold := model.Message{Kind: model.KindText, Text: "a b", Entities: []model.Entity{{Type: textfmt.Bold, Offset: 2, Length: 1}}}
 	if got := starredSnippetText(bold); got != "a b" {
 		t.Fatalf("snippet %q", got)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 type businessEditor struct {
@@ -43,24 +45,11 @@ type businessEditor struct {
 var businessDays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
 func businessDayLabel(key string) string {
-	switch key {
-	case "mon":
-		return i18n.T("Monday")
-	case "tue":
-		return i18n.T("Tuesday")
-	case "wed":
-		return i18n.T("Wednesday")
-	case "thu":
-		return i18n.T("Thursday")
-	case "fri":
-		return i18n.T("Friday")
-	case "sat":
-		return i18n.T("Saturday")
-	case "sun":
-		return i18n.T("Sunday")
-	default:
+	i := slices.Index(businessDays, key)
+	if i < 0 {
 		return key
 	}
+	return view.WeekdayName(time.Weekday((i + 1) % 7)) // the list starts on Monday
 }
 
 const (

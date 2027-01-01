@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -91,6 +92,19 @@ func TestTrayHelperEnvironment(t *testing.T) {
 	if !slices.Contains(b.env, "W4L_USER_VAR=kept") {
 		t.Fatalf("user variable dropped: %v", b.env)
 	}
+}
+
+// useTestLanguage switches the app to a made-up language for one test.
+func useTestLanguage(t *testing.T, tag string, catalog map[string]string) {
+	t.Helper()
+	if !slices.ContainsFunc(i18n.Languages(), func(l i18n.Language) bool { return l.Tag == tag }) { // -count
+		i18n.Register(tag, tag, catalog)
+	}
+	prev := i18n.Current()
+	if err := i18n.SetLanguage(tag); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
 }
 
 // trayWindowBackend records the window states reported for the tray menu.

@@ -421,7 +421,7 @@ func newEventCardRow(ev model.CalendarEvent, showDate, isPast bool) *gtk.ListBox
 	dateCol.SetVAlign(gtk.AlignStart)
 	if showDate && !ev.StartAt.IsZero() {
 		st := ev.StartAt.Local()
-		month := gtk.NewLabel(st.Month().String()[:3])
+		month := gtk.NewLabel(view.MonthAbbr(st.Month()))
 		month.AddCSSClass("events-date-month")
 		if isPast {
 			month.AddCSSClass("past")
