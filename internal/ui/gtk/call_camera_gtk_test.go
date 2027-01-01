@@ -459,7 +459,7 @@ func TestCallCameraWithFakeBackend(t *testing.T) {
 		registerCallExtensions()
 		pRing := callRingLoop
 		t.Cleanup(func() { callRingLoop = pRing })
-		callRingLoop = func(*Host, soundKind) func() { return func() {} }
+		callRingLoop = func(*Host, soundKind, string) func() { return func() {} }
 	}
 	act := func(b callButton) uiStep {
 		return camDo("act", func(u *ui) { callCtlOf(u.c.host()).act(b) })

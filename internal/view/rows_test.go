@@ -258,3 +258,26 @@ func TestConsecutiveInvites(t *testing.T) {
 		t.Fatalf("missing sender on consecutive invites: %+v", rows)
 	}
 }
+
+func TestDaySeparator(t *testing.T) {
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		at         time.Time
+		key, label string
+	}{
+		{now, "d_2026-12-11", "Today"},
+		{time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), "d_2026-12-11", "Today"},
+		{time.Date(2026, 12, 10, 23, 59, 59, 0, time.UTC), "d_2026-12-10", "Yesterday"},
+		{time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), "d_2026-12-05", "Saturday"},
+		{time.Date(2025, 1, 2, 12, 0, 0, 0, time.UTC), "d_2025-01-02", Date(time.Date(2025, 1, 2, 12, 0, 0, 0, time.UTC))},
+		{now.Add(24 * time.Hour), "d_2026-12-12", Date(now.Add(24 * time.Hour))}, // a clock running behind
+	} {
+		got := DaySeparator(tt.at, now)
+		if got.Kind != RowSeparator || got.Key != tt.key || got.Label != tt.label || got.Msg != nil {
+			t.Errorf("DaySeparator(%v) = %+v, want key %q label %q", tt.at, got, tt.key, tt.label)
+		}
+		if rows := BuildRows([]model.Message{{ID: "m", At: tt.at}}, now); rows[0].Key != got.Key || rows[0].Label != got.Label {
+			t.Errorf("BuildRows separator %+v, want %+v", rows[0], got)
+		}
+	}
+}

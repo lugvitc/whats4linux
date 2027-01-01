@@ -98,6 +98,9 @@ type storyViewer struct {
 	tickets   []func()     // cancel the current update's loads
 	fullShown bool         // the picture or video (not just its thumbnail) is shown
 	video     *mediaStream // the current video update's stream (nil: none)
+	videoGIF  bool         // it never has sound
+	replaced  *mediaStream // setMuted: shows its last picture until video is ready
+	resume    float64      // setMuted: where video goes on (0..1)
 	mapped    bool
 	closed    bool
 	paged     bool // shown with Host.ShowPage: the picture clears once the page has faded out
@@ -542,7 +545,7 @@ func (v *storyViewer) startVideo(path string, muted bool) {
 		v.fail()
 		return
 	}
-	v.video = s
+	v.video, v.videoGIF = s, muted
 	v.p.SetVideo(true)
 	s.OnChange(v.videoChanged)
 	v.sync()
@@ -590,7 +593,66 @@ func (v *storyViewer) releaseVideo() {
 	}
 	v.video.Release()
 	v.video = nil
+	v.replaced.Release()
+	v.replaced = nil
 	v.pic.SetPaintable(nil)
+}
+
+// setMuted mutes or unmutes the videos of this viewer. A stream's sound is
+// fixed when it opens, so the current video opens again and goes on where
+// it was; until that is ready its last picture stays.
+func (v *storyViewer) setMuted(muted bool) {
+	v.muted = muted
+	old := v.video
+	if old == nil || v.videoGIF || v.closed {
+		return
+	}
+	s := newPlayerStream(old.Path(), muted, false)
+	if err := s.Error(); err != nil {
+		log.Printf("status video %s: %v", s.Path(), err)
+		s.Release()
+		return
+	}
+	if v.replaced == nil {
+		v.replaced, v.resume = old, 0
+		if pos, dur := old.Position(); dur > 0 {
+			v.resume = float64(pos) / float64(dur)
+		}
+		old.OnChange(nil)
+		old.Pause()
+	} else {
+		old.Release() // pressed again before it was ready
+	}
+	v.video = s
+	sought := false
+	s.OnChange(func() {
+		if s.Error() == nil {
+			if !s.Prepared() {
+				return
+			}
+			if !sought {
+				sought = true
+				s.Seek(v.resume)
+			}
+			if s.Seeking() {
+				return
+			}
+		}
+		v.videoReplaced()
+	})
+}
+
+// videoReplaced lets the stream opened by setMuted take over.
+func (v *storyViewer) videoReplaced() {
+	s := v.video
+	s.OnChange(v.videoChanged)
+	if v.fullShown && v.current().Kind == model.KindVideo {
+		v.pic.SetPaintable(s.Paintable())
+	}
+	v.replaced.Release()
+	v.replaced = nil
+	v.syncVideo()
+	v.videoChanged()
 }
 
 // loadThumb shows the update's thumbnail unless the full picture is
@@ -814,7 +876,7 @@ func (v *storyViewer) sync() {
 
 func (v *storyViewer) syncVideo() {
 	s := v.video
-	if s == nil {
+	if s == nil || v.replaced != nil {
 		return
 	}
 	if !v.closed && v.mapped && !v.p.Paused() {

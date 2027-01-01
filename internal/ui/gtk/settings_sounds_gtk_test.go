@@ -55,7 +55,10 @@ func TestNotifyBannerGate(t *testing.T) {
 	runUISteps(t, b, Options{}, steps(
 		stepLoaded,
 		uiStep{"switch off: sound only", func(u *ui) bool {
-			prefTestApply(u, func(s *model.Settings) { s.MessageNotifications, s.IncomingSounds = false, true })
+			prefTestApply(u, func(s *model.Settings) {
+				s.MessageNotifications, s.IncomingSounds = false, true
+				s.IncomingMessageSound = model.SoundPresetSoft
+			})
 			b.events <- note("alice@s.whatsapp.net")
 			mark = time.Now()
 			return true
@@ -64,7 +67,7 @@ func TestNotifyBannerGate(t *testing.T) {
 			if len(*played) == 0 || time.Since(mark) < 300*time.Millisecond {
 				return false
 			}
-			if len(*sent) != 0 || !slices.Equal(*played, []soundKind{soundIncoming}) {
+			if len(*sent) != 0 || !slices.Equal(*played, []soundKind{soundIncomingSoft}) {
 				failf("switch off: sent %v played %v", *sent, *played)
 			}
 			return true

@@ -18,6 +18,8 @@ func m6sTestCustom() model.Settings {
 	s.ReadReceipts, s.BlockUnknown, s.DisableLinkPreviews = false, true, true
 	s.ShowPreviews, s.ShowReactionNotifications, s.StatusReactions = false, false, false
 	s.CallNotifications, s.IncomingCallSounds, s.IncomingSounds, s.OutgoingSounds = false, false, false, false
+	s.IncomingCallRingtone, s.IncomingMessageSound = model.SoundPresetPhone, model.SoundPresetSoft
+	s.IncomingCallSoundFile, s.IncomingMessageSoundFile = "call-custom.ogg", "message-custom.wav"
 	s.StartAtLogin, s.MinimizeToTray = true, true
 	s.SpellCheck, s.ReplaceTextWithEmojis, s.EnterIsSend = false, false, false
 	s.ReplyToSelection = true
@@ -55,13 +57,13 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 	m := settingsToMap(nil, m6sTestCustom())
 	for _, k := range []string{keyTheme, keyThemeColors, keyReadReceipts, keyBlockUnknown, keyDisableLinkPreviews,
 		keyShowPreviews, keyShowReactionNotifications, keyStatusReactions, keyCallNotifications, keyIncomingCallSounds,
-		keyIncomingSounds, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyLanguage, keyFontScale,
+		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyLanguage, keyFontScale,
 		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %s not written", k)
 		}
 	}
-	if len(m) != 22 {
+	if len(m) != 26 {
 		t.Errorf("%d keys written", len(m))
 	}
 	// MessageNotifications off is not read back from the map.
@@ -114,6 +116,24 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"fontScale negative", map[string]any{keyFontScale: -150.0}, nil},
 		{"theme blue", map[string]any{keyTheme: "blue"}, nil},
 		{"theme number", map[string]any{keyTheme: 1}, nil},
+		{"call ringtone unknown", map[string]any{keyIncomingCallRingtone: "unknown"}, nil},
+		{"call ringtone wrong type", map[string]any{keyIncomingCallRingtone: 1}, nil},
+		{"call ringtone", map[string]any{keyIncomingCallRingtone: model.SoundPresetPhone}, func(s *model.Settings) { s.IncomingCallRingtone = model.SoundPresetPhone }},
+		{"call ringtone of messages", map[string]any{keyIncomingCallRingtone: model.SoundPresetSoft}, nil},
+		{"call ringtone custom without file", map[string]any{keyIncomingCallRingtone: model.SoundPresetCustom}, nil},
+		{"call ringtone custom with file", map[string]any{keyIncomingCallRingtone: model.SoundPresetCustom, keyIncomingCallSoundFile: "call.ogg"}, func(s *model.Settings) {
+			s.IncomingCallRingtone, s.IncomingCallSoundFile = model.SoundPresetCustom, "call.ogg"
+		}},
+		{"call sound path too long", map[string]any{keyIncomingCallSoundFile: strings.Repeat("a", 4097)}, nil},
+		{"call sound path wrong type", map[string]any{keyIncomingCallSoundFile: 1}, nil},
+		{"message sound unknown", map[string]any{keyIncomingMessageSound: "unknown"}, nil},
+		{"message sound wrong type", map[string]any{keyIncomingMessageSound: 1}, nil},
+		{"message sound soft", map[string]any{keyIncomingMessageSound: model.SoundPresetSoft}, func(s *model.Settings) { s.IncomingMessageSound = model.SoundPresetSoft }},
+		{"message sound custom without file", map[string]any{keyIncomingMessageSound: model.SoundPresetCustom}, nil},
+		{"message sound custom with file", map[string]any{keyIncomingMessageSound: model.SoundPresetCustom, keyIncomingMessageSoundFile: "message.wav"}, func(s *model.Settings) {
+			s.IncomingMessageSound, s.IncomingMessageSoundFile = model.SoundPresetCustom, "message.wav"
+		}},
+		{"message sound path NUL", map[string]any{keyIncomingMessageSoundFile: "bad\x00path"}, nil},
 		{"language with space", map[string]any{keyLanguage: "en US"}, nil},
 		{"language empty", map[string]any{keyLanguage: ""}, nil},
 		{"language too long", map[string]any{keyLanguage: strings.Repeat("a", 36)}, nil},

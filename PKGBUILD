@@ -2,7 +2,7 @@
 # Maintainer: Archit Arora <arora.archit19@gmail.com>
 
 pkgname=whats4linux-git
-pkgver=r1541.e6aeb78
+pkgver=r1547.7ce2bd7
 pkgrel=1
 pkgdesc='Desktop messaging and calling client built with GTK 4'
 arch=('x86_64')
@@ -11,6 +11,7 @@ license=('AGPL-3.0-or-later')
 depends=('gtk4>=1:4.22' 'libjpeg-turbo' 'libayatana-appindicator' 'ffmpeg'
          'hicolor-icon-theme' 'gst-plugin-gtk4' 'gst-plugins-base' 'gst-plugins-good'
          'gst-plugins-bad' 'gst-libav')
+optdepends=('gst-plugin-pipewire: share the screen in calls')
 makedepends=('git' 'go>=2:1.26.5' 'pkgconf' 'gobject-introspection')
 provides=('whats4linux')
 conflicts=('whats4linux')

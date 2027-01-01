@@ -94,7 +94,7 @@ func TestVoiceChatOfOthers(t *testing.T) {
 	if !c.Group.VoiceChat || c.Group.Caller != "Dad" || c.Group.Joined() != 1 || slices.Contains(groupCallStates(c), model.CallPersonRinging) {
 		t.Fatalf("%+v", c.Group)
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.State == model.CallStateActive && c.Group.Joined() > 1 })

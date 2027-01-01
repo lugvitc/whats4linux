@@ -2,7 +2,7 @@ package voip
 
 import (
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"io"
 	"math"
 	"runtime"
@@ -13,6 +13,8 @@ import (
 
 	"github.com/gen2brain/malgo"
 	meowcaller "github.com/purpshell/meowcaller"
+
+	"github.com/lugvitc/whats4linux/internal/voip/echo"
 )
 
 const numChannels = 1
@@ -31,8 +33,29 @@ type AudioDevices struct {
 	OutputID string        `json:"output_id"`
 }
 
+// callAudioName is what sound servers (and their mixers) call the app's
+// call audio. They remember mute and volume per application name, so with
+// the app's own name a video muted in a chat also silenced the next call.
+const callAudioName = "Whats4Linux calls"
+
+// callAudioConfig names the call audio; unpin once the context is open
+// (miniaudio copies the name).
+func callAudioConfig() (cfg malgo.ContextConfig, unpin func()) {
+	name := append([]byte(callAudioName), 0)
+	pinner := &runtime.Pinner{}
+	pinner.Pin(&name[0])
+	cfg.Pulse.PApplicationName = &name[0]
+	return cfg, pinner.Unpin
+}
+
+func openCallAudio() (*malgo.AllocatedContext, error) {
+	cfg, unpin := callAudioConfig()
+	defer unpin()
+	return malgo.InitContext(nil, cfg, nil)
+}
+
 func ListAudioDevices() (AudioDevices, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return AudioDevices{}, err
 	}
@@ -70,6 +93,8 @@ func collectDevices(ctx *malgo.AllocatedContext, kind malgo.DeviceType, label st
 	return out, nil
 }
 
+var errDeviceGone = errors.New("the audio device is not there")
+
 func lookupDeviceID(ctx *malgo.AllocatedContext, kind malgo.DeviceType, id string) (malgo.DeviceID, error) {
 	if id == "" {
 		return malgo.DeviceID{}, nil
@@ -83,11 +108,11 @@ func lookupDeviceID(ctx *malgo.AllocatedContext, kind malgo.DeviceType, id strin
 			return info.ID, nil
 		}
 	}
-	return malgo.DeviceID{}, fmt.Errorf("audio device %s not found", id)
+	return malgo.DeviceID{}, errDeviceGone
 }
 
 func openMic(deviceID string) (meowcaller.AudioSource, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return nil, err
 	}
@@ -112,10 +137,11 @@ func openMic(deviceID string) (meowcaller.AudioSource, error) {
 	src := newMicSource()
 	src.pinner = &pinner
 	onData := func(_, in []byte, _ uint32) {
+		src.beat()
 		src.capture(in)
 	}
 
-	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{Data: onData})
+	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{Data: onData, Stop: src.stop})
 	if err != nil {
 		pinner.Unpin()
 		_ = ctx.Uninit()
@@ -156,6 +182,7 @@ const (
 )
 
 type micSource struct {
+	heartbeat
 	ctx    *malgo.AllocatedContext
 	dev    *malgo.Device
 	frames chan []float32
@@ -167,6 +194,8 @@ type micSource struct {
 	muted bool
 	acc   []float32
 	hush  int // samples still to replace with silence
+	echo  *echo.Canceller
+	raw   []float32 // as recorded, before echo; kept to reuse its memory
 
 	// Used by ReadFrame only, which the player calls from one goroutine.
 	lastRead time.Time
@@ -185,14 +214,20 @@ func newMicSource() *micSource {
 func (m *micSource) capture(in []byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := 0; i+3 < len(in); i += 4 {
-		var sample float32
+	start := len(m.acc)
+	if m.echo == nil {
+		m.acc = appendSamples(m.acc, in)
+	} else { // also while muted: it would forget the room
+		m.raw = appendSamples(m.raw[:0], in)
+		m.acc = m.echo.Process(m.acc, m.raw)
+	}
+	for i := start; i < len(m.acc); i++ {
 		if m.hush > 0 {
 			m.hush--
 		} else if !m.muted {
-			sample = math.Float32frombits(binary.LittleEndian.Uint32(in[i:]))
+			break
 		}
-		m.acc = append(m.acc, sample)
+		m.acc[i] = 0
 	}
 	for len(m.acc) >= meowcaller.FrameSamples {
 		f := make([]float32, meowcaller.FrameSamples)
@@ -235,9 +270,21 @@ func (m *micSource) SetMuted(muted bool) {
 	m.dropFrames(len(m.frames))
 	if !muted {
 		m.hush = micUnmuteHush
+		if m.echo != nil {
+			m.hush += echoHush
+		}
 		return
 	}
 	m.pushFrame(make([]float32, meowcaller.FrameSamples))
+}
+
+// useEcho has the echo of the speaker taken out from now on.
+func (m *micSource) useEcho(c *echo.Canceller) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.echo = c
+	m.acc = m.acc[:0]
+	m.dropFrames(len(m.frames))
 }
 
 // dropFrames discards up to n of the oldest queued frames.
@@ -273,19 +320,21 @@ func (m *micSource) ReadFrame() ([]float32, error) {
 func (m *micSource) Close() error {
 	m.once.Do(func() {
 		close(m.done) // unblock ReadFrame so a Player switching away is not stuck
-		_ = m.dev.Stop()
-		m.dev.Uninit()
-		_ = m.ctx.Uninit()
-		m.ctx.Free()
-		if m.pinner != nil {
-			m.pinner.Unpin()
-		}
+		release(func() { closeDevice(m.dev, m.ctx, m.pinner) })
 	})
 	return nil
 }
 
+func closeDevice(dev *malgo.Device, ctx *malgo.AllocatedContext, pinner *runtime.Pinner) {
+	_ = dev.Stop()
+	dev.Uninit()
+	_ = ctx.Uninit()
+	ctx.Free()
+	pinner.Unpin()
+}
+
 func openSpeaker(deviceID string) (meowcaller.AudioSink, error) {
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	ctx, err := openCallAudio()
 	if err != nil {
 		return nil, err
 	}
@@ -308,12 +357,11 @@ func openSpeaker(deviceID string) (meowcaller.AudioSink, error) {
 
 	s := &speakerSink{ctx: ctx, pinner: &pinner, ring: newPCMRing(playoutSamples)}
 	onData := func(out, _ []byte, count uint32) {
-		need := int(count)
-		n := s.ring.read(out, need)
-		clear(out[n*4 : need*4])
+		s.beat()
+		s.fill(out[:count*4])
 	}
 
-	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{Data: onData})
+	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{Data: onData, Stop: s.stop})
 	if err != nil {
 		pinner.Unpin()
 		_ = ctx.Uninit()
@@ -335,13 +383,28 @@ func openSpeaker(deviceID string) (meowcaller.AudioSink, error) {
 const playoutSamples = 2048
 
 type speakerSink struct {
+	heartbeat
 	ctx    *malgo.AllocatedContext
 	dev    *malgo.Device
 	pinner *runtime.Pinner
 	ring   pcmRing
 	closed atomic.Bool
 	once   sync.Once
+	echo   atomic.Pointer[echo.Canceller]
+	played []float32 // used by fill only, kept to reuse its memory
 }
+
+// fill gives the device what to play: silence once there is nothing left.
+func (s *speakerSink) fill(out []byte) {
+	n := s.ring.read(out, len(out)/4)
+	clear(out[n*4:])
+	if c := s.echo.Load(); c != nil {
+		s.played = appendSamples(s.played[:0], out)
+		c.Played(s.played)
+	}
+}
+
+func (s *speakerSink) useEcho(c *echo.Canceller) { s.echo.Store(c) }
 
 func (s *speakerSink) WriteFrame(frame []float32) error {
 	if s.closed.Load() {
@@ -354,13 +417,7 @@ func (s *speakerSink) WriteFrame(frame []float32) error {
 func (s *speakerSink) Close() error {
 	s.once.Do(func() {
 		s.closed.Store(true)
-		_ = s.dev.Stop()
-		s.dev.Uninit()
-		_ = s.ctx.Uninit()
-		s.ctx.Free()
-		if s.pinner != nil {
-			s.pinner.Unpin()
-		}
+		release(func() { closeDevice(s.dev, s.ctx, s.pinner) })
 	})
 	return nil
 }
