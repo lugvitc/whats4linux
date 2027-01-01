@@ -708,8 +708,8 @@ func chatKindFor(j types.JID) model.ChatKind {
 
 const previewRunes = 120
 
-// previewText is the one-line summary of a message for notifications. It has
-// no names, so mentions read "@<digits>", without the "@g.us" of a group.
+// previewText is the one-line summary of a message for notifications. It knows
+// no contacts, so people read "@<digits>", and groups never show "@g.us".
 func previewText(m model.Message) string {
 	if m.Deleted || m.Kind == model.KindDeleted {
 		return "This message was deleted"
