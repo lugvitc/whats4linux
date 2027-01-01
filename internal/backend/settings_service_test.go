@@ -542,7 +542,7 @@ func TestTrayTogglePublishesSettings(t *testing.T) {
 	m6sTestSettings(t)
 	m6sTestAutostart(t)
 	b, _ := newPairedFake(t)
-	if _, ok := b.trayCommandHandler(trayCmdToggleNotifications); !ok {
+	if !b.trayCommandHandler(trayCmdToggleNotifications) {
 		t.Fatal("toggle not handled")
 	}
 	evs := drain(b)

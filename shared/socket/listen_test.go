@@ -12,7 +12,7 @@ import (
 func TestListenThenConnectBeforeServe(t *testing.T) {
 	useTestSocketPath(t)
 	s, _ := NewUnixSocket()
-	s.SetCommandHandler(func(cmd string) (string, bool) { return "pong", cmd == "ping" })
+	s.SetCommandHandler(func(cmd string) bool { return cmd == "ping" && s.SendCommand("pong") == nil })
 	if err := s.Listen(); err != nil {
 		t.Fatal(err)
 	}

@@ -18,10 +18,7 @@ stage=$(mktemp -d build/bin/win.XXXXXXXX)
 # whose scale differs from the one it started on.
 resource="appicon_${BASHPID}_windows_amd64.syso"
 trap 'rm -f "$resource"; rm -rf "$stage"' EXIT
-go run scripts/windows-icon.go "$stage/app.ico"
-# The other looks of the tray icon, numbered as in trayicon.Styles.
-go run scripts/windows-icon.go "$stage/white.ico" white
-go run scripts/windows-icon.go "$stage/black.ico" black
+go run scripts/windows-icon.go "$stage/app.ico" "$stage/app.rc"
 cat > "$stage/app.manifest" <<'EOF'
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -33,12 +30,7 @@ cat > "$stage/app.manifest" <<'EOF'
   </application>
 </assembly>
 EOF
-cat > "$stage/app.rc" <<EOF
-1 ICON "$stage/app.ico"
-2 ICON "$stage/white.ico"
-3 ICON "$stage/black.ico"
-1 24 "$stage/app.manifest"
-EOF
+printf '1 24 "%s/app.manifest"\n' "$stage" >> "$stage/app.rc"
 windres -i "$stage/app.rc" -O coff -o "$resource"
 root="$stage/Whats4Linux"
 mkdir -p "$root/bin"

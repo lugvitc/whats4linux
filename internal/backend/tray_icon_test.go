@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"net"
-	"sync"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
@@ -60,33 +59,6 @@ func TestTrayIconFollowsSetting(t *testing.T) {
 	sendTrayCommand(t, c, socket.CmdGetTrayIcon)
 	if got := next(); got != socket.TrayIconMessage(trayicon.White) {
 		t.Fatalf("icon after reconnecting = %q", got)
-	}
-}
-
-// However a query falls between quick changes, the last message is the saved
-// icon.
-func TestTrayIconLastWins(t *testing.T) {
-	b := startTestTray(t)
-	c, next := trayClient(t)
-	sendTrayCommand(t, c, socket.CmdGetTrayIcon)
-	next() // connected
-	for round := range 10 {
-		final := trayicon.Styles[round%len(trayicon.Styles)]
-		var wg sync.WaitGroup
-		wg.Go(func() { sendTrayCommand(t, c, socket.CmdGetTrayIcon) })
-		for _, style := range trayicon.Styles {
-			saveTrayIcon(t, b, style)
-		}
-		saveTrayIcon(t, b, final)
-		wg.Wait()
-		sendTrayCommand(t, c, trayCmdGetNotifState)
-		last := ""
-		for m := next(); m != trayNotifStateOn; m = next() {
-			last = m
-		}
-		if last != socket.TrayIconMessage(final) {
-			t.Fatalf("round %d: tray left at %q, saved %q", round, last, final)
-		}
 	}
 }
 

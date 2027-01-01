@@ -125,8 +125,8 @@ func TestTrayWindowStateLastWins(t *testing.T) {
 func TestWindowVisibleWithoutTray(t *testing.T) {
 	b, _ := newTestBackend(t)
 	b.SetWindowVisible(true)
-	if reply, ok := b.trayCommandHandler(socket.CmdGetWindowState); !ok || reply != "" {
-		t.Fatalf("query without a tray = %q, %v", reply, ok)
+	if !b.trayCommandHandler(socket.CmdGetWindowState) {
+		t.Fatal("query without a tray rejected")
 	}
 	if err := b.Close(); err != nil {
 		t.Fatal(err)

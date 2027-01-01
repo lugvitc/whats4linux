@@ -86,7 +86,7 @@ func waitForSocket(t *testing.T) {
 
 // TestCommandsReachHandler checks that every command, including the window
 // commands formerly handled through Wails, reaches the handler, and that
-// replies are written back on the same connection.
+// it can send on the same connection.
 func TestCommandsReachHandler(t *testing.T) {
 	useTestSocketPath(t)
 	s, err := NewUnixSocket()
@@ -94,15 +94,12 @@ func TestCommandsReachHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := make(chan string, 16)
-	s.SetCommandHandler(func(cmd string) (string, bool) {
+	s.SetCommandHandler(func(cmd string) bool {
 		got <- cmd
-		switch cmd {
-		case "ping":
-			return "pong", true
-		case "show", "hide", "quit":
-			return "", true
+		if cmd == "ping" {
+			_ = s.SendCommand("pong")
 		}
-		return "", false
+		return cmd != "unknown"
 	})
 	done := make(chan error, 1)
 	go func() { done <- s.ListenAndServe() }()

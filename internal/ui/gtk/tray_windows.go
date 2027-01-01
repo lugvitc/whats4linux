@@ -56,7 +56,7 @@ static void w4l_tray_free(W4LTray *t) {
  g_free(t);
 }
 
-// The icon with this number in the executable's resources (build-windows.sh).
+// The icon with this number in the executable's resources (windows-icon.go).
 static HICON w4l_tray_icon(int id) {
  return LoadImageW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(id),IMAGE_ICON,
      GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);

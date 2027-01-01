@@ -32,6 +32,7 @@ public static class DesktopCheck {
 
 # The app icon and the two other looks of the tray icon (trayicon.Styles).
 $module = [DesktopCheck]::LoadLibraryEx($exe, [IntPtr]::Zero, 2) # LOAD_LIBRARY_AS_DATAFILE
+if ($module -eq [IntPtr]::Zero) { throw 'Cannot read the resources of the executable' }
 foreach ($id in 1..3) {
     if ([DesktopCheck]::LoadImage($module, [IntPtr]$id, 1, 16, 16, 0) -eq [IntPtr]::Zero) { throw "Missing icon $id" }
 }
