@@ -26,6 +26,7 @@ package gtkui
 // #define W4L_VIDEO_W_KEY "w4l-video-w"
 // #define W4L_VIDEO_H_KEY "w4l-video-h"
 // #define W4L_VIDEO_MAX_KEY "w4l-video-max"
+// #define W4L_VIDEO_OWN_KEY "w4l-video-own"
 // #define W4L_VIDEO_REDUCE_MAX 16
 // #define W4L_VIDEO_MIN 24
 //
@@ -54,7 +55,8 @@ package gtkui
 // 	return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
 // }
 //
-// /* The children are the picture and the note shown while there is none. */
+// /* The children are the picture and the note shown while there is none. Then
+//  * there is room for our own beside it (call_own.go), as far as there is any. */
 // static void w4l_video_measure(GtkWidget *w, GtkOrientation o, int for_size,
 // 		int *min, int *nat, int *min_base, int *nat_base) {
 // 	GtkWidget *pic = gtk_widget_get_first_child(w);
@@ -72,6 +74,7 @@ package gtkui
 // 		if (m > *min) *min = m;
 // 		if (n > *nat) *nat = n;
 // 	}
+// 	if (o == GTK_ORIENTATION_VERTICAL) *nat = MAX(*nat, w4l_video_get(w, W4L_VIDEO_OWN_KEY));
 // }
 //
 // static void w4l_video_allocate(GtkWidget *w, int width, int height, int baseline) {
@@ -96,7 +99,10 @@ package gtkui
 // }
 //
 // /* The tiles of a group call: one keeps its picture's shape (its size is on
-//  * the tile), more share two columns; an odd last one is in the middle. */
+//  * the tile, and the most of its height if it is ours), more share two columns,
+//  * more than four three; a last row that is not full is in the middle. */
+// static int w4l_tiles_columns(int n) { return n > 4 ? 3 : 2; }
+// static int w4l_tiles_rows(int n) { return (n + w4l_tiles_columns(n) - 1) / w4l_tiles_columns(n); }
 // #define W4L_TILE_GAP 4
 //
 // static int w4l_tiles_count(GtkWidget *w, GtkWidget **first) {
@@ -108,22 +114,24 @@ package gtkui
 //
 // /* The size of each of n tiles in a width x height area. */
 // static void w4l_tiles_size(GtkWidget *w, GtkWidget *first, int n, int width, int height, int *tw, int *th) {
-// 	int max = w4l_video_get(w, W4L_VIDEO_MAX_KEY), rows = (n + 1) / 2;
+// 	int max = w4l_video_get(w, W4L_VIDEO_MAX_KEY), cols = w4l_tiles_columns(n), rows = w4l_tiles_rows(n);
 // 	if (max > 0 && height > max) height = max;
 // 	if (n == 1) {
 // 		int vw = w4l_video_get(first, W4L_VIDEO_W_KEY), vh = w4l_video_get(first, W4L_VIDEO_H_KEY);
+// 		int ours = w4l_video_get(first, W4L_VIDEO_MAX_KEY);
+// 		if (ours > 0 && height > ours) height = ours;
 // 		if (vw <= 0 || vh <= 0) { vw = 16; vh = 9; } /* no picture yet */
 // 		w4l_video_fit(vw, vh, width, height, 0, tw, th);
 // 		return;
 // 	}
-// 	*tw = MAX((width - W4L_TILE_GAP) / 2, 0);
+// 	*tw = MAX((width - W4L_TILE_GAP * (cols - 1)) / cols, 0);
 // 	*th = CLAMP((height - W4L_TILE_GAP * (rows - 1)) / rows, 0, *tw);
 // }
 //
 // static void w4l_tiles_measure(GtkWidget *w, GtkOrientation o, int for_size,
 // 		int *min, int *nat, int *min_base, int *nat_base) {
 // 	GtkWidget *first = NULL;
-// 	int n = w4l_tiles_count(w, &first), tw, th, rows = (n + 1) / 2;
+// 	int n = w4l_tiles_count(w, &first), tw, th, rows = w4l_tiles_rows(n);
 // 	*min = *nat = 0;
 // 	if (n == 0 || o == GTK_ORIENTATION_HORIZONTAL) return;
 // 	w4l_tiles_size(w, first, n, for_size < 0 ? G_MAXINT / 2 : for_size, G_MAXINT / 2, &tw, &th);
@@ -132,19 +140,19 @@ package gtkui
 //
 // static void w4l_tiles_allocate(GtkWidget *w, int width, int height, int baseline) {
 // 	GtkWidget *first = NULL;
-// 	int n = w4l_tiles_count(w, &first), tw, th, i = 0, rows = (n + 1) / 2;
+// 	int n = w4l_tiles_count(w, &first), tw, th, i = 0, cols = w4l_tiles_columns(n), rows = w4l_tiles_rows(n);
 // 	if (n == 0) return;
 // 	w4l_tiles_size(w, first, n, width, height, &tw, &th);
 // 	int top = (height - rows * th - (rows - 1) * W4L_TILE_GAP) / 2;
 // 	for (GtkWidget *c = first; c; c = gtk_widget_get_next_sibling(c)) {
 // 		if (!gtk_widget_should_layout(c)) continue;
-// 		int mw = 0, mh = 0, in_row = i == n - 1 && n % 2 ? 1 : 2;
+// 		int mw = 0, mh = 0, in_row = MIN(cols, n - i / cols * cols);
 // 		gtk_widget_measure(c, GTK_ORIENTATION_HORIZONTAL, -1, &mw, NULL, NULL, NULL);
 // 		gtk_widget_measure(c, GTK_ORIENTATION_VERTICAL, -1, &mh, NULL, NULL, NULL);
 // 		gboolean room = tw >= mw && th >= MAX(mh, W4L_VIDEO_MIN);
 // 		if (gtk_widget_get_child_visible(c) != room) gtk_widget_set_child_visible(c, room);
-// 		GtkAllocation a = { (width - in_row * tw - (in_row - 1) * W4L_TILE_GAP) / 2 + (i % 2) * (tw + W4L_TILE_GAP),
-// 			top + (i / 2) * (th + W4L_TILE_GAP), MAX(tw, mw), MAX(th, mh) };
+// 		GtkAllocation a = { (width - in_row * tw - (in_row - 1) * W4L_TILE_GAP) / 2 + (i % cols) * (tw + W4L_TILE_GAP),
+// 			top + (i / cols) * (th + W4L_TILE_GAP), MAX(tw, mw), MAX(th, mh) };
 // 		gtk_widget_size_allocate(c, &a, -1);
 // 		i++;
 // 	}
@@ -166,6 +174,7 @@ package gtkui
 // 	w4l_video_set(p, W4L_VIDEO_H_KEY, h);
 // }
 // static void w4l_video_set_max(uintptr_t p, int max) { w4l_video_set(p, W4L_VIDEO_MAX_KEY, max); }
+// static void w4l_video_set_own(uintptr_t p, int height) { w4l_video_set(p, W4L_VIDEO_OWN_KEY, height); }
 //
 // /* Adds the n source pixels of every output pixel of one row to its sums:
 //  * red and blue in the halves of rb, green in g. */
@@ -183,9 +192,9 @@ package gtkui
 // }
 //
 // /* The w x h RGBA picture src, each n x n pixels averaged into one (n up to
-//  * W4L_VIDEO_REDUCE_MAX: the sums have 16 bits), as a texture. The pixels
-//  * are opaque: their alpha is ignored. */
-// static GdkTexture *w4l_video_texture(const void *src, int w, int h, int n) {
+//  * W4L_VIDEO_REDUCE_MAX: the sums have 16 bits), as a texture, left and right
+//  * swapped if it is mirrored. The pixels are opaque: their alpha is ignored. */
+// static GdkTexture *w4l_video_texture(const void *src, int w, int h, int n, gboolean mirrored) {
 // 	int ow = w / n, oh = h / n;
 // 	guint32 *out = g_malloc_n((gsize)ow * oh, 4);
 // 	if (n == 1) {
@@ -204,14 +213,20 @@ package gtkui
 // 		}
 // 		g_free(rb);
 // 	}
+// 	for (int y = 0; mirrored && y < oh; y++)
+// 		for (guint32 *a = out + (gsize)y * ow, *b = a + ow - 1; a < b; a++, b--) {
+// 			guint32 p = *a;
+// 			*a = *b;
+// 			*b = p;
+// 		}
 // 	GBytes *bytes = g_bytes_new_take(out, (gsize)ow * oh * 4);
 // 	GdkTexture *tex = gdk_memory_texture_new(ow, oh, GDK_MEMORY_R8G8B8X8, bytes, (gsize)ow * 4);
 // 	g_bytes_unref(bytes);
 // 	return tex;
 // }
 //
-// static void w4l_video_show(uintptr_t pic, const void *src, int w, int h, int n) {
-// 	GdkTexture *tex = w4l_video_texture(src, w, h, n);
+// static void w4l_video_show(uintptr_t pic, const void *src, int w, int h, int n, gboolean mirrored) {
+// 	GdkTexture *tex = w4l_video_texture(src, w, h, n, mirrored);
 // 	gtk_picture_set_paintable(GTK_PICTURE((gpointer)pic), GDK_PAINTABLE(tex));
 // 	g_object_unref(tex);
 // }
@@ -259,11 +274,26 @@ func newCallTileBox() *gtk.Box {
 	return b
 }
 
+// setCallVideoOwn keeps room in the area box for our own picture, height px
+// high (0: none), while there is no other.
+func setCallVideoOwn(box *gtk.Box, height int) {
+	C.w4l_video_set_own(chatWidgetPtr(box), C.int(height))
+	runtime.KeepAlive(box)
+}
+
+// limitCallTile keeps the height of tile at callOwnHeight when it is the only one.
+func limitCallTile(tile *gtk.Overlay) {
+	followUIScale(tile, func(percent int) {
+		C.w4l_video_set_max(chatWidgetPtr(tile), C.int(scaleSize(callOwnHeight, percent)))
+		runtime.KeepAlive(tile)
+	})
+}
+
 // showTileFrame shows frame f (valid) in pic, which fills tile. Main thread.
-func showTileFrame(tile *gtk.Overlay, pic *gtk.Picture, f model.VideoFrame) {
+func showTileFrame(tile *gtk.Overlay, pic *gtk.Picture, f model.VideoFrame, mirrored bool) {
 	C.w4l_video_set_size(chatWidgetPtr(tile), C.int(f.Width), C.int(f.Height))
 	w, h := callCover(f.Width, f.Height, tile.Width(), tile.Height())
-	setCallTexture(pic, f, callVideoReduce(f.Width, f.Height, w*tile.ScaleFactor(), h*tile.ScaleFactor()))
+	setCallTexture(pic, f, callVideoReduce(f.Width, f.Height, w*tile.ScaleFactor(), h*tile.ScaleFactor()), mirrored)
 	runtime.KeepAlive(tile)
 }
 
@@ -313,13 +343,17 @@ func showCallFrame(box *gtk.Box, pic *gtk.Picture, f model.VideoFrame) {
 		w, h := callVideoFit(f.Width, f.Height, width, limit, limit)
 		n = callVideoReduce(f.Width, f.Height, w*box.ScaleFactor(), h*box.ScaleFactor())
 	}
-	setCallTexture(pic, f, n)
+	setCallTexture(pic, f, n, false)
 	runtime.KeepAlive(box)
 }
 
 // setCallTexture shows a copy of f in pic, n×n pixels averaged into one.
-func setCallTexture(pic *gtk.Picture, f model.VideoFrame, n int) {
-	C.w4l_video_show(chatWidgetPtr(pic), unsafe.Pointer(&f.Data[0]), C.int(f.Width), C.int(f.Height), C.int(n))
+func setCallTexture(pic *gtk.Picture, f model.VideoFrame, n int, mirrored bool) {
+	swap := C.gboolean(0)
+	if mirrored {
+		swap = 1
+	}
+	C.w4l_video_show(chatWidgetPtr(pic), unsafe.Pointer(&f.Data[0]), C.int(f.Width), C.int(f.Height), C.int(n), swap)
 	runtime.KeepAlive(f.Data)
 	runtime.KeepAlive(pic)
 }

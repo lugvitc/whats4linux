@@ -19,7 +19,7 @@ func TestAnswerAndRejectOnlyOnce(t *testing.T) {
 	rejected := 0
 	rejectFn = func(*meowcaller.Call) error { rejected++; return nil }
 	m, _ := voipTestAnswered(t, s)
-	if m.Answer() == nil || m.Reject() == nil {
+	if m.Answer("") == nil || m.Reject("") == nil {
 		t.Fatal("answered or rejected a call that was already answered")
 	}
 	if s.answers != 1 || rejected != 0 {
@@ -27,7 +27,7 @@ func TestAnswerAndRejectOnlyOnce(t *testing.T) {
 	}
 	// While it rings it can be rejected.
 	m2, _, _ := voipTestRinging(t)
-	if err := m2.Reject(); err != nil || rejected != 1 {
+	if err := m2.Reject(""); err != nil || rejected != 1 {
 		t.Fatalf("%v, %d", err, rejected)
 	}
 }
@@ -49,12 +49,14 @@ func TestOutgoingCallNeedsASpeaker(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("still calling")
 	}
-	if why := m.ownEndReason(call); why != EndNoSpeaker { // for the history
-		t.Fatalf("%q", why)
+	h := &endHistory{}
+	m.SetHistory(h)
+	m.callOver(m.record, "hangup")
+	if got := h.ends(); !slices.Equal(got, []string{"ended " + EndNoSpeaker}) {
+		t.Fatalf("history %q", got)
 	}
-	m.endCall(call)
-	if m.ownEndReason(call) != "" {
-		t.Fatal("kept after the call")
+	if why := m.Info().EndReason; why != "" {
+		t.Fatalf("kept %q after the call", why)
 	}
 	if open := s.open(true); len(open) != 0 {
 		t.Fatal("microphone left open")
@@ -131,7 +133,7 @@ func TestHangUpAtEveryStage(t *testing.T) {
 				return decoder, nil
 			}
 			if stage != "ringing" {
-				if err := m.Answer(); err != nil {
+				if err := m.Answer(""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -230,8 +232,6 @@ func TestHistoryOrder(t *testing.T) {
 		m.mu.Lock()
 		m.media = call
 		m.mu.Unlock()
-		started := make(chan struct{})
-		close(started)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
@@ -245,7 +245,7 @@ func TestHistoryOrder(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			time.Sleep(3 * time.Millisecond)
-			m.finish(call, started, func(hist History) { hist.CallEnded("", "", "", 0, 0) })
+			missedTestEnd(call, "")
 		}()
 		wg.Wait()
 		time.Sleep(3 * time.Millisecond)
@@ -277,7 +277,7 @@ func TestVideoStateWhileRinging(t *testing.T) {
 	if i := m.Info(); i.Video || i.VideoActive || len(accepted) != 0 {
 		t.Fatalf("while ringing: %+v, %d accepted", i, len(accepted))
 	}
-	if err := m.Answer(); err != nil {
+	if err := m.Answer(""); err != nil {
 		t.Fatal(err)
 	}
 	<-accepted
@@ -290,11 +290,11 @@ func TestHangup(t *testing.T) {
 	var got []*meowcaller.Call
 	hangupFn = func(c *meowcaller.Call) error { got = append(got, c); return nil }
 	var none *Manager
-	if none.Hangup() != nil || (&Manager{}).Hangup() != nil || len(got) != 0 {
+	if none.Hangup("") != nil || (&Manager{}).Hangup("") != nil || len(got) != 0 {
 		t.Fatal("hang-up without a call")
 	}
 	m, call, _ := voipTestRinging(t)
-	if err := m.Hangup(); err != nil || len(got) != 1 || got[0] != call {
+	if err := m.Hangup(""); err != nil || len(got) != 1 || got[0] != call {
 		t.Fatalf("%v %v", err, got)
 	}
 }

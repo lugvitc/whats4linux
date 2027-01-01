@@ -84,7 +84,7 @@ func TestPlaceGroupCall(t *testing.T) {
 	if _, seq := b.CallPersonVideo(on.ID); seq != 0 || off.Group.Joined() != last.Group.Joined() {
 		t.Fatal("a picture of a camera that is off")
 	}
-	if err := b.HangUp(); err != nil {
+	if err := b.HangUp(""); err != nil {
 		t.Fatal(err)
 	}
 	if c := callUntil(t, b, inState(model.CallStateEnded)); c.VideoActive || c.Group == nil {
@@ -144,12 +144,12 @@ func TestIncomingGroupCall(t *testing.T) {
 	if got := b.CurrentCall(); got.ID != c.ID {
 		t.Fatal("replaced")
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool { return c.Group.Joined() >= 3 })
 	// WhatsApp has no video in a group voice call.
-	wantErr(t, b.SetCallCamera(true), model.ErrUnsupported)
+	wantErr(t, b.SetCallCamera("", true), model.ErrUnsupported)
 	if c := b.CurrentCall(); c.Video || c.CameraError {
 		t.Fatalf("%+v", c)
 	}
@@ -167,7 +167,7 @@ func TestEmptyGroupCallEnds(t *testing.T) {
 	b := newMB(t, "m6")
 	who := groupCallMembers(t, b, GroupChatID)
 	b.SimulateIncomingGroupCall(GroupChatID, who[0], false)
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, func(c model.Call) bool {
@@ -187,7 +187,7 @@ func TestGroupCallVideoOnSwitchesTheCall(t *testing.T) {
 	if b.CurrentCall().Video {
 		t.Fatal("video while ringing")
 	}
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateActive))
@@ -219,7 +219,7 @@ func TestGroupCallVideoOnSwitchesTheCall(t *testing.T) {
 		t.Fatal("a picture that cannot be shown")
 	}
 	// The camera works in a call that has video.
-	if err := b.SetCallCamera(true); err != nil {
+	if err := b.SetCallCamera("", true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -258,7 +258,7 @@ func TestGroupCallPicturesAreLimited(t *testing.T) {
 	b := newMB(t, "m6")
 	who := groupCallMembers(t, b, GroupChatID)
 	b.SimulateIncomingGroupCall(GroupChatID, who[0], false)
-	if err := b.AnswerCall(); err != nil {
+	if err := b.AnswerCall(""); err != nil {
 		t.Fatal(err)
 	}
 	callUntil(t, b, inState(model.CallStateActive))

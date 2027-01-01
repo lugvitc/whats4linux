@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#download"><strong>Download the nightly build</strong></a> &nbsp;·&nbsp;
+  <a href="#download"><strong>Download v0.1.0 (Beta)</strong></a> &nbsp;·&nbsp;
   <a href="#screenshot-catalogue">Screenshots</a> &nbsp;·&nbsp;
   <a href="#try-it-without-a-phone">Try the demo</a> &nbsp;·&nbsp;
   <a href="GUIDE.md#building-from-source">Build from source</a> &nbsp;·&nbsp;
@@ -26,12 +26,16 @@
 ## Download
 
 Whats4Linux is an **independent, open-source** desktop app that connects to the WhatsApp service.
-The [nightly builds](https://github.com/lugvitc/whats4linux/releases/tag/nightly) are prereleases.
+[**v0.1.0**](https://github.com/lugvitc/whats4linux/releases/tag/v0.1.0) is the first release, a beta. Its notes list what is
+not there yet. For the newest changes, take a [nightly build](https://github.com/lugvitc/whats4linux/releases/tag/nightly).
 
 | Platform | Download | First run |
 | --- | --- | --- |
-| Linux · x86-64 | [**AppImage**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Linux-x86_64.AppImage) | Make the file executable and open it. GTK, FFmpeg and the tray helper are bundled. |
-| Windows · x64 | [**Windows installer**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Setup-x64.exe) or [**Windows ZIP**](https://github.com/lugvitc/whats4linux/releases/download/nightly/Whats4Linux-Windows-x64.zip) | Run the installer for a per-user install, or extract the whole ZIP and run `bin/Whats4Linux.exe`. The executables are unsigned. |
+| Linux · x86-64 | [**AppImage**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Linux-x86_64.AppImage) | Make the file executable and open it. GTK, FFmpeg and the tray helper are bundled. |
+| Arch Linux · x86-64 | AUR: [**whats4linux-bin**](https://aur.archlinux.org/packages/whats4linux-bin) or [**whats4linux**](https://aur.archlinux.org/packages/whats4linux) | Run `yay -S whats4linux-bin` for the prebuilt package, or `yay -S whats4linux` to build it from source. |
+| Fedora 45 · x86-64 | [**COPR**](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/) or [**RPM**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Fedora-x86_64.rpm) | Enable [RPM Fusion Free](https://rpmfusion.org/Configuration) for FFmpeg, then run `sudo dnf copr enable celestix/whats4linux` and `sudo dnf install whats4linux`. |
+| Debian forky · x86-64 | [**DEB**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Debian-amd64.deb) | Run `sudo apt install ./Whats4Linux-Debian-amd64.deb`. On Ubuntu and Debian 13, use the AppImage. |
+| Windows · x64 | [**Windows installer**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Setup-x64.exe) or [**Windows ZIP**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Windows-x64.zip) | Run the installer for a per-user install, or extract the whole ZIP and run `bin/Whats4Linux.exe`. The executables are unsigned. |
 | macOS · Apple Silicon | **Coming soon** | — |
 
 **Upgrading from the old Linux client?** Back up your data first. The first launch
@@ -40,7 +44,7 @@ The [nightly builds](https://github.com/lugvitc/whats4linux/releases/tag/nightly
 To use your account, open **Linked devices → Link a device** in WhatsApp on your phone
 and scan the QR code on your desktop.
 
-[Installation help](GUIDE.md#download-a-desktop-build) · [SHA-256 checksums](https://github.com/lugvitc/whats4linux/releases/download/nightly/SHA256SUMS) · [All releases](https://github.com/lugvitc/whats4linux/releases)
+[Installation help](GUIDE.md#download-a-desktop-build) · [SHA-256 checksums](https://github.com/lugvitc/whats4linux/releases/latest/download/SHA256SUMS) · [All releases](https://github.com/lugvitc/whats4linux/releases)
 
 ## Try it without a phone
 
@@ -91,8 +95,10 @@ links and documents by month.
 
 Place and answer voice and [video calls](GUIDE.md#voice-and-video-calls) with one
 person or [a group](GUIDE.md#group-calls), or start a group's
-[voice chat](GUIDE.md#voice-chats). Mute yourself and pick the microphone and
-speaker during the call. Your camera is on only when you ask for it.
+[voice chat](GUIDE.md#voice-chats). Add people to a running call, share your
+[screen](GUIDE.md#sharing-your-screen), or send a [link](GUIDE.md#call-links)
+to join. Mute yourself and pick the microphone, speaker and camera during the
+call. Your camera is on only when you ask for it, and you see what it shows.
 
 <a href=".github/screenshots/calls.png">
   <img src=".github/screenshots/calls.png" width="100%" alt="The Calls tab with a favourite contact, recent and missed calls, and options to start a call or dial a number">

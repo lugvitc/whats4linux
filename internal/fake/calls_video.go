@@ -16,7 +16,7 @@ import (
 
 // Outcomes of a camera that did not open.
 var (
-	errCallOver       = fmt.Errorf("fake: no call to send video in: %w", model.ErrNotAllowed)
+	errCallOver       = fmt.Errorf("fake: no such call any more: %w", model.ErrNotAllowed)
 	errSwitchDeclined = fmt.Errorf("fake: the peer declined the switch to video: %w", model.ErrNotAllowed)
 	errCameraOff      = errors.New("fake: the camera was turned off meanwhile")
 	errNoCamera       = errors.New("fake: no camera")
@@ -31,6 +31,8 @@ const fakeVideoCycle = 8
 
 // videoState is the camera part of the Backend (guarded by its mu).
 type videoState struct {
+	cameras    cameraChoice
+	own        ownPicture
 	camera     *cameraRun // our camera is opening, or will once the call is active
 	noCamera   bool       // SimulateCameraFailure
 	noSwitch   bool       // SimulateSwitchDeclined
@@ -110,19 +112,23 @@ func (b *Backend) showPeerVideoLocked() {
 	}
 }
 
-// SetCallCamera turns our camera on or off in the current call (EventCall).
+// SetCallCamera turns our camera on or off in the call id (EventCall).
 // On returns once the camera is on (nil) or is known not to be: the peer
 // declined or the call ended (model.ErrNotAllowed), it was turned off
 // meanwhile, or it does not work (Call.CameraError). Off returns at once.
-func (b *Backend) SetCallCamera(on bool) error {
+func (b *Backend) SetCallCamera(id string, on bool) error {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return ErrClosed
 	}
-	if !b.callBusyLocked() {
+	if !b.namedLocked(id) {
 		b.mu.Unlock()
 		return errCallOver
+	}
+	if behind, err := b.cameraBehindScreenLocked(on); behind {
+		b.mu.Unlock()
+		return err
 	}
 	if !on {
 		defer b.mu.Unlock()
@@ -140,7 +146,7 @@ func (b *Backend) SetCallCamera(on bool) error {
 		return fmt.Errorf("fake: video in a group voice call: %w", model.ErrUnsupported)
 	}
 	run := b.wantCameraLocked()
-	if b.call.CameraError {
+	if b.call.CameraError || !b.call.CameraStarting {
 		b.call.CameraError = false
 		b.setCallLocked(b.call.State)
 	}
@@ -210,8 +216,8 @@ func (b *Backend) closeCameraLocked(err error) bool {
 		run.err = err
 		close(run.done)
 	}
-	changed := b.call.CameraOn || b.call.CameraError
-	b.call.CameraOn, b.call.CameraError = false, false
+	changed := b.call.CameraOn || b.call.CameraError || b.call.CameraStarting
+	b.call.CameraOn, b.call.CameraError, b.call.CameraStarting = false, false, false
 	return changed
 }
 

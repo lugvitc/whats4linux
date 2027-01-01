@@ -24,7 +24,11 @@ const (
 	keyStatusReactions           = "statusReactions"
 	keyCallNotifications         = "callNotifications"
 	keyIncomingCallSounds        = "incomingCallSounds"
+	keyIncomingCallRingtone      = "incomingCallRingtone"
+	keyIncomingCallSoundFile     = "incomingCallSoundFile"
 	keyIncomingSounds            = "incomingSounds"
+	keyIncomingMessageSound      = "incomingMessageSound"
+	keyIncomingMessageSoundFile  = "incomingMessageSoundFile"
 	keyOutgoingSounds            = "outgoingSounds"
 	keyStartAtLogin              = "startAtLogin"
 	keyMinimizeToTray            = "minimizeToTray"
@@ -95,6 +99,34 @@ func settingsFromMap(m map[string]any) model.Settings {
 	}
 	if v, ok := m[keyRenderer].(string); ok && slices.Contains(model.Renderers, v) {
 		s.Renderer = v
+	}
+	if v, ok := m[keyIncomingCallSoundFile].(string); ok {
+		t := model.DefaultSettings()
+		t.IncomingCallSoundFile = v
+		if t.Validate() == nil {
+			s.IncomingCallSoundFile = v
+		}
+	}
+	if v, ok := m[keyIncomingMessageSoundFile].(string); ok {
+		t := model.DefaultSettings()
+		t.IncomingMessageSoundFile = v
+		if t.Validate() == nil {
+			s.IncomingMessageSoundFile = v
+		}
+	}
+	if v, ok := m[keyIncomingCallRingtone].(string); ok && slices.Contains(model.CallRingtones, v) {
+		t := s
+		t.IncomingCallRingtone = v
+		if t.Validate() == nil {
+			s.IncomingCallRingtone = v
+		}
+	}
+	if v, ok := m[keyIncomingMessageSound].(string); ok && slices.Contains(model.MessageSounds, v) {
+		t := s
+		t.IncomingMessageSound = v
+		if t.Validate() == nil {
+			s.IncomingMessageSound = v
+		}
 	}
 	if v, ok := settingsSvcInt(m[keyFontScale]); ok && slices.Contains(model.FontScales, v) {
 		s.FontScale = v
@@ -199,6 +231,10 @@ func settingsToMap(base map[string]any, s model.Settings) map[string]any {
 	m[keyTheme] = s.Theme
 	m[keyLanguage] = s.Language
 	m[keyRenderer] = s.Renderer
+	m[keyIncomingCallRingtone] = s.IncomingCallRingtone
+	m[keyIncomingCallSoundFile] = s.IncomingCallSoundFile
+	m[keyIncomingMessageSound] = s.IncomingMessageSound
+	m[keyIncomingMessageSoundFile] = s.IncomingMessageSoundFile
 	m[keyFontScale] = s.FontScale
 	if s.ThemeColors == nil {
 		delete(m, keyThemeColors)

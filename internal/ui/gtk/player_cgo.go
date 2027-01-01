@@ -96,6 +96,45 @@ func mediaFileRate(mf *gtk.MediaFile) float64 {
 	return rate
 }
 
+// mediaFileSilence sends the sound of a just opened mf nowhere, false when
+// GStreamer cannot be reached.
+func mediaFileSilence(mf *gtk.MediaFile) bool {
+	ok := C.w4l_media_file_silence(C.uintptr_t(coreglib.InternObject(mf).Native())) != 0
+	runtime.KeepAlive(mf)
+	return ok
+}
+
+// mediaFileSound reports whether mf's sound can reach the sound server
+// (tests).
+func mediaFileSound(mf *gtk.MediaFile) bool {
+	on := C.w4l_media_file_sound(C.uintptr_t(coreglib.InternObject(mf).Native())) != 0
+	runtime.KeepAlive(mf)
+	return on
+}
+
+// mediaFileServerMuted reports whether the sound server plays mf muted
+// (mf.Muted is only what GTK asked for).
+func mediaFileServerMuted(mf *gtk.MediaFile) bool {
+	muted := C.w4l_media_file_server_muted(C.uintptr_t(coreglib.InternObject(mf).Native())) != 0
+	runtime.KeepAlive(mf)
+	return muted
+}
+
+// mediaFileServerVolume is mf's volume in the sound server as a factor, 0
+// when unknown.
+func mediaFileServerVolume(mf *gtk.MediaFile) float64 {
+	v := float64(C.w4l_media_file_server_volume(C.uintptr_t(coreglib.InternObject(mf).Native())))
+	runtime.KeepAlive(mf)
+	return v
+}
+
+// mediaFileServerRepair unmutes mf in the sound server and sets its volume
+// there (0: stays as it is).
+func mediaFileServerRepair(mf *gtk.MediaFile, volume float64) {
+	C.w4l_media_file_server_repair(C.uintptr_t(coreglib.InternObject(mf).Native()), C.double(volume))
+	runtime.KeepAlive(mf)
+}
+
 // gstPlayDrains reports the guarded GstPlays not finalized yet (pending),
 // those finalized outside the main context (offThread: on a GStreamer
 // thread, the crash or deadlock this guards against) and those left alone

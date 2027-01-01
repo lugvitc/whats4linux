@@ -138,3 +138,46 @@ func TestVoiceChatHistory(t *testing.T) {
 		t.Errorf("an ordinary call: %q", got)
 	}
 }
+
+// The voice chat that we left goes on, however long it has run: that is never
+// late, and it has no beginning if it is our own.
+func TestVoiceChatWeLeftNotice(t *testing.T) {
+	b := groupCallBackend(t)
+	for _, at := range []time.Time{{}, t0, t0.Add(-3 * time.Hour)} {
+		b.now = func() time.Time { return t0.Add(time.Minute) }
+		drain(b)
+		b.emitCallNotice(voip.Notice{CallID: "v", GroupJID: group, At: at, VoiceChat: true, Left: true})
+		evs := ofType(drain(b), model.EventCallNotice)
+		if len(evs) != 1 {
+			t.Fatalf("%v: %+v", at, evs)
+		}
+		if n := evs[0].CallNotice; !n.Left || n.Late || n.Over || !n.VoiceChat || !n.Group || n.ChatJID != group || n.CallID != "v" || n.Caller != "" {
+			t.Errorf("%v: %+v", at, n)
+		}
+	}
+}
+
+// A voice chat goes on after its announcement: who connects later can still
+// join it.
+func TestLateVoiceChatNotice(t *testing.T) {
+	b := groupCallBackend(t)
+	for _, c := range []struct {
+		age        time.Duration
+		over       bool
+		sent, late bool
+	}{
+		{callNoticeMaxAge, false, true, false},
+		{2 * callNoticeMaxAge, false, true, true},
+		{voiceChatNoticeMaxAge, false, true, true},
+		{voiceChatNoticeMaxAge + time.Second, false, false, false},
+		{voiceChatNoticeMaxAge + time.Second, true, true, false},
+	} {
+		b.now = func() time.Time { return t0.Add(c.age) }
+		drain(b)
+		b.emitCallNotice(voip.Notice{CallID: "v", GroupJID: group, Caller: dm, At: t0, VoiceChat: true, Over: c.over})
+		evs := ofType(drain(b), model.EventCallNotice)
+		if len(evs) == 1 != c.sent || c.sent && evs[0].CallNotice.Late != c.late {
+			t.Errorf("%+v: %+v", c, evs)
+		}
+	}
+}

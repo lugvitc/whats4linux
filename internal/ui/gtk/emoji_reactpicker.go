@@ -299,6 +299,7 @@ type reactionPicker struct {
 	pop     *gtk.Popover
 
 	chatID, msgID string
+	pick          func(seq string) // gets the emoji instead of a message (call_gestures.go)
 	anchor        gtk.Widgetter
 	noAutohide    bool        // screenshots: popovers without an input grab
 	focus         focusReturn // the focus before the picker opened
@@ -472,6 +473,10 @@ func (p *reactionPicker) expand() {
 func (p *reactionPicker) picked(seq string) {
 	chatID, msgID := p.chatID, p.msgID
 	p.close()
+	if p.pick != nil {
+		p.pick(seq)
+		return
+	}
 	sendReaction(p.h, chatID, msgID, seq)
 }
 

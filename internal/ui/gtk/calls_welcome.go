@@ -85,7 +85,7 @@ func (t *callsTab) welcome() gtk.Widgetter {
 		run   func()
 	}{
 		{i18n.T("Start call"), iconCallStart, func() { t.setMode(callsNew) }},
-		{i18n.T("New call link"), iconGalleryLink, nil},
+		{i18n.T("New call link"), iconGalleryLink, newCallLink(t.h)},
 		{i18n.T("Call a number"), iconCallPad, t.dial},
 	} {
 		col := gtk.NewBox(gtk.OrientationVertical, 8)

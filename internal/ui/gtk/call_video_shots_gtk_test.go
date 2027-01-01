@@ -31,6 +31,11 @@ type callSheetBackend struct {
 
 func (b callSheetBackend) CallVideo() (model.VideoFrame, uint64) { return *b.frame, *b.seq }
 
+// CallOwnVideo always has a picture: the call says whether our camera is on.
+func (b callSheetBackend) CallOwnVideo() (model.VideoFrame, uint64) {
+	return callSheetFrame(640, 480), 1
+}
+
 // callSheetFrame is a w×h picture with a frame line, a circle in the
 // middle (an ellipse means it was stretched) and a mark at the top.
 func callSheetFrame(w, h int) model.VideoFrame {
@@ -94,6 +99,8 @@ func callSheetStates() []callSheetState {
 		{name: "15-peer-camera-off", call: mk(active, in, func(c *model.Call) { c.Video, c.CameraOn = true, true })},
 		{name: "16-camera-turning-off", call: mk(active, in, both), cam: callCamera{stopping: true}, frame: [2]int{640, 480}},
 		{name: "17-camera-error", call: mk(active, in, func(c *model.Call) { theirs(c); c.CameraError = true }), frame: [2]int{640, 480}},
+		{name: "18a-sharing", call: mk(active, in, func(c *model.Call) { theirs(c); c.Sharing = true }), frame: [2]int{1280, 720}},
+		{name: "18b-both-share", call: mk(active, in, func(c *model.Call) { theirs(c); c.Sharing, c.PeerSharing = true, true }), frame: [2]int{1280, 720}},
 		{name: "18-ended", call: mk(model.CallStateEnded, in, video)},
 	}
 }

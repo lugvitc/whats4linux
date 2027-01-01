@@ -72,9 +72,8 @@ func TestExpiredDownloadLogged(t *testing.T) {
 	if _, err := b.FetchMedia(context.Background(), mchat, "gone"); !errors.Is(err, model.ErrExpired) {
 		t.Fatal(err)
 	}
-	if !lg.has("INFO", "media download gone: expired") {
-		t.Fatalf("expiry not logged: %v", lg.lines)
-	}
+	// The download writes it after it has answered.
+	waitFor(t, func() bool { return lg.has("INFO", "media download gone: expired") })
 }
 
 func TestRedactSavePath(t *testing.T) {

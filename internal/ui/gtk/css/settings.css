@@ -143,6 +143,19 @@ dropdown.settings-dropdown-button > popover listview > row {
 .dark dropdown.settings-dropdown-button > popover listview > row { color: @dark_text; }
 dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover; }
 .dark dropdown.settings-dropdown-button > popover listview > row:hover { background: @hover_dark; }
+button.settings-sound-preview {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  box-shadow: none;
+  color: @secondary;
+}
+.dark button.settings-sound-preview { color: @dark_text; }
+button.settings-sound-preview:hover { background: @hover; }
+.dark button.settings-sound-preview:hover { background: @hover_dark; }
 .shortcut-key {
   padding: 4px 9px;
   font-size: 13px;
