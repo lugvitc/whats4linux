@@ -133,7 +133,7 @@ func TestLeaveWhileSomethingIsSent(t *testing.T) {
 		m, _ := cameraTestConnected(t, s.voipTestSeams, true)
 		n := newLeaveTestNet(t)
 		hangupFn = func(*meowcaller.Call) error { return nil }
-		disableVideoFn = func(*meowcaller.Call) error { n.send(); return nil }
+		stopVideoFn = func(*meowcaller.Call) error { n.send(); return nil }
 		if err := m.SetCamera("", false); err != nil {
 			t.Fatal(err)
 		}

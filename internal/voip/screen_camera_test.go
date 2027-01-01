@@ -72,13 +72,13 @@ func TestCameraStarting(t *testing.T) {
 		if err := m.SetCamera("", false); err != nil {
 			t.Fatal(err)
 		}
-		s.wantWire(t, "disable")
+		s.wantWire(t, "stop")
 		screenTestShared(t, s, m)
 		if err := m.SetScreen("", false, false); err != nil {
 			t.Fatal(err)
 		}
 		want(t, m, false)
-		s.wantWire(t, "disable", "enable", "share 1", "unshare 2", "disable")
+		s.wantWire(t, "stop", "enable", "share 1", "unshare 2", "stop")
 		want(t, m, false)
 	})
 	t.Run("a voice call by now", func(t *testing.T) {
@@ -135,7 +135,7 @@ func TestCameraCalledOffAfterSharing(t *testing.T) {
 			}
 			close(told)
 			voipTestWait(t, "all over", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.screen == nil })
-			s.wantWire(t, "share 1", "unshare 2", "disable")
+			s.wantWire(t, "share 1", "unshare 2", "stop")
 			time.Sleep(20 * time.Millisecond)
 			if n, now := s.opens(); n != c.opens || now != 0 {
 				t.Errorf("%d devices opened, %d open now", n, now)

@@ -31,7 +31,7 @@ type waitingCall struct {
 
 	// What it was as the current call before, if setAside made it wait: the
 	// fields of Manager with these names.
-	muted, cameraChosen, videoActive bool
+	muted, cameraChosen, videoActive, peerCamera bool
 }
 
 // secondLocked is Info.Second: nobody while one of them is being taken.
@@ -68,7 +68,7 @@ func (m *Manager) letWait(r *callRecord) {
 	call := r.call
 	w := &waitingCall{call: call, record: r, peer: call.Peer().String()}
 	w.video = callIsVideoFn(call)
-	w.videoActive = w.video
+	w.videoActive, w.peerCamera = w.video, w.video
 	m.mu.Lock()
 	if m.left {
 		m.mu.Unlock()
@@ -135,10 +135,10 @@ func (m *Manager) ringWaiting(w *waitingCall) error {
 
 // ringAgainLocked gives the current call back what it was before it waited.
 func (m *Manager) ringAgainLocked(w *waitingCall) {
-	m.muted, m.cameraChosen, m.videoActive = w.muted, w.cameraChosen, w.videoActive
+	m.muted, m.cameraChosen, m.videoActive, m.peerCamera = w.muted, w.cameraChosen, w.videoActive, w.peerCamera
 	if st := w.record.earlyVideo; st != nil && m.video { // to be answered as a video call anyway
 		w.record.earlyVideo = nil
-		m.videoActive = st.Active
+		m.videoActive, m.peerCamera = st.Active, peerCameraAfter(m.peerCamera, st.Raw)
 		if st.Active {
 			m.videoSink.SetSignalingOrientation(st.Orientation)
 		}
@@ -176,7 +176,7 @@ func (m *Manager) setAside(call *meowcaller.Call) bool {
 		return m.call != call
 	}
 	w := &waitingCall{call: call, record: m.record, peer: m.peer, video: m.video,
-		muted: m.muted, cameraChosen: m.cameraChosen, videoActive: m.videoActive}
+		muted: m.muted, cameraChosen: m.cameraChosen, videoActive: m.videoActive, peerCamera: m.peerCamera}
 	old := m.clearLocked()
 	m.waiting = slices.Insert(slices.Clone(m.waiting), 0, w)
 	m.mu.Unlock()

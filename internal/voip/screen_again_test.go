@@ -61,9 +61,7 @@ func TestShareAgainWhileTheNetworkIsStuck(t *testing.T) {
 func TestShareAgainKeepsTheOrder(t *testing.T) {
 	s := screenTestInstall(t)
 	m, _ := cameraTestConnected(t, s.voipTestSeams, false)
-	m.mu.Lock()
-	m.video = true
-	m.mu.Unlock()
+	voipTestTheirVideo(m)
 	free, stuck := make(chan struct{}), make(chan struct{}, 1)
 	tell := announceShareFn
 	announceShareFn = func(c *meowcaller.Call, on bool, n uint32) error {

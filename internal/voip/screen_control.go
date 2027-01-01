@@ -199,9 +199,7 @@ func (m *Manager) giveBackCamera(s *screenShare) {
 	if m.screen == s {
 		m.screen = nil
 	}
-	// If the others made it a voice call meanwhile, they are not to be asked
-	// for video again.
-	camera := s.replaced && m.call == s.call && m.cameraAfter && m.video
+	camera := s.replaced && m.call == s.call && m.cameraReturnsLocked()
 	if s.replaced {
 		m.cameraAfter = false
 	}
@@ -337,7 +335,14 @@ func (m *Manager) cameraStartsLocked() bool {
 	case m.cameraWantedLocked():
 		return m.camera.share == nil
 	}
-	return m.cameraAfter && m.video // see giveBackCamera
+	return m.cameraReturnsLocked()
+}
+
+// cameraReturnsLocked reports whether the camera comes back after the screen. If
+// it is a voice call for the others by then, or they refused the screen, they
+// are not to be asked for video again.
+func (m *Manager) cameraReturnsLocked() bool {
+	return m.cameraAfter && m.video && (m.group != nil || m.videoCallLocked())
 }
 
 // clearScreenLocked forgets all about shared screens and stops ours. The caller

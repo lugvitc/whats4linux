@@ -324,13 +324,13 @@ func TestManagerVideoStateAndMute(t *testing.T) {
 	}
 
 	// A peer video upgrade is accepted and toggles the active state.
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	select {
 	case <-accepted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("video upgrade not accepted")
 	}
-	m.onVideoState(call, meowcaller.VideoState{Active: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
 	if i := m.Info(); !i.Video || !i.VideoActive {
 		t.Fatalf("active video info %+v", i)
 	}
@@ -557,14 +557,14 @@ func TestStaleVideoStateIgnoresNewCallSink(t *testing.T) {
 	}
 	m.media = newCall // answered
 	sink := m.videoSink
-	m.onVideoState(oldCall, meowcaller.VideoState{Orientation: 3, Active: true})
+	m.onVideoState(oldCall, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true, Orientation: 3})
 	if sink.orient.Load() != 0 {
 		t.Fatalf("stale callback rotated new sink to %d", sink.orient.Load())
 	}
 	if info := m.Info(); info.Video || info.VideoActive {
 		t.Fatalf("stale callback changed new call: %+v", info)
 	}
-	m.onVideoState(newCall, meowcaller.VideoState{Active: true, Orientation: 2})
+	m.onVideoState(newCall, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true, Orientation: 2})
 	if sink.orient.Load() != 2 {
 		t.Fatalf("current callback orientation %d", sink.orient.Load())
 	}
@@ -581,7 +581,7 @@ func TestVideoStateWithoutOrientationKeepsLearnedRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := m.videoSink
-	m.onVideoState(call, meowcaller.VideoState{Active: true, Orientation: 3})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true, Orientation: 3})
 	if got := sink.orient.Load(); got != 3 {
 		t.Fatalf("active orientation %d, want 3", got)
 	}
@@ -647,7 +647,7 @@ func TestVideoUpgradePersistsToHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.media = call // answered
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	select {
 	case <-accepted:
 	case <-time.After(2 * time.Second):
@@ -662,7 +662,7 @@ func TestVideoUpgradePersistsToHistory(t *testing.T) {
 		return len(v) == 1 && v[0]
 	})
 	// Further state updates do not log the upgrade again.
-	m.onVideoState(call, meowcaller.VideoState{Active: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
 	if got := h.videoStates(); len(got) != 1 || !got[0] {
 		t.Fatalf("duplicate upgrades %v", got)
 	}
@@ -700,7 +700,7 @@ func TestVideoUpgradeFailureAndCancelRollback(t *testing.T) {
 	}
 	m.media = call // answered
 	// A failed acceptance leaves the call voice and reopens the gate.
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	<-attempted
 	voipTestWait(t, "failed upgrade reset", func() bool {
 		m.mu.Lock()
@@ -715,7 +715,7 @@ func TestVideoUpgradeFailureAndCancelRollback(t *testing.T) {
 	}
 	// A later upgrade request is accepted, then cancelled and rolled back.
 	fail = false
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	<-attempted
 	voipTestWait(t, "upgrade persisted", func() bool {
 		v := h.videoStates()
@@ -730,18 +730,23 @@ func TestVideoUpgradeFailureAndCancelRollback(t *testing.T) {
 		t.Fatalf("cancelled upgrade kept video: %+v", info)
 	}
 	// Cancel reset the gate, so another upgrade can be requested.
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	<-attempted
 	voipTestWait(t, "upgrade after cancel", func() bool {
 		v := h.videoStates()
 		return len(v) == 3 && v[2]
 	})
-	// Reject after successful video also rolls a voice-upgraded call back.
+	// Refusing what we never asked for means nothing.
 	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeReject})
-	voipTestWait(t, "reject rollback", func() bool {
-		v := h.videoStates()
-		return len(v) == 4 && !v[3]
-	})
+	if info := m.Info(); !info.Video || len(h.videoStates()) != 3 {
+		t.Fatalf("%+v, history %v", info, h.videoStates())
+	}
+	// Once there was a picture, it was a video call, however it ends.
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateEnabled, Active: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateDisabled})
+	if info := m.Info(); !info.Video || info.VideoActive || len(h.videoStates()) != 3 {
+		t.Fatalf("%+v, history %v", info, h.videoStates())
+	}
 }
 
 func TestNotifyDoesNotHoldAudioLock(t *testing.T) {
@@ -838,7 +843,7 @@ func TestVideoCancelWaitsForAcceptHistoryWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.media = call // answered
-	m.onVideoState(call, meowcaller.VideoState{Upgrade: true})
+	m.onVideoState(call, meowcaller.VideoState{Raw: signaling.VideoStateUpgradeRequestV2, Upgrade: true})
 	select {
 	case <-accepted:
 	case <-time.After(2 * time.Second):

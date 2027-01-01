@@ -312,6 +312,7 @@ func (m *Manager) onGroupState(call *meowcaller.Call, st meowcaller.GroupCallSta
 		// It would show everybody's pictures in turn.
 		single, m.videoSink = m.videoSink, nil
 		m.videoActive, m.videoFailed = false, false
+		m.wakeLocked() // askForVideo: nobody answers any more
 		log.Printf("voip: call %s is a group call now", call.ID())
 	}
 	m.peopleSaidLocked(call, st, before)

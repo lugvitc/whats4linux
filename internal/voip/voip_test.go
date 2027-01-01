@@ -152,12 +152,12 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 	t.Helper()
 	s := &voipTestSeams{wireErr: map[string]error{}}
 	pMic, pSpk, pAns, pHangup, pVideo := openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn
-	pCam, pStart, pStop, pEnable, pDisable, pSend, pSending := openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn
+	pCam, pStart, pStop, pEnable, pSend, pSending := openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, sendVideoFn, callSendingFn
 	pMute := muteFn
 	t.Cleanup(func() {
 		muteFn = pMute
 		openMicFn, openSpeakerFn, answerFn, hangupFn, callIsVideoFn = pMic, pSpk, pAns, pHangup, pVideo
-		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, disableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pDisable, pSend, pSending
+		openCameraFn, startVideoFn, stopVideoFn, enableVideoFn, sendVideoFn, callSendingFn = pCam, pStart, pStop, pEnable, pSend, pSending
 	})
 	openCameraFn = func(ctx context.Context, id string) (cameraCapture, error) {
 		s.mu.Lock()
@@ -185,7 +185,6 @@ func voipTestInstall(t *testing.T) *voipTestSeams {
 	startVideoFn = s.tell("start", true)
 	stopVideoFn = s.tell("stop", false)
 	enableVideoFn = s.tell("enable", true)
-	disableVideoFn = s.tell("disable", false)
 	sendVideoFn = func(_ *meowcaller.Call, au []byte, d time.Duration) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -153,6 +153,11 @@ type Manager struct {
 	video           bool
 	videoBase       bool
 	videoActive     bool
+	peerCamera      bool      // theirs counts as on, see video_state.go
+	announced       bool      // ours counts as on for them, not so while we only ask for video
+	videoHad        bool      // somebody's camera was on
+	darkSince       time.Time // when videoActive ended, and the pictures that came long after it
+	darkFrames      int
 	videoAccepting  bool
 	videoUpgradeGen uint64
 	videoFailed     bool // the peer's video cannot be decoded
@@ -708,6 +713,10 @@ func (m *Manager) clearLocked() *callMedia {
 	m.video = false
 	m.videoBase = false
 	m.videoActive = false
+	m.peerCamera = false
+	m.announced = false
+	m.videoHad = false
+	m.darkSince, m.darkFrames = time.Time{}, 0
 	m.videoAccepting = false
 	m.videoUpgradeGen = 0
 	m.videoFailed = false
@@ -798,6 +807,11 @@ func (m *Manager) adoptCall(r *callRecord, chatJID string, waited *waitingCall) 
 	m.video = video
 	m.videoBase = video
 	m.videoActive = video && m.group == nil // there the pictures say it
+	m.videoHad = m.videoActive
+	if m.videoActive {
+		m.peerCamera = true
+		m.announced = true // by the offer or the answer
+	}
 	if waited != nil {
 		m.ringAgainLocked(waited)
 	} else if !r.answered {
@@ -868,12 +882,14 @@ func (m *Manager) mediaFlows(call *meowcaller.Call) {
 // onVideoState follows the peer's video state. A mid-call upgrade is accepted
 // automatically, receive-only: their video shows, our camera stays as it is.
 // The call is marked video only once acceptance succeeds, or when the peer
-// accepts our own request; reject/cancel rolls a voice call back to voice,
-// turns our camera off, and resets the acceptance gate.
+// accepts our own request. When they refuse, or end the video of both sides, our
+// camera goes off and the acceptance gate is reset; a call in which no camera
+// was on is a voice call again.
 func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) {
-	log.Printf("voip: call %s video state active=%v upgrade=%v orientation=%d", call.ID(), st.Active, st.Upgrade, st.Orientation)
-	cancelUpgrade := st.Raw == signaling.VideoStateUpgradeReject || st.Raw == signaling.VideoStateUpgradeCancel
+	log.Printf("voip: call %s video state %d active=%v upgrade=%v orientation=%d", call.ID(), st.Raw, st.Active, st.Upgrade, st.Orientation)
 	peerAccepts := st.Raw == signaling.VideoStateUpgradeAccept
+	// The library answers their yes with "ours is on" if it sends video.
+	announced := peerAccepts && callSendingFn(call)
 	// Hold histMu across the state decision and its history write so the
 	// persisted flag follows decision order and cannot overwrite a later
 	// rollback or the accept goroutine's success.
@@ -899,36 +915,50 @@ func (m *Manager) onVideoState(call *meowcaller.Call, st meowcaller.VideoState) 
 	accept := false
 	var acceptGen uint64
 	persist := 0 // +1 mark video, -1 roll back to voice, 0 unchanged
-	asked := m.cameraWantedLocked() && m.camera.asked
-	if cancelUpgrade {
+	asked := m.cameraWantedLocked() && m.camera.asked && !m.camera.agreed
+	m.peerCamera = peerCameraAfter(m.peerCamera, st.Raw)
+	switch {
+	case !knownVideoState(st.Raw):
+	case endsVideo(st.Raw):
 		m.videoAccepting = false
 		m.videoUpgradeGen++
-		m.videoActive = false
-		if m.video && !m.videoBase {
+		m.announced = false
+		m.cameraAfter = false
+		m.peerVideoLocked(false)
+		if m.video && !m.videoBase && !m.videoHad {
 			m.video = false
 			persist = -1
 		}
-		if (asked || persist < 0) && m.cameraWantedLocked() {
-			// Our own request was refused, or the video call is a voice
-			// call again.
+		if m.cameraWantedLocked() {
 			m.camera.stop(ErrVideoDeclined)
 		}
-	} else {
-		// They ask again if they turned the camera off before we said yes.
-		if st.Upgrade && !m.videoAccepting && (!m.video || !m.videoActive) {
+	case refusesVideo(st.Raw):
+		if asked { // else it means nothing
+			m.camera.stop(ErrVideoDeclined)
+		}
+	default:
+		// Whoever asks has the camera off, whatever we thought, and waits only
+		// a few seconds for an answer.
+		if st.Upgrade {
+			m.announced = false // they do not count ours as on, either
+		}
+		if st.Upgrade && !m.videoAccepting {
 			m.videoUpgradeGen++
 			acceptGen = m.videoUpgradeGen
 			m.videoAccepting = true
 			accept = true
+		} else if st.Raw == signaling.VideoStateStopped && m.videoAccepting { // they no longer ask
+			m.videoAccepting = false
+			m.videoUpgradeGen++
 		}
-		if st.Active || !st.Upgrade && !peerAccepts {
-			m.videoActive = st.Active
-			if !st.Active {
-				m.videoFailed = false
-			}
+		if !peerAccepts {
+			m.peerVideoLocked(st.Active)
 		}
 		if asked && (peerAccepts || st.Active) {
-			m.camera.asked = false
+			m.camera.agreed = true
+		}
+		if announced {
+			m.announced = true
 		}
 		if (st.Active || peerAccepts && asked) && !m.video {
 			m.video = true
@@ -976,9 +1006,13 @@ func (m *Manager) acceptVideo(call *meowcaller.Call, gen uint64) {
 		m.videoAccepting = false
 		if err != nil {
 			m.videoUpgradeGen++
-		} else if !m.video {
+		} else {
+			upgraded = !m.video
 			m.video = true
-			upgraded = true
+			m.peerCamera = true // in a moment: they ignore a request of ours from now on
+			if m.camera != nil {
+				m.camera.agreed = true // both sides asked at once
+			}
 		}
 		m.wakeLocked()
 	}
@@ -991,6 +1025,9 @@ func (m *Manager) acceptVideo(call *meowcaller.Call, gen uint64) {
 	}
 	m.histMu.Unlock()
 	m.notify()
+	if err == nil {
+		m.tellCameraOn(call)
+	}
 }
 
 func (m *Manager) setFrame(call *meowcaller.Call, f VideoFrame) {
@@ -999,12 +1036,12 @@ func (m *Manager) setFrame(call *meowcaller.Call, f VideoFrame) {
 		m.mu.Unlock()
 		return
 	}
+	changed := m.videoFailed || m.pictureInDarkLocked()
 	m.frame = f
 	m.frameSeq++
-	recovered := m.videoFailed
 	m.videoFailed = false
 	m.mu.Unlock()
-	if recovered {
+	if changed {
 		m.notifyAsync()
 	}
 }

@@ -110,7 +110,7 @@ func TestSwitchToBrokenCamera(t *testing.T) {
 	if n, now := s.opens(); n != 1 || now != 0 {
 		t.Fatalf("%d opened, %d open", n, now)
 	}
-	voipTestWait(t, "the others told", func() bool { return slices.Contains(s.told(), "disable") })
+	voipTestWait(t, "the others told", func() bool { return slices.Contains(s.told(), "stop") })
 	// The user turns it on again: still the chosen one.
 	s.mu.Lock()
 	s.cameraErr = nil
@@ -180,7 +180,7 @@ func TestSwitchWhileAskingForVideo(t *testing.T) {
 	s.wantAskedFor(t, "two", "three")
 	s.camera(t, 1).push("first")
 	wantResult(t, "on", on, nil)
-	if got := s.told(); !slices.Equal(got, []string{"start"}) {
+	if got := s.told(); !slices.Equal(got, []string{"start", "enable"}) {
 		t.Fatalf("told %v", got)
 	}
 }

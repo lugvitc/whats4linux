@@ -29,7 +29,15 @@ import (
 // W4L_CALL_SEEDS=first-last runs other seeds than the usual ones, for as long as
 // that takes.
 func TestRandomCalls(t *testing.T) {
-	first, last := uint64(1), uint64(150)
+	first, last := seedsOf(t, 1, 150)
+	for seed := first; seed <= last; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomCallsRun(t, seed) })
+	}
+}
+
+// seedsOf returns the seeds to run, first to last unless W4L_CALL_SEEDS names others.
+func seedsOf(t *testing.T, first, last uint64) (uint64, uint64) {
+	t.Helper()
 	if s := os.Getenv("W4L_CALL_SEEDS"); s != "" {
 		from, to, _ := strings.Cut(s, "-")
 		var err1, err2 error
@@ -39,9 +47,7 @@ func TestRandomCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for seed := first; seed <= last; seed++ {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomCallsRun(t, seed) })
-	}
+	return first, last
 }
 
 const (
