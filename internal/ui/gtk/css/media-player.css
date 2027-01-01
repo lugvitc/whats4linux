@@ -125,17 +125,6 @@ scale.audio-seek:disabled > trough > slider {
   background: alpha(currentColor, 0.10);
 }
 
-.voice .sender-avatar {
-  background: #c0e4d1;
-}
-
-.dark .voice .sender-avatar {
-  background: #0e382d;
-}
-
-.voice .sender-avatar-icon { color: @action; }
-.dark .voice .sender-avatar-icon { color: #23d366; }
-
 .voice .voice-mic {
   border-radius: 50%;
   background: @recv_bg;

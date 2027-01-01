@@ -50,7 +50,7 @@ func TestAvatarsFollowScaleFactor(t *testing.T) {
 	box.Append(s.root)
 	box.Append(q.root)
 	showInWindow(t, box)
-	s.set("s@s.whatsapp.net")
+	s.set("s@s.whatsapp.net", "S")
 	pool := newAvatarPool(c, context.Background())
 	q.hydrate(pool)
 	pumpUntil(t, "pictures at scale 1", func() bool {

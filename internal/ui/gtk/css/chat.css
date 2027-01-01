@@ -298,27 +298,6 @@ listview.message-list > row:selected {
   font-weight: 600;
 }
 
-/* MessageItem.tsx SenderAvatar: a silhouette on gray-300, white on gray-600
- * in the dark theme. On gray-300 it is gray-600 (white was 1.5:1). */
-.sender-avatar {
-  border-radius: 9999px;
-  background-color: #d1d5db;
-  min-width: 28px;
-  min-height: 28px;
-}
-
-.dark .sender-avatar {
-  background-color: #4b5563;
-}
-
-.sender-avatar-icon {
-  color: #4b5563;
-}
-
-.dark .sender-avatar-icon {
-  color: #ffffff;
-}
-
 .bubble-text {
   caret-color: transparent;
   -gtk-secondary-caret-color: transparent;

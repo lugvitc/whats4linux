@@ -138,10 +138,21 @@ func (v *ChatView) followChannel(ev model.Event) {
 	}
 }
 
-// pictureChanged reloads the open chat's header avatar when its picture
-// changed (EventPictureUpdate). Main thread.
+// pictureChanged loads jid's picture again (EventPictureUpdate) in the open
+// chat's header, the typing line and beside messages. Main thread.
 func (v *ChatView) pictureChanged(jid string) {
-	if jid != "" && jid == v.ChatID() {
+	if jid == "" {
+		return
+	}
+	if jid == v.ChatID() {
 		v.avatar.Reload()
+	}
+	for _, a := range v.typingAvatars {
+		if a.id == jid {
+			a.Reload()
+		}
+	}
+	for _, w := range v.items {
+		w.pictureChanged(jid)
 	}
 }
