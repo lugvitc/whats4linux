@@ -18,6 +18,7 @@ func TestFakeMentionGroupTokens(t *testing.T) {
 		"@1 @1 @ @a @2abc":         {"1@s.whatsapp.net"},
 		"@123@g.usx @123@g.us_ @7": {"7@s.whatsapp.net"},
 		"@123":                     {"123@s.whatsapp.net"},
+		"@919800000001-15@g.us":    nil,
 	}
 	for in, want := range cases {
 		if got := mentionJIDs(in); !reflect.DeepEqual(got, want) {

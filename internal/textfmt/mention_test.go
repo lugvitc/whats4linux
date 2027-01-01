@@ -90,3 +90,20 @@ func TestParseOldGroupAndPerson(t *testing.T) {
 		{name: "broken group is no person", in: "@123@g.us2", mentions: []string{"123@lid"}, text: "@123@g.us2"},
 	})
 }
+
+func TestMentionedPeople(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                         "",
+		"@":                        "",
+		"no one at a@12":           "",
+		"@1 @2, *@1* and _@3_":     "1 2 3",
+		"@1@g.us @1 @2@g.us":       "1",
+		"@1-5@g.us @2-5@g.usx":     "",
+		"🎉@1 请@2@g.us看 @3\n@4":     "1 3 4",
+		"@12a @12é @a @3@g @4@lid": "3 4",
+	} {
+		if got := strings.Join(MentionedPeople(in), " "); got != want {
+			t.Errorf("people in %q: %q, want %q", in, got, want)
+		}
+	}
+}

@@ -5,9 +5,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 func TestMentionJIDsGroupTokens(t *testing.T) {
@@ -22,7 +24,12 @@ func TestMentionJIDsGroupTokens(t *testing.T) {
 		"`@123@g.us` and @789":        {"789@s.whatsapp.net"},
 		"https://x.io/@123@g.us @789": {"789@s.whatsapp.net"},
 		"@123@g.us @123":              {"123@s.whatsapp.net"},
-		"@123":                        {"123@s.whatsapp.net"},
+		"_@123@g.us_ *@789*":          {"789@s.whatsapp.net"},
+		"请@123@g.us看":                 nil,
+		// An old group's ID starts with its creator's number.
+		"@919800000001-1500000000@g.us":               nil,
+		"@919800000001-1500000000@g.us @919800000001": {"919800000001@s.whatsapp.net"},
+		"@123": {"123@s.whatsapp.net"},
 	}
 	for in, want := range cases {
 		if got := mentionJIDs(in); !reflect.DeepEqual(got, want) {
@@ -67,6 +74,45 @@ func TestMentionSendSkipsGroupToken(t *testing.T) {
 	}
 }
 
+// Replies and edits list the same people as a new message, and the row keeps
+// the text as it was sent.
+func TestMentionReplyAndEditSkipGroupToken(t *testing.T) {
+	b, _, _, sends := newActionFake(t)
+	ctx := context.Background()
+	seedRow(t, b, ownRow(actDM, "m1", t0.Add(-time.Minute), "hello"))
+	drain(b)
+	const markup = "@999 and @999@g.us, not @123-1500000000@g.us"
+	sent, err := b.Send(ctx, actDM, Outgoing{Kind: OutText, Text: markup, QuotedID: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, err := b.EditMessage(ctx, actDM, "m1", markup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := sends.all()[0].msg
+	if anyContextInfo(reply).GetStanzaID() != "m1" {
+		t.Fatalf("no reply: %v", reply)
+	}
+	edit := sentEdit(t, sends.last(t)).GetEditedMessage()
+	for what, msg := range map[string]*waE2E.Message{"reply": reply, "edit": edit} {
+		if got, want := anyContextInfo(msg).GetMentionedJID(), []string{actPeer}; !reflect.DeepEqual(got, want) || markupOf(msg) != markup {
+			t.Errorf("%s %q mentions %v, want %v", what, markupOf(msg), got, want)
+		}
+	}
+	want := []model.Entity{
+		{Type: textfmt.Mention, Offset: 0, Length: 4, Data: actPeer},
+		{Type: textfmt.Mention, Offset: 9, Length: 9, Data: "999@g.us"},
+		{Type: textfmt.Mention, Offset: 24, Length: 20, Data: "123-1500000000@g.us"},
+	}
+	for what, id := range map[string]string{"reply": sent.ID, "edit": edited.ID} {
+		m, err := b.st().Message(actDM, id)
+		if err != nil || m.Text != markup || !reflect.DeepEqual(m.Entities, want) {
+			t.Errorf("stored %s %q %+v (%v)", what, m.Text, m.Entities, err)
+		}
+	}
+}
+
 func TestPreviewTextGroupMentions(t *testing.T) {
 	full := model.Entity{Type: textfmt.Mention, Offset: 3, Length: len("@123@g.us"), Data: "123@g.us"}
 	legacy := model.Entity{Type: textfmt.Mention, Offset: 3, Length: len("@123"), Data: "123@g.us"}
@@ -83,6 +129,9 @@ func TestPreviewTextGroupMentions(t *testing.T) {
 			Entities: []model.Entity{{Type: textfmt.Mention, Offset: 3, Length: 4, Data: "123@s.whatsapp.net"}}}, "hi @123 and @456"},
 		{"email unchanged", model.Message{Kind: model.KindText, Text: "mail a@123@g.us"}, "mail a@123@g.us"},
 		{"malformed token unchanged", model.Message{Kind: model.KindText, Text: "see @123@g.usx"}, "see @123@g.usx"},
+		{"old group", model.Message{Kind: model.KindText, Text: "hi @919800000001-1500000000@g.us"}, "hi @919800000001-1500000000"},
+		{"code stays as written", model.Message{Kind: model.KindText, Text: "type @123@g.us",
+			Entities: []model.Entity{{Type: textfmt.Code, Offset: 5, Length: len("@123@g.us")}}}, "type @123@g.us"},
 		{"multiline trim", model.Message{Kind: model.KindText, Text: "  hi @123@g.us  \nsecond @456@g.us"}, "hi @123"},
 		{"image caption", model.Message{Kind: model.KindImage, Text: "look @123@g.us"}, "📷 look @123"},
 		{"video caption", model.Message{Kind: model.KindVideo, Text: "@123@g.us clip"}, "🎥 @123 clip"},

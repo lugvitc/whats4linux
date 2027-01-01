@@ -6,13 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"github.com/lugvitc/whats4linux/internal/view"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
@@ -708,19 +708,17 @@ func chatKindFor(j types.JID) model.ChatKind {
 
 const previewRunes = 120
 
-// previewText is the one-line summary of a message for notifications.
-// Group mention tokens lose their "@g.us" suffix (see previewGroupMentions);
-// resolving a name would need context this pure helper does not have, so they
-// fall back to "@<digits>". User mentions "@<digits>" are left unchanged.
+// previewText is the one-line summary of a message for notifications. It has
+// no names, so mentions read "@<digits>", without the "@g.us" of a group.
 func previewText(m model.Message) string {
 	if m.Deleted || m.Kind == model.KindDeleted {
 		return "This message was deleted"
 	}
-	first := strings.TrimSpace(m.Text)
+	first, _ := view.RichTextWithNames(m.Text, m.Entities, nil)
+	first = strings.TrimSpace(first)
 	if i := strings.IndexByte(first, '\n'); i >= 0 {
 		first = strings.TrimSpace(first[:i])
 	}
-	first = previewGroupMentions(first)
 	or := func(s, def string) string {
 		if s == "" {
 			return def
@@ -754,113 +752,12 @@ func previewText(m model.Message) string {
 	return out
 }
 
-const groupMentionSuffix = "@g.us"
-
-// groupMentionEnd returns the end offset of a standalone "@<digits>@g.us"
-// token in text starting at at (which must point at '@'), or 0 when none
-// starts there. The boundaries match textfmt's group-mention token rule:
-// the "@" does not follow a letter or digit, and the token is not followed
-// by a letter, digit or underscore.
-func groupMentionEnd(text string, at int) int {
-	if at < 0 || at >= len(text) || text[at] != '@' {
-		return 0
-	}
-	if at > 0 {
-		if prev, _ := utf8.DecodeLastRuneInString(text[:at]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-			return 0
-		}
-	}
-	j := at + 1
-	for j < len(text) && text[j] >= '0' && text[j] <= '9' {
-		j++
-	}
-	if j == at+1 || !strings.HasPrefix(text[j:], groupMentionSuffix) {
-		return 0
-	}
-	end := j + len(groupMentionSuffix)
-	if end < len(text) {
-		if next, _ := utf8.DecodeRuneInString(text[end:]); unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' {
-			return 0
-		}
-	}
-	return end
-}
-
-// previewGroupMentions rewrites group mention tokens "@<digits>@g.us" to
-// "@<digits>" for notification previews, leaving the rest of the text and
-// user mentions unchanged. It looks at the plain text only (stored entities
-// are optional and may be legacy), is pure, and never resolves names.
-func previewGroupMentions(text string) string {
-	if !strings.Contains(text, groupMentionSuffix) {
-		return text
-	}
-	var b strings.Builder
-	last := 0
-	for i := 0; i < len(text); {
-		rel := strings.IndexByte(text[i:], '@')
-		if rel < 0 {
-			break
-		}
-		at := i + rel
-		end := groupMentionEnd(text, at)
-		if end == 0 {
-			i = at + 1
-			continue
-		}
-		suffix := end - len(groupMentionSuffix)
-		b.WriteString(text[last:suffix])
-		last = end
-		i = end
-	}
-	if last == 0 {
-		return text
-	}
-	b.WriteString(text[last:])
-	return b.String()
-}
-
 // mentionJIDs returns the phone-number JIDs ("<digits>@s.whatsapp.net") of
-// the "@<digits>" tokens in markup, using textfmt's mention rule: the "@"
-// does not follow a letter or digit and the digits do not run on into a
-// word. Duplicates are dropped; order is kept. Group mention tokens
-// ("@<digits>@g.us") are skipped: they name a group, not a phone user, and
-// must never produce "<digits>@s.whatsapp.net".
+// the people markup mentions (textfmt.MentionedPeople).
 func mentionJIDs(markup string) []string {
 	var out []string
-	seen := map[string]bool{}
-	for i := 0; i < len(markup); i++ {
-		if markup[i] != '@' {
-			continue
-		}
-		if i > 0 {
-			if prev, _ := utf8.DecodeLastRuneInString(markup[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-				continue
-			}
-		}
-		j := i + 1
-		for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		// Skip the full group token, including malformed trailing text:
-		// nothing after the digits of a "@<digits>@g.us" token is a
-		// phone-number mention.
-		if strings.HasPrefix(markup[j:], groupMentionSuffix) {
-			i = j + len(groupMentionSuffix) - 1
-			continue
-		}
-		if j < len(markup) {
-			if next, _ := utf8.DecodeRuneInString(markup[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-				continue
-			}
-		}
-		if jid := markup[i+1:j] + "@" + types.DefaultUserServer; !seen[jid] {
-			seen[jid] = true
-			out = append(out, jid)
-		}
-		i = j - 1
+	for _, digits := range textfmt.MentionedPeople(markup) {
+		out = append(out, digits+"@"+types.DefaultUserServer)
 	}
 	return out
 }

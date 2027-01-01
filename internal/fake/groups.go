@@ -4,10 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 // UnnamedMemberJID is a Family group member without any name (no push name,
@@ -101,12 +100,15 @@ func (b *Backend) Presences() []ChatPresence {
 	return append([]ChatPresence(nil), b.presences...)
 }
 
-// mentionJIDs returns the phone-number JIDs of standalone "@<digits>" tokens
-// in markup, as the real backend derives MentionedJID when sending, so
-// textfmt.Parse makes them Mention entities. Group mention tokens
-// ("@<digits>@g.us") are skipped, never turned into phone-user mentions.
+// mentionJIDs returns the phone-number JIDs of the people markup mentions,
+// as the real backend derives MentionedJID when sending, so textfmt.Parse
+// makes them Mention entities.
 func mentionJIDs(markup string) []string {
-	return mentionTokens(markup, func(d string) string { return d + "@s.whatsapp.net" })
+	people := textfmt.MentionedPeople(markup)
+	for i, digits := range people {
+		people[i] = digits + "@s.whatsapp.net"
+	}
+	return people
 }
 
 // mentionJIDsLocked is mentionJIDs for a send to chatID: a token whose
@@ -121,51 +123,13 @@ func (b *Backend) mentionJIDsLocked(chatID, markup string) []string {
 			lids[u] = mb.JID
 		}
 	}
-	return mentionTokens(markup, func(d string) string {
-		if j, ok := lids[d]; ok {
-			return j
+	people := textfmt.MentionedPeople(markup)
+	for i, digits := range people {
+		if lid, ok := lids[digits]; ok {
+			people[i] = lid
+		} else {
+			people[i] = digits + "@s.whatsapp.net"
 		}
-		return d + "@s.whatsapp.net"
-	})
-}
-
-// mentionTokens maps every standalone "@<digits>" token of markup through
-// jid, using the real backend's mention boundaries: the "@" does not follow
-// a letter or digit, the digits do not run on into a word, and group mention
-// tokens ("@<digits>@g.us") are skipped. Duplicates are dropped; order kept.
-func mentionTokens(markup string, jid func(digits string) string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for i := 0; i < len(markup); i++ {
-		if markup[i] != '@' {
-			continue
-		}
-		if i > 0 {
-			if prev, _ := utf8.DecodeLastRuneInString(markup[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-				continue
-			}
-		}
-		j := i + 1
-		for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		if strings.HasPrefix(markup[j:], "@g.us") {
-			i = j + len("@g.us") - 1
-			continue
-		}
-		if j < len(markup) {
-			if next, _ := utf8.DecodeRuneInString(markup[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-				continue
-			}
-		}
-		if m := jid(markup[i+1 : j]); !seen[m] {
-			seen[m] = true
-			out = append(out, m)
-		}
-		i = j - 1
 	}
-	return out
+	return people
 }
