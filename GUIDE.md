@@ -5,8 +5,8 @@
 ## Download a desktop build
 
 The [nightly release](https://github.com/lugvitc/whats4linux/releases/tag/nightly)
-build starts daily at **02:00 UTC**. Packages are published after all three
-platforms pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
+build starts daily at **02:00 UTC**. Packages are published after Linux and
+Windows pass their checks. [Versioned releases](https://github.com/lugvitc/whats4linux/releases)
 use the same packaging steps. Each release includes a `SHA256SUMS` file.
 
 - **Linux x86-64** — Download `Whats4Linux-Linux-x86_64.AppImage`. Make it
@@ -30,22 +30,17 @@ use the same packaging steps. Each release includes a `SHA256SUMS` file.
   `share`): the executable finds its GTK runtime relative to `bin`. GTK and
   FFmpeg are included. The executables are unsigned. On Windows 11 ARM64 the
   x64 build runs under emulation.
-- **macOS on Apple Silicon** — Install the runtime with
-  `brew install gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme`
-  under `/opt/homebrew`. Extract `Whats4Linux-macOS-arm64.zip` and move
-  `Whats4Linux.app` to Applications. The app is ad-hoc signed without
-  notarization. If your Homebrew prefix differs, build locally.
+- **macOS on Apple Silicon** — Coming soon.
 
-Link your phone using the QR code. Configuration and chat databases live
-under `%APPDATA%\whats4linux` on Windows and
-`~/Library/Application Support/whats4linux` on macOS. Windows uses native title bars and a
+Link your phone using the QR code. On Windows, configuration and chat
+databases live under `%APPDATA%\whats4linux`. Windows uses native title bars and a
 notification area icon. Click the icon to restore the window or right-click
 for Show, Hide and Quit. Enable **Settings → General → Minimize to system
 tray** to keep the app running when you close the window. The separate
 tray helper and start-at-login option are Linux-only. Media playback depends on GTK's media
 backend and codecs. Voice notes require FFmpeg with libopus, animated GIFs FFmpeg
-with libx264 or libopenh264 (without it a GIF is sent as a picture). On macOS use
-`brew install ffmpeg`. Allow microphone access for recording and calls, and
+with libx264 or libopenh264 (without it a GIF is sent as a picture).
+Allow microphone access for recording and calls, and
 camera access for video calls.
 
 ## Building from source
@@ -74,17 +69,21 @@ The result is `build/bin/Whats4Linux-Setup-x64.exe`; see
 
 ### Building on macOS
 
+**The macOS release is coming soon.** Automated macOS builds are paused.
+Developers can still build locally on Apple Silicon.
+
 From the repository root, with the Xcode Command Line Tools installed, run
 
 ```bash
-brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme
+brew install go pkgconf gtk4 gobject-introspection jpeg-turbo adwaita-icon-theme ffmpeg
 ./scripts/build.sh
 open build/bin/Whats4Linux.app
 ```
 
-The build also writes a ZIP alongside the app. The bundled executable
-links to your Homebrew installation. Use `./scripts/run.sh --fake default`
-on either platform to build and open sample chats without an account.
+The build writes a local ZIP alongside the ad-hoc signed app. The executable
+links to your Homebrew installation. Configuration and chat databases live
+under `~/Library/Application Support/whats4linux`. Use `./scripts/run.sh --fake default`
+to build and open sample chats without an account.
 
 ### Building on Linux
 
@@ -166,6 +165,7 @@ Choose a scenario with `--fake`. Add `--screenshot` to save a PNG and
 | `m6`, `m6-call`, `m6-video-call` | Polls, contact cards, settings and a test call. The other two start with an incoming voice or video call. |
 | `m6-group-call`, `m6-group-video-call` | The same with an incoming group call |
 | `m6-voice-chat` | The same with an invitation to a voice chat |
+| `m6-call-links` | `m6` with a chat full of call links: some work, some are declined, expired or full |
 
 ### Refresh the README screenshots
 
@@ -218,10 +218,17 @@ The `m6` scenarios support `poll-dialog`, `poll-votes`, `contact-share`, `call-d
 
 ## Linux desktop integration
 
-The application ID is `net.lugvitc.whats4linux`. The AppImage ships
-`net.lugvitc.whats4linux.desktop` and the icon `net.lugvitc.whats4linux`
-(`packaging/AppImage/AppDir`). Installing that desktop file lets the desktop
-match the window to it (Wayland app ID).
+Plasma and other Wayland desktops match the window to
+`net.lugvitc.whats4linux.desktop`. The AppImage and standalone Linux builds
+install a launcher under `$XDG_DATA_HOME/applications` and an icon under
+`$XDG_DATA_HOME/icons/hicolor/512x512/apps` on first launch. If
+`XDG_DATA_HOME` is unset or relative, both use `~/.local/share`.
+
+Moving the executable updates the launcher the next time you open the app.
+Custom launchers, edited icons and desktop caches are left alone. Native
+packages provide their own launcher. Temporary builds, fake sessions and
+screenshots skip installation. Set `WHATS4LINUX_NO_DESKTOP_INTEGRATION=1`
+to disable automatic installation and updates.
 
 ### Notifications
 
@@ -343,13 +350,56 @@ and your camera stays off until you turn it on. While it is on, the card says
 **Your camera is on**, also above Settings and other full pages.
 **Turn camera off** or hanging up releases the camera.
 
+You see what your camera shows in a corner of the other person's picture, or
+as a tile of your own in a group call. It is mirrored for you only: the others
+see you the right way round.
+
+The list under the card's arrow also has your cameras if there is more than
+one. **Open in window** shows the pictures of a video call in a window of their
+own, which can fill the screen.
+
 If no microphone works, the call goes on: you hear the others, and the card
 says that they can't hear you. Plug one in and choose it from the list to be
-heard.
+heard. When the headset you chose is unplugged, the call goes on with the
+system's microphone and speaker. Choose the headset again once it is back.
+
+The card also says when the connection is weak, when no sound arrives, and who
+is muted or has put the call on hold. If you miss a call, a notification tells
+you. One from a single person offers to call back.
+
+When somebody calls you during a call, they are shown above it and hear it ring
+as usual. **End call & answer** takes their call, **Decline** turns it down.
+Otherwise it keeps ringing, here and on your phone. In a group call the button
+says **Leave & answer**, because the others go on without you. If the first call
+only rings too, it says **Answer**, and the first call keeps ringing.
+
+A group call that comes in during a call does not ring here. A notification
+says **Answer on your phone**.
+
+Whats4Linux takes the sound of your speakers out of what the microphone hears.
+Start it with `W4L_ECHO_CANCEL=0` if your sound server does that already.
 
 Video needs FFmpeg on `PATH`. Without it, or if the camera cannot be used, the
 card says so and the call goes on. On Linux, `W4L_CAMERA_DEVICE=/dev/video2`
-picks another camera.
+picks another camera. It is then the only one: the card has no list of cameras.
+
+### Sharing your screen
+
+Press **Share screen** in the card of a connected call. On Linux your desktop
+asks what to show, a window or a whole screen; if it has no such dialog, and on
+Windows, Whats4Linux asks before it shows the whole screen. In a voice call the
+other person is asked to switch to video first. A group voice call has no
+pictures, so nothing can be shared there.
+
+The others see your screen in place of your camera, up to 1280×720. All the
+while the card says **Others in the call can see your screen**, also above
+Settings and other full pages. **Stop sharing your screen**, your desktop's own
+control or hanging up ends it, and your camera is on again if it was before.
+
+On Wayland this needs the desktop portal and the PipeWire plugin for GStreamer
+(`gst-plugin-pipewire` on Arch Linux, `gstreamer1.0-pipewire` and
+`gstreamer1.0-tools` on Debian and Ubuntu, `pipewire-gstreamer` on Fedora). The
+AppImage uses the ones that are installed on your computer.
 
 ### Voice chats
 
@@ -357,13 +407,16 @@ Press **Voice chat** in the header of a group to start one. Nobody's phone
 rings: the members see it in the group and join when they like. The card says
 how many are in it. It stays open for an hour while you are alone.
 
-When somebody else starts a voice chat, you get a notification without a
-ringtone, or none in a muted group. Join it on your phone: as far as we know,
-WhatsApp lets linked devices like this app join only when somebody in the
-voice chat invites them. The card then shows a **Join** button.
+When you leave and others are still in it, it goes on. The bar in the group's
+chat brings you back, and so does **Voice chat** in the header. The bar goes
+away when the voice chat is over. WhatsApp does not always tell: then it goes
+away after an hour, or when you press **Join**.
 
-WhatsApp refuses to start a voice chat in a large group from here. The app
-says so. Start it on your phone, or call some of the members instead (below).
+When somebody else starts a voice chat, you get a notification without a
+ringtone, or none in a muted group, and a bar in the group's chat. Press
+**Join** on either of them. If WhatsApp does not let you in from here, the app
+says so: join on your phone then, or ask somebody in the voice chat to invite
+you.
 
 ### Group calls
 
@@ -374,14 +427,28 @@ who is calling.
 
 During the call the card shows up to four people's pictures. The line below
 them says who is in the call; click it to see everybody and who is still being
-rung. If nobody else is left in a call you placed or joined, it ends after a
-minute.
+rung. If nobody else is left in a group call you placed or joined, it ends after
+a minute. A voice chat and a call with a link stay open for an hour.
 
 WhatsApp may let only your phone answer a group call. The app then says
 **Answer on your phone** and does not ring. Otherwise your phone rings along
 until you answer or decline here.
 
-You cannot add people to a running call, or join one that you missed.
+**Add people** on the card brings more people into a running call, also into
+one between two. **Ring again** in the list of people calls somebody who did
+not come. In a group call you can raise your hand, and in every call send a
+reaction that the others see for a moment.
+
+### Call links
+
+Choose **Calls → New call link** for a link with which anybody can join a call.
+Send it in a chat or copy it. Click a call link in a message, or **Join call**,
+to see whose it is before you join. You choose whether your camera goes on.
+
+Somebody in the call may have to let you in first: the card says
+**Waiting to be let in**, and your microphone stays closed until then. If
+others ask to join your call, the card shows who they are with **Let in** and
+**Decline**.
 
 ### Reply to part of a message
 
@@ -559,7 +626,7 @@ go test ./internal/ui/gtk/          # GTK display tests (need a Wayland/X11 disp
 Maintainers can use **Run workflow** on either Actions page.
 
 - [Build](https://github.com/lugvitc/whats4linux/actions/workflows/build.yaml)
-  lets you choose a branch and one platform or all three. Download the
+  lets you choose a branch and build for Linux, Windows or both. Download the
   packages from the run's Artifacts section while signed in to GitHub.
   Pull requests and pushes to `master` also run the checks.
 - **Nix** — Pull requests, pushes to `master` and manual Linux or all-platform
@@ -567,8 +634,34 @@ Maintainers can use **Run workflow** on either Actions page.
   `nix flake check` builds the app and tray, runs the Go tests and checks
   the installed version. Use `nix build` for the default package.
 - [Release](https://github.com/lugvitc/whats4linux/actions/workflows/release.yaml)
-  builds all three platforms from the selected ref. Leave the tag as
+  builds Linux and Windows packages from the selected ref. Leave the tag as
   `nightly` to refresh the rolling prerelease, or enter a new tag such as
   `v1.2.3` for a stable release or `v1.2.3-rc.1` for a prerelease.
   Select **Dry run** to test packaging and checksums without publishing
   or moving any tags.
+
+### Fedora COPR
+
+After the Release workflow publishes a stable tag such as `v0.1.0`, it
+asks [celestix/whats4linux](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/)
+to rebuild the source RPM for Fedora 45 x86_64. The repository stays empty
+until the first successful build. Nightlies, prereleases, dry runs and
+ordinary pushes do not submit builds.
+
+The Actions secret `COPR_RELEASE_WEBHOOK` holds the project's custom
+webhook URL. Keep personal COPR credentials local. The webhook receives
+only the tag and SHA-256 checksum. COPR fetches the source RPM from the
+published GitHub release and checks it before building. Check the
+[COPR build log](https://copr.fedorainfracloud.org/coprs/celestix/whats4linux/builds/)
+for the result. If submission fails, rerun the failed Actions job.
+
+COPR stores its own copy of the source script. After changing
+`packaging/fedora/copr-source.sh`, a project maintainer can sync it with
+the following command.
+
+```bash
+copr-cli edit-package-custom celestix/whats4linux --name whats4linux \
+  --script packaging/fedora/copr-source.sh --script-chroot fedora-45-x86_64 \
+  --script-builddeps 'bash curl cpio rpm coreutils' --script-resultdir sources \
+  --webhook-rebuild on
+```

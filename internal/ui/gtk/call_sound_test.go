@@ -19,6 +19,7 @@ func TestSynthToneDeterministic(t *testing.T) {
 		{soundIncoming, soundRate * 180 / 1000},
 		{soundIncomingSoft, soundRate * 220 / 1000},
 		{soundOutgoing, soundRate * 120 / 1000},
+		{soundWaiting, soundRate * 4420 / 1000},
 	}
 	for _, c := range cases {
 		w := synthTone(c.k)

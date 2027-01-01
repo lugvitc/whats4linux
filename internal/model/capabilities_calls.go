@@ -41,12 +41,20 @@ type VideoFrame struct {
 
 // CallService places and controls voice calls; state changes arrive as
 // EventCall. Never call it on the GTK main thread.
-// *backend.Backend already has every method except ListAudioDevices.
+//
+// Whatever is done to a call, here and in the other call capabilities, names it
+// by its Call.ID: the one that the user saw may be over by then, and another one
+// have taken its place. Then nothing happens to that one, and the error matches
+// ErrNotAllowed. "" is whichever call is the current one, for callers that show
+// none.
 type CallService interface {
 	PlaceCall(ctx context.Context, target string) error
-	AnswerCall() error
-	RejectCall() error
-	HangUp() error
+	// AnswerCall and RejectCall also take a call that waits (Call.Second), as
+	// CallWaitingService does.
+	AnswerCall(id string) error
+	RejectCall(id string) error
+	// HangUp ends the current call. "" without one is no error.
+	HangUp(id string) error
 	CurrentCall() Call
 	ListAudioDevices(ctx context.Context) (AudioDevices, error)
 	SetAudioInput(id string) error
@@ -57,11 +65,11 @@ type CallService interface {
 // call capability; *backend.Backend and fake.Backend implement it.
 type CallVideoService interface {
 	PlaceVideoCall(ctx context.Context, target string) error
-	SetCallMuted(muted bool) error
-	// SetCallCamera starts or stops sending our camera in the current call.
+	SetCallMuted(id string, muted bool) error
+	// SetCallCamera starts or stops sending our camera in the call.
 	// The camera is only ever on because the user asked for it: by placing
 	// or answering a video call, or with this. Performs device I/O.
-	SetCallCamera(on bool) error
+	SetCallCamera(id string, on bool) error
 	// CallVideo returns the newest decoded inbound video frame and its
 	// sequence number (0 when none). Only reads memory, so it may be
 	// called on the GTK main thread.

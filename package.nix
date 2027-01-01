@@ -14,6 +14,7 @@
   shared-mime-info,
   gst_all_1,
   ffmpeg,
+  pipewire,
   dbus,
   writableTmpDirAsHomeHook,
   version ? "0.0.1",
@@ -31,6 +32,7 @@ let
       ./main.go
       ./main_darwin.go
       ./main_windows.go
+      ./build/appicon.png
       ./cmd
       ./internal
       ./shared
@@ -38,8 +40,8 @@ let
       ./packaging/AppImage/AppDir
     ];
   };
-  appVendorHash = "sha256-Jo2UjK/lsd7o6/rcy2dWN00rq/WNWW5PwKqDhbeLE78=";
-  trayVendorHash = "sha256-dA3fMYr9ydlcXDbqhOZE87NwBa6Kmw/ybVy2hYeQl2M=";
+  appVendorHash = "sha256-+4J0oPvfl94D8AI1YliYx0K9bRl4Giq6QeW3n07psC4=";
+  trayVendorHash = "sha256-L7jaJuTVAiZshCuHXh7l9wqQqU6XhvWwtaBTkYimqOY=";
 
   tray = buildGoLatestModule {
     pname = "whats4linux-tray";
@@ -80,6 +82,7 @@ buildGoLatestModule {
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
     gst_all_1.gst-libav
+    pipewire # its GStreamer plugin films the screen for calls
   ];
   nativeCheckInputs = [
     writableTmpDirAsHomeHook
@@ -106,7 +109,7 @@ buildGoLatestModule {
 
   preFixup = ''
     gappsWrapperArgs+=(
-      --prefix PATH : "${lib.makeBinPath [ ffmpeg ]}"
+      --prefix PATH : "${lib.makeBinPath [ ffmpeg gst_all_1.gstreamer ]}"
       --prefix XDG_DATA_DIRS : "${shared-mime-info}/share"
     )
   '';
@@ -125,7 +128,17 @@ buildGoLatestModule {
     homepage = "https://github.com/lugvitc/whats4linux";
     description = "Desktop messaging and calling client built with GTK 4";
     license = lib.licenses.agpl3Plus;
-    maintainers = with lib.maintainers; [ zstg ];
+    maintainers = [
+      {
+        name = "Veer Pratap Singh";
+        email = "veerpratapsinghkkr@outlook.com";
+      }
+      {
+        name = "Archit Arora";
+        email = "arora.archit19@gmail.com";
+      }
+      lib.maintainers.zstg
+    ];
     platforms = lib.platforms.linux;
     mainProgram = "whats4linux";
   };

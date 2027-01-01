@@ -45,6 +45,7 @@ const (
 	soundIncomingCustom
 	soundRingConfirmation
 	soundRingBong
+	soundWaiting // another call during a call (looped)
 )
 
 //go:embed sounds/*.ogg sounds/*.wav
@@ -78,6 +79,8 @@ func soundFileName(k soundKind) string {
 		return "kenney-confirmation.ogg"
 	case soundIncomingBong:
 		return "kenney-bong.ogg"
+	case soundWaiting:
+		return "waiting.wav"
 	}
 	return ""
 }
@@ -111,6 +114,9 @@ func soundSegments(k soundKind) []soundSegment {
 		return []soundSegment{{100, []float64{659.25}, 0.12}, {120, []float64{784}, 0.1}}
 	case soundOutgoing: // one short blip, 120 ms
 		return []soundSegment{{120, []float64{660}, 0.05}}
+	case soundWaiting: // call waiting tone: two short beeps every 4.4 s, over the voice of the current call
+		beep := []float64{440}
+		return []soundSegment{{160, beep, 0.1}, {100, nil, 0}, {160, beep, 0.1}, {4000, nil, 0}}
 	}
 	return nil
 }

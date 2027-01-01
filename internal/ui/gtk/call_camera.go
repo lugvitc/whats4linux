@@ -2,7 +2,8 @@ package gtkui
 
 // call_camera.go: our camera in a call. It is on only because the user
 // asked for it: with the camera button, or by placing or answering a video
-// call (the backend then opens it by itself once the call connects). The
+// call (the backend then opens it by itself once the call connects). It also
+// comes back by itself after our screen was shared in its place. The
 // card always says what the camera does, before it opens, while it opens
 // and while it is on, and one click turns it off or calls off its start.
 //
@@ -56,7 +57,7 @@ const (
 // track follows the backend's new state c of the call.
 func (cam callCamera) track(c model.Call) callCamera {
 	if c.ID != cam.id {
-		cam = callCamera{id: c.ID, auto: c.Video && c.State != model.CallStateActive}
+		cam = callCamera{id: c.ID, auto: c.Video && c.State != model.CallStateActive && !callByLink(c)}
 	}
 	switch {
 	case callRinging(c):
@@ -86,7 +87,7 @@ func (cam callCamera) view(c model.Call) callCameraView {
 		return cameraStops
 	case c.CameraOn:
 		return cameraLive
-	case cam.auto || cam.run != 0:
+	case cam.auto || cam.run != 0 || c.CameraStarting:
 		if c.State == model.CallStateCalling || c.State == model.CallStateRinging || c.State == model.CallStateWaitingRoom {
 			return cameraWaits
 		}
@@ -143,7 +144,7 @@ func (v callCameraView) button() string {
 // cameraView is what the card says about our camera now (cameraNone
 // without a backend that has one).
 func (ctl *callCtl) cameraView() callCameraView {
-	if ctl.cam.id != ctl.shown.ID || callVideoService(ctl.h) == nil {
+	if ctl.cam.id != ctl.shown.ID || callVideoService(ctl.h) == nil || ctl.shown.Sharing { // the screen has its place
 		return cameraNone
 	}
 	return ctl.cam.view(ctl.shown)
@@ -151,7 +152,7 @@ func (ctl *callCtl) cameraView() callCameraView {
 
 // toggleCamera is a click on the camera button.
 func (ctl *callCtl) toggleCamera() {
-	if ctl.down || !callMuteVisible(ctl.call) || ctl.cam.id != ctl.call.ID {
+	if ctl.down || !callMuteVisible(ctl.call) || ctl.cam.id != ctl.call.ID || ctl.call.Sharing {
 		return
 	}
 	now := callNow()
@@ -184,7 +185,7 @@ func (ctl *callCtl) cameraOn() {
 	ctl.call.CameraError, ctl.shown.CameraError = false, false // of the last try
 	ctl.render()
 	go func() {
-		err := vs.SetCallCamera(true)
+		err := vs.SetCallCamera(id, true)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || ctl.cam.id != id || ctl.cam.run != run {
 				return // another call, or turned off meanwhile
@@ -194,6 +195,7 @@ func (ctl *callCtl) cameraOn() {
 			case err == nil:
 				// The event that says so may still be on its way, or it broke since.
 				ctl.cam.auto = !ctl.call.CameraOn && !ctl.call.CameraError
+			case ctl.sharesScreen(ctl.call): // the screen took its place
 			case errors.Is(err, model.ErrUnsupported):
 				ctl.h.Toast(i18n.T("Calls aren't available"))
 			case isOffline(err):
@@ -225,7 +227,7 @@ func (ctl *callCtl) cameraOff() {
 	id, gen := ctl.call.ID, ctl.gen
 	ctl.render()
 	go func() {
-		err := vs.SetCallCamera(false)
+		err := vs.SetCallCamera(id, false)
 		hostPost(ctl.h)(func() {
 			if gen != ctl.gen || ctl.cam.id != id || !ctl.cam.stopping {
 				return
@@ -240,6 +242,7 @@ func (ctl *callCtl) cameraOff() {
 			} else {
 				// It is off; the event that says so may still be on its way.
 				ctl.call.CameraOn, ctl.shown.CameraOn = false, false
+				ctl.call.CameraStarting, ctl.shown.CameraStarting = false, false
 				if again {
 					ctl.cameraOn()
 					return
@@ -370,18 +373,23 @@ type callCameraPill struct {
 }
 
 func newCallCameraPill(run func()) *callCameraPill {
+	return newCallPill(iconCamera, i18n.T("Turn off"), cameraLive.button(), run)
+}
+
+// newCallPill is such a note with one button: its text, and what it does.
+func newCallPill(icon iconDef, button, does string, run func()) *callCameraPill {
 	p := &callCameraPill{root: gtk.NewBox(gtk.OrientationHorizontal, 10), text: gtk.NewLabel("")}
 	p.root.AddCSSClass("call-camera-pill")
 	p.root.SetHAlign(gtk.AlignStart)
 	p.root.SetVAlign(gtk.AlignEnd)
 	p.root.SetVisible(false)
-	p.root.Append(newIcon(iconCamera, 16, "call-camera-icon"))
+	p.root.Append(newIcon(icon, 16, "call-camera-icon"))
 	p.root.Append(p.text)
-	off := gtk.NewButtonWithLabel(i18n.T("Turn off"))
+	off := gtk.NewButtonWithLabel(button)
 	off.AddCSSClass("call-button")
 	off.AddCSSClass("call-toggle")
-	off.SetTooltipText(cameraLive.button())
-	setAccessibleLabel(off, cameraLive.button())
+	off.SetTooltipText(does)
+	setAccessibleLabel(off, does)
 	off.ConnectClicked(run)
 	p.root.Append(off)
 	return p
@@ -390,6 +398,7 @@ func newCallCameraPill(run func()) *callCameraPill {
 // updatePill shows the pill while the camera is, or may be, open and a
 // full page covers the card.
 func (ctl *callCtl) updatePill() {
+	ctl.updateScreenPill()
 	if ctl.pill == nil {
 		return
 	}
@@ -410,10 +419,12 @@ func (ctl *callCtl) followCover() {
 	}
 	ctl.pill = newCallCameraPill(ctl.cameraOff)
 	ctl.h.u.surface.AddOverlay(ctl.pill.root)
+	ctl.addScreenPill()
 	for _, src := range coverSources(ctl.h) {
 		ctl.cover = append(ctl.cover, notifyHandle{src.obj, src.obj.NotifyProperty(src.prop, func() {
 			if ctl.overlay != nil {
 				ctl.overlay.updateVideoTimer()
+				ctl.overlay.voices.update()
 				ctl.updatePill()
 			}
 		})})
@@ -425,5 +436,5 @@ func (ctl *callCtl) dropCover() {
 	for _, c := range ctl.cover {
 		c.obj.HandlerDisconnect(c.h)
 	}
-	ctl.cover, ctl.pill = nil, nil
+	ctl.cover, ctl.pill, ctl.screenPill = nil, nil, nil
 }

@@ -69,6 +69,8 @@ type extensionRegistry struct {
 	systemRows    map[model.MessageKind]SystemRowFactory
 	frozenHooks   []func()
 	lockListeners []startupHook // registerSendLockListener (composer_lock.go)
+	callActions   []CallAction  // call_extras.go
+	callLines     []CallLine
 
 	ids map[string]map[string]struct{} // category → IDs taken
 }
