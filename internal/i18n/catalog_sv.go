@@ -948,7 +948,6 @@ func init() {
 		"Playback position":                 "Uppspelningsposition",
 		"Playback speed":                    "Uppspelningshastighet",
 		"Playback speed: %s":                "Uppspelningshastighet: %s",
-		"Playback speed: 1×":                "Uppspelningshastighet: 1×",
 		"Poll":                              "Omröstning",
 		"Poll details":                      "Omröstningsdetaljer",
 		"Poll ended":                        "Omröstningen avslutades",

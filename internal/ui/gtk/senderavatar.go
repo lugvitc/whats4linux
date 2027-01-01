@@ -1,155 +1,50 @@
 package gtkui
 
-import (
-	"log"
-	"weak"
+import "github.com/diamondburned/gotk4/pkg/gtk/v4"
 
-	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-)
-
-// senderAvatar shows a contact picture or a silhouette, in the group
-// sender gutter or inside a voice note. Main-thread
-// only; recycled by the list view through set.
+// senderAvatar is the avatar of somebody who wrote a message or voted: in the
+// group sender gutter, an announcement's header, a voice note or a poll. Like
+// WhatsApp Web it shows a silhouette for a sender without a name (only a
+// number, or ourselves). Main-thread only; recycled by the list view through
+// set.
 type senderAvatar struct {
-	c     *Context
-	root  *gtk.Box
-	icon  *gtk.DrawingArea
-	image *gtk.Image
-	id    string
-	gen   int // bumps on set so stale loads are discarded
-	base  int // unscaled side from the constructor
-	size  int // shown side, follows the UI scale
-	px    int // device pixels of the last load (0: none)
+	*Avatar
+	root *gtk.Box
 }
 
-func newSenderAvatar(c *Context) *senderAvatar {
-	return newSizedSenderAvatar(c, senderAvatarSize, senderAvatarIcon)
+func newSenderAvatar(c *Context) *senderAvatar { return newSizedSenderAvatar(c, senderAvatarSize) }
+
+func newSizedSenderAvatar(c *Context, size int) *senderAvatar {
+	a := NewAvatar(c, "", "", size)
+	a.silhouette = silhouetteCircle
+	a.box.AddCSSClass("sender-avatar")
+	a.box.SetVAlign(gtk.AlignStart)
+	return &senderAvatar{Avatar: a, root: a.box}
 }
 
-func newSizedSenderAvatar(c *Context, size, iconSize int) *senderAvatar {
-	a := &senderAvatar{c: c, base: size, size: scaleSize(size, uiScalePercent)}
-	a.root = gtk.NewBox(gtk.OrientationVertical, 0)
-	a.root.AddCSSClass("sender-avatar")
-	a.root.SetSizeRequest(a.size, a.size)
-	a.root.SetHAlign(gtk.AlignCenter)
-	a.root.SetVAlign(gtk.AlignStart)
-	a.root.SetOverflow(gtk.OverflowHidden)
-	a.icon = newIcon(iconChatUser, iconSize, "sender-avatar-icon")
-	a.icon.SetVExpand(true)
-	a.root.Append(a.icon)
-	wp := weak.Make(a)
-	followUIScale(a.root, func(percent int) {
-		if a := wp.Value(); a != nil {
-			a.applyScale(percent)
-		}
-	})
-	onScaleFactor(a.root, a.scaleChanged)
-	return a
-}
-
-// applyScale resizes the avatar for percent and reloads its picture at the
-// new device-pixel size.
-func (a *senderAvatar) applyScale(percent int) {
-	size := scaleSize(a.base, percent)
-	if size == a.size {
-		return
-	}
-	a.size = size
-	a.root.SetSizeRequest(size, size)
-	if a.image != nil {
-		a.image.SetPixelSize(size)
-	}
-	a.scaleChanged()
-}
-
-// scaleChanged reloads the picture at the new device-pixel size (the
-// current one stays until it arrives).
-func (a *senderAvatar) scaleChanged() {
-	if a.id != "" && a.px != 0 && avatarPx(a.size, widgetScale(a.root)) != a.px {
-		a.gen++
-		a.load(true)
+// set shows jid, called name ("" when unknown). The same jid again keeps its
+// picture: pictureChanged loads a new one.
+func (a *senderAvatar) set(jid, name string) {
+	switch {
+	case jid != a.id:
+		a.Update(jid, name)
+	case name != a.name:
+		a.UpdateName(name)
 	}
 }
 
-// set shows the avatar for jid, loading its picture off the main thread.
-func (a *senderAvatar) set(jid string) {
-	if jid == a.id {
-		return
+// pictureChanged loads the picture again if it is jid's.
+func (a *senderAvatar) pictureChanged(jid string) {
+	if a != nil && a.id == jid {
+		a.Reload()
 	}
-	a.id = jid
-	a.gen++
-	a.showIcon()
-
-	a.load(false)
 }
 
-// Reload fetches the avatar of the same contact again (it changed): the
-// shown picture stays until the outcome, a removed picture falls back to
-// the silhouette (an error keeps it), and stale loads are discarded.
-func (a *senderAvatar) Reload() {
-	if a == nil {
-		return
+// setLabel names the avatar for the tooltip and screen readers, where no name
+// stands beside it.
+func (a *senderAvatar) setLabel(label string) {
+	if a.root.TooltipText() != label {
+		a.root.SetTooltipText(label)
+		setAccessibleLabel(a.root, label)
 	}
-	a.gen++
-	a.load(true)
-}
-
-// showIcon drops the picture for the silhouette.
-func (a *senderAvatar) showIcon() {
-	if a.image != nil {
-		a.root.Remove(a.image)
-		a.image = nil
-	}
-	a.icon.SetVisible(true)
-}
-
-// load resolves and decodes a.id's picture off the main thread and shows
-// it (replacing the shown one). reload: the shown picture is replaced only
-// by the outcome (a new picture, or the silhouette when none exists any
-// more).
-func (a *senderAvatar) load(reload bool) {
-	c, gen, jid := a.c, a.gen, a.id
-	if c == nil || c.Backend == nil || c.Post == nil || jid == "" {
-		return
-	}
-	px := avatarPx(a.size, widgetScale(a.root))
-	a.px = px
-	fallback := func() {
-		if reload {
-			c.Post(func() {
-				if gen == a.gen {
-					a.showIcon()
-				}
-			})
-		}
-	}
-	go func() {
-		path, err := c.Backend.AvatarPath(c.Ctx, jid)
-		if err != nil || path == "" {
-			if err != nil && c.Ctx.Err() == nil {
-				log.Printf("sender avatar %s: %v", jid, err)
-			}
-			if err == nil {
-				fallback() // the picture was removed
-			}
-			return
-		}
-		e, err := avatars.get(path, px)
-		if err != nil {
-			log.Printf("sender avatar %s: %v", jid, err)
-			return
-		}
-		c.Post(func() {
-			if gen != a.gen {
-				return
-			}
-			if a.image == nil {
-				a.image = gtk.NewImage()
-				a.image.SetPixelSize(a.size)
-				a.root.Append(a.image)
-			}
-			a.image.SetFromPaintable(texPaintable(e.texture()))
-			a.icon.SetVisible(false)
-		})
-	}()
 }

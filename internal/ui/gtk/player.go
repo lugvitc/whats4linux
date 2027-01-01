@@ -57,6 +57,7 @@ type mediaStream struct {
 	onChange func()
 	queued   bool // an idle callback is pending
 	loop     bool // starts again at its end (changed)
+	speed    int  // the voice note's speed (audioSpeeds)
 	released bool
 	path     string
 	forced   error   // tests: Error() reports this

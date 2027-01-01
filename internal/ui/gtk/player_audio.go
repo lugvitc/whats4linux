@@ -27,7 +27,7 @@ func init() { registerAudioPart() }
 func registerAudioPart() {
 	registerBubblePart(BubblePartSpec{
 		ID: "media.audio", Slot: SlotContent, Kinds: []model.MessageKind{model.KindAudio},
-		Caption: CaptionHidden, New: newAudioPart,
+		Caption: CaptionHidden, UsesNames: true, New: newAudioPart,
 	})
 }
 
@@ -41,7 +41,6 @@ type audioPart struct {
 	avatar    *senderAvatar
 	portrait  *gtk.Overlay
 	speed     *gtk.Button
-	rate      int
 	mid       *gtk.Box
 	details   *gtk.Box
 	ctrl      *gtk.Overlay
@@ -85,10 +84,10 @@ func newAudioPart(h *Host) BubblePart {
 	a.play.SetVAlign(gtk.AlignCenter)
 	a.setPlayLabel(false)
 	a.play.ConnectClicked(a.toggle)
-	a.speed = gtk.NewButtonWithLabel("1×")
+	a.speed = gtk.NewButton()
 	a.speed.AddCSSClass("audio-speed")
 	a.speed.SetTooltipText(i18n.T("Playback speed"))
-	setAccessibleLabel(a.speed, i18n.T("Playback speed: 1×"))
+	a.showSpeed()
 	a.speed.ConnectClicked(a.cycleRate)
 	a.speed.SetVAlign(gtk.AlignCenter)
 
@@ -134,7 +133,7 @@ func newAudioPart(h *Host) BubblePart {
 	a.mid.Append(a.details)
 	a.mid.Append(a.open)
 
-	a.avatar = newSizedSenderAvatar(h.Context(), 54, 52)
+	a.avatar = newSizedSenderAvatar(h.Context(), 54)
 	a.portrait = gtk.NewOverlay()
 	a.portrait.SetVAlign(gtk.AlignCenter)
 	a.portrait.SetChild(a.avatar.root)
@@ -215,20 +214,14 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	a.face.SetVisible(md.Voice)
 	if md.Voice {
 		a.root.AddCSSClass("voice")
-		sender := a.msg.SenderID
 		if a.msg.FromMe {
-			if me := a.h.SelfJID(); me != "" {
-				sender = me
-			}
 			a.root.ReorderChildAfter(a.face, nil)
 		} else {
-			if sender == "" && a.chat.Kind != model.ChatGroup {
-				sender = a.chat.ID
-			}
 			a.root.ReorderChildAfter(a.face, a.mid)
 		}
-		a.avatar.set(sender)
+		a.showSender()
 	} else {
+		a.avatar.set("", "")
 		a.root.RemoveCSSClass("voice")
 	}
 	a.applyDesign(uiScalePercent)
@@ -243,6 +236,38 @@ func (a *audioPart) Bind(b BubbleBinding) bool {
 	return true
 }
 
+// showSender shows who sent the bound voice note.
+func (a *audioPart) showSender() {
+	sender, name := a.msg.SenderID, ""
+	a.avatar.silhouette = silhouetteCircle
+	if a.msg.FromMe {
+		a.avatar.silhouette = silhouetteCircleOwn
+		if me := a.h.SelfJID(); me != "" {
+			sender = me
+		}
+		a.avatar.setLabel(i18n.T("You"))
+	} else {
+		if sender == "" && a.chat.Kind != model.ChatGroup {
+			sender = a.chat.ID
+		}
+		var ok bool
+		if name, ok = a.h.Name(sender); !ok {
+			name = a.msg.SenderName
+		}
+		a.avatar.setLabel(senderName(name))
+	}
+	a.avatar.set(sender, name)
+}
+
+func (a *audioPart) pictureChanged(jid string) { a.avatar.pictureChanged(jid) }
+
+// namesChanged shows the sender's new name; the player goes on.
+func (a *audioPart) namesChanged() {
+	if md := a.media(); md != nil && md.Voice {
+		a.showSender()
+	}
+}
+
 // Unbind parks the stream (a rebind of the same message takes it back,
 // otherwise it is released at the next idle) and forgets the binding.
 func (a *audioPart) Unbind() {
@@ -252,16 +277,13 @@ func (a *audioPart) Unbind() {
 		a.stream = nil
 	}
 	if a.bound {
-		a.avatar.set("")
 		delete(playerPartsFor(a.h).audio, a)
 	}
 	a.ov.follow(nil, nil)
 	a.bound, a.chat, a.msg, a.key = false, model.Chat{}, model.Message{}, ""
 	a.pending, a.failed, a.sawEnd, a.lastFrac = -1, "", false, -1
 	a.dragging, a.dragTo = false, -1
-	a.rate = 0
-	a.speed.SetLabel("1×")
-	setAccessibleLabel(a.speed, i18n.T("Playback speed: 1×"))
+	a.showSpeed()
 }
 
 // setPlayLabel names the play button for its state (tooltip and
@@ -311,22 +333,34 @@ func (a *audioPart) dragEnd() {
 func (a *audioPart) adopt(s *mediaStream) {
 	a.stream = s
 	a.sawEnd = s.Ended()
-	if s.Prepared() {
-		mediaFileSetRate(s.mf, 1)
-	}
 	s.OnChange(a.refresh)
+	a.showSpeed()
 }
+
+var audioSpeeds = []struct {
+	rate  float64
+	label string
+}{{1, "1×"}, {1.5, "1.5×"}, {2, "2×"}}
 
 func (a *audioPart) cycleRate() {
 	if a.stream == nil || !a.stream.Playing() {
 		return
 	}
-	next := (a.rate + 1) % 3
-	if !mediaFileSetRate(a.stream.mf, []float64{1, 1.5, 2}[next]) {
+	next := (a.stream.speed + 1) % len(audioSpeeds)
+	if !mediaFileSetRate(a.stream.mf, audioSpeeds[next].rate) {
 		return
 	}
-	a.rate = next
-	label := []string{"1×", "1.5×", "2×"}[next]
+	a.stream.speed = next
+	a.showSpeed()
+}
+
+// showSpeed names the speed button after the speed of the stream, which a
+// message that changes meanwhile (a reaction) does not touch.
+func (a *audioPart) showSpeed() {
+	label := audioSpeeds[0].label
+	if a.stream != nil {
+		label = audioSpeeds[a.stream.speed].label
+	}
 	a.speed.SetLabel(label)
 	setAccessibleLabel(a.speed, i18n.Tf("Playback speed: %s", label))
 }

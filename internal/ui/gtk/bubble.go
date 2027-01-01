@@ -18,7 +18,6 @@ const (
 	bubbleMargin       = 20
 	senderAvatarSize   = 28
 	senderAvatarMargin = bubbleMargin
-	senderAvatarIcon   = 20 // [&_svg]:w-5
 	senderBubbleGap    = 12
 	announcementWidth  = 480 // every bubble of an announcement group, as on WhatsApp Web
 	photoRim           = 3   // media.css .bubble.photo
@@ -658,8 +657,16 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 		w.avatarSlot.Append(w.avatar.root)
 		w.senderProfile(w.avatar.root)
 	}
-	w.avatar.set(id)
+	w.avatar.set(id, w.profileName(id))
 	w.avatar.root.SetVisible(true)
+}
+
+// pictureChanged loads jid's picture again in every sender avatar of the row,
+// hidden ones too: they keep their picture for the next message.
+func (w *timelineRow) pictureChanged(jid string) {
+	w.avatar.pictureChanged(jid)
+	w.annAvatar.pictureChanged(jid)
+	w.parts.pictureChanged(jid)
 }
 
 // showAnnouncementHeader shows (on) or hides the announcement header with
@@ -703,9 +710,10 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 		w.bubble.Prepend(w.annHeader)
 	}
 	w.annHeader.SetVisible(true)
-	w.annAvatar.set(m.SenderID)
+	shown := w.profileName(m.SenderID)
+	w.annAvatar.set(m.SenderID, shown)
 	meta := announcementMetaOf(w.c.host())
-	name, phone := announcementSender(meta.person(m.SenderID), w.profileName(m.SenderID))
+	name, phone := announcementSender(meta.person(m.SenderID), shown)
 	if key := name + "\x00" + m.SenderID; key != w.annShown || w.annDark != w.dark() {
 		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
