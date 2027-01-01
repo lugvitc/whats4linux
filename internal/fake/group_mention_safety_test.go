@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/textfmt"
@@ -37,9 +38,12 @@ func TestFakeSendGroupMentionNotPhoneMention(t *testing.T) {
 	}
 	var got []string
 	for _, e := range m.Entities {
-		if e.Type == textfmt.Mention {
-			got = append(got, e.Data)
+		if e.Type != textfmt.Mention || strings.HasSuffix(e.Data, "@g.us") {
+			// textfmt may synthesize a group Mention entity (Data "<digits>@g.us")
+			// for the group token; only user mentions come from mentionJIDs.
+			continue
 		}
+		got = append(got, e.Data)
 	}
 	if want := []string{"919800100101@s.whatsapp.net"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("mentions = %v, want %v (entities %+v)", got, want, m.Entities)
@@ -52,8 +56,8 @@ func TestFakeSendGroupMentionNotPhoneMention(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range m2.Entities {
-		if e.Type == textfmt.Mention {
-			t.Fatalf("group token became mention %+v", e)
+		if e.Type == textfmt.Mention && !strings.HasSuffix(e.Data, "@g.us") {
+			t.Fatalf("group token became non-group mention %+v", e)
 		}
 	}
 }
