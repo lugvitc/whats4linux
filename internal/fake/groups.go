@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 )
 
 // UnnamedMemberJID is a Family group member without any name (no push name,
@@ -99,11 +100,15 @@ func (b *Backend) Presences() []ChatPresence {
 	return append([]ChatPresence(nil), b.presences...)
 }
 
-// mentionJIDs returns the phone-number JIDs of "@<digits>" tokens in markup,
+// mentionJIDs returns the phone-number JIDs of the people markup mentions,
 // as the real backend derives MentionedJID when sending, so textfmt.Parse
 // makes them Mention entities.
 func mentionJIDs(markup string) []string {
-	return mentionTokens(markup, func(d string) string { return d + "@s.whatsapp.net" })
+	people := textfmt.MentionedPeople(markup)
+	for i, digits := range people {
+		people[i] = digits + "@s.whatsapp.net"
+	}
+	return people
 }
 
 // mentionJIDsLocked is mentionJIDs for a send to chatID: a token whose
@@ -118,29 +123,13 @@ func (b *Backend) mentionJIDsLocked(chatID, markup string) []string {
 			lids[u] = mb.JID
 		}
 	}
-	return mentionTokens(markup, func(d string) string {
-		if j, ok := lids[d]; ok {
-			return j
+	people := textfmt.MentionedPeople(markup)
+	for i, digits := range people {
+		if lid, ok := lids[digits]; ok {
+			people[i] = lid
+		} else {
+			people[i] = digits + "@s.whatsapp.net"
 		}
-		return d + "@s.whatsapp.net"
-	})
-}
-
-// mentionTokens maps every "@<digits>" token of markup through jid.
-func mentionTokens(markup string, jid func(digits string) string) []string {
-	var out []string
-	for i := 0; i < len(markup); i++ {
-		if markup[i] != '@' {
-			continue
-		}
-		j := i + 1
-		for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
-			j++
-		}
-		if j > i+1 {
-			out = append(out, jid(markup[i+1:j]))
-		}
-		i = j - 1
 	}
-	return out
+	return people
 }

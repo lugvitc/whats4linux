@@ -6,13 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/store"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
 	mtypes "github.com/lugvitc/whats4linux/internal/types"
+	"github.com/lugvitc/whats4linux/internal/view"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
@@ -708,12 +708,14 @@ func chatKindFor(j types.JID) model.ChatKind {
 
 const previewRunes = 120
 
-// previewText is the one-line summary of a message for notifications.
+// previewText is the one-line summary of a message for notifications. It knows
+// no contacts, so people read "@<digits>", and groups never show "@g.us".
 func previewText(m model.Message) string {
 	if m.Deleted || m.Kind == model.KindDeleted {
 		return "This message was deleted"
 	}
-	first := strings.TrimSpace(m.Text)
+	first, _ := view.RichTextWithNames(m.Text, m.Entities, nil)
+	first = strings.TrimSpace(first)
 	if i := strings.IndexByte(first, '\n'); i >= 0 {
 		first = strings.TrimSpace(first[:i])
 	}
@@ -751,38 +753,11 @@ func previewText(m model.Message) string {
 }
 
 // mentionJIDs returns the phone-number JIDs ("<digits>@s.whatsapp.net") of
-// the "@<digits>" tokens in markup, using textfmt's mention rule: the "@"
-// does not follow a letter or digit and the digits do not run on into a
-// word. Duplicates are dropped; order is kept.
+// the people markup mentions (textfmt.MentionedPeople).
 func mentionJIDs(markup string) []string {
 	var out []string
-	seen := map[string]bool{}
-	for i := 0; i < len(markup); i++ {
-		if markup[i] != '@' {
-			continue
-		}
-		if i > 0 {
-			if prev, _ := utf8.DecodeLastRuneInString(markup[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-				continue
-			}
-		}
-		j := i + 1
-		for j < len(markup) && markup[j] >= '0' && markup[j] <= '9' {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		if j < len(markup) {
-			if next, _ := utf8.DecodeRuneInString(markup[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-				continue
-			}
-		}
-		if jid := markup[i+1:j] + "@" + types.DefaultUserServer; !seen[jid] {
-			seen[jid] = true
-			out = append(out, jid)
-		}
-		i = j - 1
+	for _, digits := range textfmt.MentionedPeople(markup) {
+		out = append(out, digits+"@"+types.DefaultUserServer)
 	}
 	return out
 }

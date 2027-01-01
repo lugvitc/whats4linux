@@ -43,6 +43,28 @@ func MentionToken(s string, at int) (end int, group bool) {
 	return digits, false
 }
 
+// MentionedPeople returns the digits of the people that markup mentions, each
+// once and in order. A group token names no person, whatever its digits.
+func MentionedPeople(markup string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i := 0; i < len(markup); i++ {
+		if markup[i] != '@' {
+			continue
+		}
+		end, group := MentionToken(markup, i)
+		if end == 0 {
+			continue
+		}
+		if digits := markup[i+1 : end]; !group && !seen[digits] {
+			seen[digits] = true
+			out = append(out, digits)
+		}
+		i = end - 1
+	}
+	return out
+}
+
 func digitsEnd(s string, i int) int {
 	for i < len(s) && isDigit(s[i]) {
 		i++
