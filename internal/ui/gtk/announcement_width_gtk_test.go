@@ -156,6 +156,37 @@ func TestAnnouncementCardsOneWidth(t *testing.T) {
 		stepUIScale(100), stepAnnBubbles("cards at 100% again", len(msgs), 480), filled("pictures again", 474))...)
 }
 
+// TestAnnouncementPicturesFollowWidth: a picture and an album shown again
+// under another UI scale, or in an ordinary chat, take the new width.
+func TestAnnouncementPicturesFollowWidth(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	registerImagePart()
+	pics := make([]model.Message, 3)
+	for i := range pics {
+		pics[i] = model.Message{ID: fmt.Sprint(i), Kind: model.KindImage, SenderID: "a@s.whatsapp.net", SenderName: "Ann",
+			Media: &model.Media{Width: 1600, Height: 1200, State: model.MediaRemote}}
+	}
+	album := msgRow(pics[0])
+	album.Album = pics
+	for name, row := range map[string]view.Row{"picture": msgRow(pics[0]), "album": album} {
+		chat := annChat
+		w := annRow(chat)
+		w.chat = func() model.Chat { return chat }
+		for _, c := range []struct {
+			chat          model.Chat
+			percent, want int
+		}{{annChat, 100, 474}, {annChat, 150, 711}, {annChat, 100, 474}, {groupChat, 100, view.MediaMaxW}, {annChat, 100, 474}} {
+			chat = c.chat
+			setTestUIScale(c.percent)
+			w.bind(row, true)
+			if got := designWidth(shownPart(w)); got != c.want {
+				t.Fatalf("%s in %s at %d%%: made for %d px, want %d", name, chat.Name, c.percent, got, c.want)
+			}
+		}
+	}
+}
+
 // TestAnnouncementStickers: a sticker has no bubble around it, so the sender,
 // the sticker and the time stay together instead of at the ends of 480 px. It
 // has the size it has in every chat.
