@@ -1,5 +1,11 @@
 package gtkui
 
+// The sounds that can be chosen in Settings → Notifications: one of ours, or a
+// file of the user's own. Such a file is copied to
+// <config>/whats4linux/sounds/<call|message>-<SHA-256>/<its name>, so that it
+// still plays when the original is moved, and a new file always has a new path.
+// The settings have what follows sounds/: the folders above may change.
+
 import (
 	"context"
 	"crypto/sha256"
@@ -7,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,106 +22,191 @@ import (
 
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
+	"github.com/lugvitc/whats4linux/internal/misc"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
 const maxCustomSoundBytes = 10 << 20
 
+// customSoundTypes are the files that can be chosen (every package has the
+// decoders).
+var customSoundTypes = []string{"wav", "ogg", "oga", "opus", "mp3", "flac", "m4a", "aac"}
+
+var customSoundMu sync.Mutex // one file is stored at a time
+
+// errCustomSoundType refuses a file that is no sound, or too large.
+var errCustomSoundType = fmt.Errorf("not a sound of 1 to %d bytes", maxCustomSoundBytes)
+
+// Seams (tests replace them).
 var (
-	customSoundFileMu       sync.Mutex
 	settingsSoundChooseFile = chooseSoundFile
-	settingsSoundPreview    = playSoundPreview
+	settingsSoundPreview    = previewSound
+	settingsSoundStopped    = func() { sounds.stopPreview() }
 )
 
-func settingsSoundChoiceRow(id, title string, values, labels []string, get func(model.Settings) string, set func(*model.Settings, string), getPath func(model.Settings) string, setPath func(*model.Settings, string), kind soundKind) settingsRow {
-	return settingsRow{ID: id, Title: title, Keywords: labels, New: func(sc *settingsCtx) gtk.Widgetter {
-		index := func(s model.Settings) int { return slices.Index(values, get(s)) }
-		var chooseFile func()
-		var dropdown *settingsDropdown
-		dropdown = sc.dropdown(title, labels, index, func(s *model.Settings, i int) {
-			value := values[i]
-			if value == model.SoundPresetCustom && getPath(*s) == "" {
-				dropdown.Set(index(sc.Prefs.Current()))
-				chooseFile()
-				return
-			}
-			set(s, value)
-		})
+// settingsSound is a sound that can be chosen.
+type settingsSound struct {
+	kind   soundKind // soundRing or soundIncoming
+	dir    string    // what the directory of its file starts with
+	values []string  // the names in the settings; labels are for the user
+	labels []string
+	fields func(*model.Settings) (name, file *string)
+}
 
-		row := gtk.NewBox(gtk.OrientationHorizontal, 8)
-		gtk.BaseWidget(dropdown.Widget()).SetHExpand(true)
-		row.Append(dropdown.Widget())
-		preview := gtk.NewButtonFromIconName("audio-volume-high-symbolic")
-		preview.AddCSSClass("flat")
-		preview.AddCSSClass("settings-sound-preview")
-		preview.SetTooltipText(i18n.T("Preview sound"))
-		setAccessibleLabel(preview, i18n.T("Preview sound"))
-		preview.ConnectClicked(func() { previewSelectedSound(sc.Host, kind) })
-		row.Append(preview)
+// in gives the chosen name and file.
+func (c settingsSound) in(s model.Settings) (name, file string) {
+	n, f := c.fields(&s)
+	return *n, *f
+}
 
-		customLabel := gtk.NewLabel("")
-		customLabel.SetXAlign(0)
-		customLabel.SetWrap(true)
-		customLabel.AddCSSClass("settings-sound-file-label")
-		updateCustomLabel := func(s model.Settings) {
-			path := getPath(s)
-			if path == "" {
-				customLabel.SetText(i18n.T("No custom sound selected"))
-				return
-			}
-			customLabel.SetText(i18n.Tf("Custom sound available: %s", filepath.Base(path)))
-		}
-		updateCustomLabel(sc.Prefs.Current())
-		stop := sc.Host.OnPrefsChanged(updateCustomLabel)
-		sc.OnLeave(stop)
-
-		choose := gtk.NewButtonWithLabel(i18n.T("Choose audio file…"))
-		choose.AddCSSClass("settings-sound-choose")
-		chooseFile = func() {
-			settingsSoundChooseFile(sc.Host, func(source string) {
-				if source == "" {
-					sc.Prefs.toast(i18n.T("Choose a local audio file."))
-					return
-				}
-				go func() {
-					path, err := storeCustomSound(source)
-					hostPost(sc.Host)(func() {
-						if err != nil {
-							sc.Prefs.toast(i18n.T("Couldn’t add this sound. Choose WAV, OGG, MP3, FLAC, M4A or AAC up to 10 MB."))
-							return
-						}
-						sc.Prefs.Update(func(s model.Settings) model.Settings {
-							set(&s, model.SoundPresetCustom)
-							setPath(&s, path)
-							return s
-						}, nil)
-					})
-				}()
-			})
-		}
-		choose.ConnectClicked(chooseFile)
-
-		body := gtk.NewBox(gtk.OrientationVertical, 8)
-		body.Append(row)
-		body.Append(customLabel)
-		body.Append(choose)
-		return body
+// settingsSoundRow lets the user choose c from a list, and hear it. Below it is
+// their own file, while it is what they chose.
+func settingsSoundRow(id, title string, c settingsSound) settingsRow {
+	return settingsRow{ID: id, Title: title, Keywords: c.labels, New: func(sc *settingsCtx) gtk.Widgetter {
+		r := &settingsSoundChoice{settingsSound: c, sc: sc}
+		return r.build(title)
 	}}
 }
 
-func previewSelectedSound(h *Host, k soundKind) {
-	sound, path := selectedSound(h, k)
-	settingsSoundPreview(h, sound, path)
+// settingsSoundChoice is the row of settingsSoundRow.
+type settingsSoundChoice struct {
+	settingsSound
+	sc     *settingsCtx
+	dd     *settingsDropdown
+	own    *gtk.Box // the user's file
+	file   *gtk.Label
+	choose *gtk.Button
 }
 
+func (r *settingsSoundChoice) build(title string) gtk.Widgetter {
+	r.dd = newSettingsDropdown(title, r.labels, 0, r.pick)
+	gtk.BaseWidget(r.dd.Widget()).SetHExpand(true)
+
+	play := gtk.NewButtonFromIconName("audio-volume-high-symbolic")
+	play.AddCSSClass("settings-sound-preview")
+	play.SetVAlign(gtk.AlignEnd) // beside the list, not its title
+	play.SetTooltipText(i18n.T("Play sound"))
+	setAccessibleLabel(play, i18n.T("Play sound")+": "+title)
+	play.ConnectClicked(r.preview)
+
+	top := gtk.NewBox(gtk.OrientationHorizontal, 8)
+	top.Append(r.dd.Widget())
+	top.Append(play)
+
+	r.file = gtk.NewLabel("")
+	r.file.AddCSSClass("settings-row-desc")
+	r.file.AddCSSClass("settings-sound-file")
+	r.file.SetXAlign(0)
+	r.file.SetHExpand(true)
+	r.file.SetEllipsize(pango.EllipsizeMiddle)
+	r.choose = gtk.NewButtonWithLabel(i18n.T("Change…"))
+	r.choose.AddCSSClass("settings-cancel") // the look of a secondary button
+	r.choose.AddCSSClass("settings-sound-choose")
+	setAccessibleLabel(r.choose, i18n.T("Choose a sound file")+": "+title)
+	r.choose.ConnectClicked(r.chooseFile)
+	r.own = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	r.own.Append(r.file)
+	r.own.Append(r.choose)
+
+	body := gtk.NewBox(gtk.OrientationVertical, 8)
+	body.Append(top)
+	body.Append(r.own)
+	r.show(r.sc.Prefs.Current())
+	r.sc.OnLeave(r.sc.Host.OnPrefsChanged(r.show))
+	r.sc.OnLeave(settingsSoundStopped)
+	return body
+}
+
+// show shows what s has chosen.
+func (r *settingsSoundChoice) show(s model.Settings) {
+	name, file := r.in(s)
+	r.dd.Set(slices.Index(r.values, name))
+	r.own.SetVisible(name == model.SoundPresetCustom)
+	if file != "" {
+		r.file.SetText(filepath.Base(file))
+		r.file.SetTooltipText(filepath.Base(file))
+	}
+}
+
+// pick is a choice in the list. The user's own file is chosen first if there is
+// none yet.
+func (r *settingsSoundChoice) pick(i int) {
+	cur := r.sc.Prefs.Current()
+	if _, file := r.in(cur); r.values[i] == model.SoundPresetCustom && file == "" {
+		r.show(cur)
+		r.chooseFile()
+		return
+	}
+	r.sc.Prefs.Update(func(s model.Settings) model.Settings {
+		name, _ := r.fields(&s)
+		*name = r.values[i]
+		return s
+	}, nil)
+}
+
+// preview plays what is chosen.
+func (r *settingsSoundChoice) preview() {
+	kind, path := selectedSound(r.sc.Prefs.Current(), r.kind)
+	settingsSoundPreview(r.sc.Host, kind, path, func() { r.sc.Prefs.toast(i18n.T("Couldn't play this sound")) })
+}
+
+// chooseFile lets the user choose a file of their own, stores it and plays it:
+// they hear at once whether it is the right one.
+func (r *settingsSoundChoice) chooseFile() {
+	h := r.sc.Host
+	settingsSoundChooseFile(h, func(source string) {
+		if source == "" {
+			r.sc.Prefs.toast(i18n.T("Choose a file on this computer"))
+			return
+		}
+		_, before := r.in(r.sc.Prefs.Current())
+		r.choose.SetSensitive(false)
+		go func() {
+			stored, err := storeCustomSound(source, r.dir, before)
+			hostPost(h)(func() {
+				r.choose.SetSensitive(true)
+				if err != nil {
+					log.Printf("custom sound: %v", customSoundCause(err))
+					msg := i18n.T("Couldn't save this sound")
+					if errors.Is(err, errCustomSoundType) {
+						msg = i18n.T("Choose a WAV, OGG, Opus, MP3, FLAC, M4A or AAC file of up to 10 MB")
+					}
+					r.sc.Prefs.toast(msg)
+					return
+				}
+				r.sc.Prefs.Update(func(s model.Settings) model.Settings {
+					name, file := r.fields(&s)
+					*name, *file = model.SoundPresetCustom, stored
+					return s
+				}, nil)
+				r.preview()
+			})
+		}()
+	})
+}
+
+// customSoundCause is what went wrong, without the names of files, for the log.
+func customSoundCause(err error) error {
+	for e := errors.Unwrap(err); e != nil; e = errors.Unwrap(err) {
+		err = e
+	}
+	return err
+}
+
+// chooseSoundFile opens the file dialog; done gets the path, "" when the file is
+// not on this computer. Nothing happens when the user closes it.
 func chooseSoundFile(h *Host, done func(string)) {
 	dialog := gtk.NewFileDialog()
-	dialog.SetTitle(i18n.T("Choose audio file"))
+	dialog.SetModal(true)
+	dialog.SetTitle(i18n.T("Choose a sound file"))
 	filter := gtk.NewFileFilter()
-	filter.AddMIMEType("audio/*")
-	filter.SetName(i18n.T("Audio files"))
+	for _, ext := range customSoundTypes { // Windows' own dialog knows no MIME types
+		filter.AddSuffix(ext)
+	}
+	filter.SetName(i18n.T("Sound files"))
 	filters := gio.NewListStore(gtk.GTypeFileFilter)
 	filters.Append(filter.Object)
 	dialog.SetFilters(filters)
@@ -124,117 +216,71 @@ func chooseSoundFile(h *Host, done func(string)) {
 		if err != nil || file == nil {
 			return
 		}
-		go func() {
+		go func() { // a GVfs location can block
 			paths := gfilePaths([]*gio.File{file})
 			hostPost(h)(func() { done(paths[0]) })
 		}()
 	})
 }
 
-func storeCustomSound(source string) (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("custom sound config dir: %w", err)
-	}
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		return "", fmt.Errorf("custom sound config dir: %w", err)
-	}
-	app := filepath.Join(base, "whats4linux")
-	dir := filepath.Join(app, "sounds")
-	for _, d := range []string{app, dir} {
-		st, err := os.Lstat(d)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			if err := os.Mkdir(d, 0o700); err != nil {
-				return "", fmt.Errorf("custom sound: %w", err)
-			}
-		case err != nil:
-			return "", fmt.Errorf("custom sound: %w", err)
-		case !st.IsDir():
-			return "", fmt.Errorf("custom sound: %s is not a plain directory", d)
-		}
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return "", fmt.Errorf("custom sound: %w", err)
-	}
-	return storeCustomSoundIn(source, dir)
+// customSoundPath is where file of the settings is.
+func customSoundPath(file string) string {
+	return filepath.Join(misc.ConfigDir, "sounds", filepath.FromSlash(file))
 }
 
-func storeCustomSoundIn(source, dir string) (string, error) {
-	ext := strings.ToLower(filepath.Ext(source))
-	switch ext {
-	case ".wav", ".ogg", ".mp3", ".flac", ".m4a", ".aac":
-	default:
-		return "", fmt.Errorf("custom sound: unsupported extension %q", ext)
+// storeCustomSound copies source for the sound named kind ("call", "message")
+// into the user's configuration and gives its name for the settings. before is
+// the one in the settings: it stays until the next one, as the settings may
+// still fail to be saved.
+func storeCustomSound(source, kind, before string) (string, error) {
+	customSoundMu.Lock()
+	defer customSoundMu.Unlock()
+	if misc.ConfigDir == "" {
+		return "", errors.New("no configuration folder")
 	}
-	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
-		if err != nil {
-			return "", fmt.Errorf("custom sound directory: %w", err)
+	data, err := readCustomSound(source)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	own := kind + "-" + hex.EncodeToString(sum[:])
+	// The settings file holds text only.
+	stored := own + "/" + strings.ToValidUTF8(filepath.Base(source), "_")
+	path := customSoundPath(stored)
+	if err := misc.EnsurePrivateDir(filepath.Dir(path)); err != nil {
+		return "", err
+	}
+	if err := writeFileAtomic(path, data); err != nil {
+		return "", err
+	}
+	entries, _ := os.ReadDir(customSoundPath(""))
+	for _, e := range entries { // best effort: the next file tries again
+		if n := e.Name(); strings.HasPrefix(n, kind+"-") && n != own && !strings.HasPrefix(before, n+"/") {
+			_ = os.RemoveAll(customSoundPath(n))
 		}
-		return "", fmt.Errorf("custom sound directory is not a plain directory")
+	}
+	return stored, nil
+}
+
+// readCustomSound reads a file that may be a sound.
+func readCustomSound(source string) ([]byte, error) {
+	if !slices.Contains(customSoundTypes, strings.ToLower(strings.TrimPrefix(filepath.Ext(source), "."))) {
+		return nil, errCustomSoundType
+	}
+	// Before it is opened: opening a pipe would wait for its other end.
+	if st, err := os.Stat(source); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, errCustomSoundType
 	}
 	in, err := os.Open(source)
 	if err != nil {
-		return "", fmt.Errorf("open custom sound: %w", err)
+		return nil, err
 	}
 	defer in.Close()
-	st, err := in.Stat()
-	if err != nil {
-		return "", fmt.Errorf("stat custom sound: %w", err)
+	data, err := io.ReadAll(io.LimitReader(in, maxCustomSoundBytes+1))
+	if err == nil && (len(data) == 0 || len(data) > maxCustomSoundBytes) {
+		err = errCustomSoundType
 	}
-	if !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > maxCustomSoundBytes {
-		return "", fmt.Errorf("custom sound must be a regular file no larger than %d bytes", maxCustomSoundBytes)
-	}
-	tmp, err := os.CreateTemp(dir, ".sound-*")
-	if err != nil {
-		return "", fmt.Errorf("create custom sound: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	hash := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(in, maxCustomSoundBytes+1))
-	if copyErr == nil && n > maxCustomSoundBytes {
-		copyErr = fmt.Errorf("custom sound exceeds %d bytes", maxCustomSoundBytes)
-	}
-	if copyErr == nil {
-		copyErr = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); copyErr == nil {
-		copyErr = closeErr
-	}
-	if copyErr != nil {
-		return "", fmt.Errorf("copy custom sound: %w", copyErr)
-	}
-	customDir := filepath.Join(dir, "sound-"+hex.EncodeToString(hash.Sum(nil)))
-	customSoundFileMu.Lock()
-	defer customSoundFileMu.Unlock()
-	if err := os.Mkdir(customDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", fmt.Errorf("create custom sound directory: %w", err)
-	}
-	customDirInfo, err := os.Lstat(customDir)
-	if err != nil || !customDirInfo.IsDir() {
-		if err != nil {
-			return "", fmt.Errorf("inspect custom sound directory: %w", err)
-		}
-		return "", fmt.Errorf("custom sound directory is not a plain directory")
-	}
-	if err := os.Chmod(customDir, 0o700); err != nil {
-		return "", fmt.Errorf("protect custom sound directory: %w", err)
-	}
-	dst := filepath.Join(customDir, filepath.Base(source))
-	if existing, err := os.Lstat(dst); err == nil {
-		if !existing.Mode().IsRegular() || existing.Size() != n {
-			return "", fmt.Errorf("custom sound destination is not a matching regular file")
-		}
-		if err := os.Chmod(dst, 0o600); err != nil {
-			return "", fmt.Errorf("protect custom sound: %w", err)
-		}
-		return dst, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("inspect custom sound destination: %w", err)
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return "", fmt.Errorf("save custom sound: %w", err)
-	}
-	return dst, nil
+	return data, err
 }

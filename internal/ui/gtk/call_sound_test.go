@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestSynthToneDeterministic(t *testing.T) {
@@ -69,61 +68,34 @@ func TestSynthToneDeterministic(t *testing.T) {
 	}
 }
 
-func TestCallRingtonesAreLongAndSeparateFromMessageSounds(t *testing.T) {
-	for _, tc := range []struct {
-		ring, message soundKind
-	}{
-		{soundRing, soundIncoming},
-		{soundRingSoft, soundIncomingSoft},
-		{soundRingDoubleChime, soundIncomingSingleChime},
-		{soundRingConfirmation, soundIncomingConfirmation},
-		{soundRingBong, soundIncomingBong},
-	} {
-		ring, err := soundData(tc.ring)
-		if err != nil {
-			t.Fatal(err)
+// Every built-in sound has a file of its own, and a name in the settings leads
+// to each that can be chosen.
+func TestBuiltInSounds(t *testing.T) {
+	names := map[string]soundKind{}
+	for k := soundRing; k <= soundPreview; k++ {
+		data, err := soundData(k)
+		if k == soundRingCustom || k == soundIncomingCustom || k == soundPreview {
+			if err == nil || soundFileName(k) != "" {
+				t.Errorf("sound %d has a file: %q", k, soundFileName(k))
+			}
+			continue
 		}
-		message, err := soundData(tc.message)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || !(bytes.HasPrefix(data, []byte("OggS")) || bytes.HasPrefix(data, []byte("RIFF"))) {
+			t.Errorf("sound %d: %d bytes, %v", k, len(data), err)
 		}
-		if !bytes.HasPrefix(ring, []byte("OggS")) || len(ring) < 80<<10 || bytes.Equal(ring, message) {
-			t.Errorf("call sound %d is not a long recording or reuses message sound %d (%d bytes)", tc.ring, tc.message, len(ring))
+		if other, ok := names[soundFileName(k)]; ok || soundFileName(k) == "" {
+			t.Errorf("sounds %d and %d share the file %q", k, other, soundFileName(k))
 		}
+		names[soundFileName(k)] = k
 	}
-}
-
-func TestSoundPreviewStopsAfterFiveSeconds(t *testing.T) {
-	prevAfter := soundPreviewAfter
-	var delay time.Duration
-	var fire func()
-	var canceled bool
-	soundPreviewAfter = func(d time.Duration, f func()) func() {
-		delay, fire = d, f
-		return func() { canceled = true }
+	entries, err := soundAssets.ReadDir("sounds")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { soundPreviewAfter = prevAfter })
-
-	k := soundRingCustom
-	s := &mediaStream{}
-	p := &soundPlayer{streams: map[soundKind]*mediaStream{k: s}}
-	p.limitPreview(k, s)
-	if delay != 5*time.Second {
-		t.Fatalf("preview timeout %v, want 5s", delay)
-	}
-	fire()
-	if !s.released || p.streams[k] != nil || canceled {
-		t.Fatalf("preview not stopped on timeout: released=%v stream=%v canceled=%v", s.released, p.streams[k], canceled)
-	}
-
-	s = &mediaStream{}
-	p.streams[k] = s
-	p.limitPreview(k, s)
-	oldFire := fire
-	p.stopPreview(k)
-	oldFire()
-	if s.released || !canceled {
-		t.Fatalf("canceled preview stopped a later sound: released=%v canceled=%v", s.released, canceled)
+	for _, e := range entries {
+		if _, ok := names[e.Name()]; !ok {
+			t.Errorf("%s is in the program and never played", e.Name())
+		}
 	}
 }
 
@@ -242,15 +214,6 @@ func TestSoundFile(t *testing.T) {
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), ".") {
 			t.Errorf("leftover %s", e.Name())
-		}
-	}
-}
-
-func TestEmbeddedSoundAssets(t *testing.T) {
-	for _, k := range []soundKind{soundRing, soundRingSoft, soundRingDoubleChime, soundIncomingSingleChime, soundIncomingConfirmation, soundIncomingBong, soundRingConfirmation, soundRingBong} {
-		data, err := soundData(k)
-		if err != nil || len(data) == 0 || soundFileName(k) == "" {
-			t.Errorf("sound %d: %d bytes, %v", k, len(data), err)
 		}
 	}
 }

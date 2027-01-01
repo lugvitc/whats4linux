@@ -93,6 +93,10 @@ func TestSettingsValidate(t *testing.T) {
 		"custom call without file":    with(func(s *Settings) { s.IncomingCallRingtone = SoundPresetCustom }),
 		"custom message without file": with(func(s *Settings) { s.IncomingMessageSound = SoundPresetCustom }),
 		"call sound path too long":    with(func(s *Settings) { s.IncomingCallSoundFile = strings.Repeat("a", maxSoundFilePathLen+1) }),
+		"call tone of messages":       with(func(s *Settings) { s.IncomingCallRingtone = SoundPresetBong }),
+		"message tone of calls":       with(func(s *Settings) { s.IncomingMessageSound = SoundPresetPhone }),
+		"call sound absolute":         with(func(s *Settings) { s.IncomingCallSoundFile = "/etc/a.ogg" }),
+		"message sound elsewhere":     with(func(s *Settings) { s.IncomingMessageSoundFile = "../a.ogg" }),
 		"message sound path NUL":      with(func(s *Settings) { s.IncomingMessageSoundFile = "bad\x00path" }),
 		"colour 5 digits":             with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "#12345"}} }),
 		"colour no hash":              with(func(s *Settings) { s.ThemeColors = ThemeColors{"G": {"l": "123456"}} }),
@@ -137,7 +141,7 @@ func TestSettingsValidate(t *testing.T) {
 		"renderer cairo": with(func(s *Settings) { s.Renderer = "cairo" }),
 		"renderer gl":    with(func(s *Settings) { s.Renderer = "gl" }),
 		"renderer vk":    with(func(s *Settings) { s.Renderer = "vulkan" }),
-		"soft call":      with(func(s *Settings) { s.IncomingCallRingtone = SoundPresetSoft }),
+		"telephone call": with(func(s *Settings) { s.IncomingCallRingtone = SoundPresetPhone }),
 		"soft message":   with(func(s *Settings) { s.IncomingMessageSound = SoundPresetSoft }),
 		"custom call": with(func(s *Settings) {
 			s.IncomingCallRingtone, s.IncomingCallSoundFile = SoundPresetCustom, "call.ogg"

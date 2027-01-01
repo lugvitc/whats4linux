@@ -1,10 +1,12 @@
 package gtkui
 
-// Sound player (M6 T5; T8 uses it for message sounds): call ringtones are
-// embedded CC0 phone recordings; message sounds are embedded or synthesised
-// in pure Go. Sounds are written once to the user's cache directory and
-// played through GtkMediaFile (GTK's GStreamer media backend, already needed
-// for voice notes). Without a working media backend the display beeps once.
+// Sound player (M6 T5; T8 uses it for message sounds): the sounds are
+// synthesised in pure Go or recordings in the program (sounds/NOTICE.md). They
+// are written once to the user's cache directory and played through
+// GtkMediaFile (GTK's GStreamer media backend, already needed for voice
+// notes). Without a working media backend the display beeps once instead. A
+// file of the user's own that cannot be played (it is gone, or is no sound)
+// gives way to the built-in sound: a call has to ring.
 // A message chime that played out keeps its stream for soundRest and is
 // replayed by seeking to 0: in a burst of messages a fresh stream for each
 // makes PipeWire and WirePlumber register and drop a client every second
@@ -32,20 +34,22 @@ import (
 type soundKind int
 
 const (
-	soundRing soundKind = iota // incoming call ringtone (looped)
-	soundRingSoft
-	soundIncoming // a message arrived
+	soundRing      soundKind = iota // incoming call ringtone (looped), synthesised
+	soundRingPhone                  // recordings of a telephone
+	soundRingPhoneQuiet
+	soundRingPhoneLow
+	soundRingPhoneLoud
+	soundRingPhoneBooth
+	soundRingCustom // the user's own file
+	soundIncoming   // a message arrived, synthesised
 	soundIncomingSoft
-	soundOutgoing // a message was sent
-	soundRingDoubleChime
 	soundIncomingSingleChime
 	soundIncomingConfirmation
 	soundIncomingBong
-	soundRingCustom
-	soundIncomingCustom
-	soundRingConfirmation
-	soundRingBong
-	soundWaiting // another call during a call (looped)
+	soundIncomingCustom // the user's own file
+	soundOutgoing       // a message was sent
+	soundWaiting        // another call during a call (looped)
+	soundPreview        // any of them, for somebody who chooses one in the settings
 )
 
 //go:embed sounds/*.ogg sounds/*.wav
@@ -58,33 +62,36 @@ const soundRate = 22050
 func soundFileName(k soundKind) string {
 	switch k {
 	case soundRing:
+		return "ring.wav"
+	case soundRingPhone:
 		return "bigsoundbank-socotel-average.ogg"
-	case soundRingSoft:
+	case soundRingPhoneQuiet:
 		return "bigsoundbank-socotel-quiet.ogg"
-	case soundRingDoubleChime:
+	case soundRingPhoneLow:
 		return "bigsoundbank-socotel-low.ogg"
-	case soundRingConfirmation:
-		return "bigsoundbank-telephone-booth.ogg"
-	case soundRingBong:
+	case soundRingPhoneLoud:
 		return "bigsoundbank-socotel-loud.ogg"
+	case soundRingPhoneBooth:
+		return "bigsoundbank-telephone-booth.ogg"
 	case soundIncoming:
 		return "incoming.wav"
 	case soundIncomingSoft:
 		return "incoming-soft.wav"
-	case soundOutgoing:
-		return "outgoing.wav"
 	case soundIncomingSingleChime:
 		return "saturalabs-single-chime.wav"
 	case soundIncomingConfirmation:
 		return "kenney-confirmation.ogg"
 	case soundIncomingBong:
 		return "kenney-bong.ogg"
+	case soundOutgoing:
+		return "outgoing.wav"
 	case soundWaiting:
 		return "waiting.wav"
 	}
 	return ""
 }
 
+// soundData is the audio file of a built-in sound.
 func soundData(k soundKind) ([]byte, error) {
 	if data := synthTone(k); data != nil {
 		return data, nil
@@ -96,9 +103,9 @@ func soundData(k soundKind) ([]byte, error) {
 	return soundAssets.ReadFile("sounds/" + name)
 }
 
-// soundSegment is a stretch of a synthesised message sound: the sum of sines
-// at freqs (Hz), or silence when freqs is empty. decay > 0 fades the
-// amplitude exponentially (time constant decay seconds).
+// soundSegment is a stretch of a synthesised sound: the sum of sines at freqs
+// (Hz), or silence when freqs is empty. decay > 0 fades the amplitude
+// exponentially (time constant decay seconds).
 type soundSegment struct {
 	ms    int
 	freqs []float64
@@ -108,6 +115,9 @@ type soundSegment struct {
 // soundSegments is k's score.
 func soundSegments(k soundKind) []soundSegment {
 	switch k {
+	case soundRing: // North American ring: 440 + 480 Hz, two bursts per 2 s.
+		dual := []float64{440, 480}
+		return []soundSegment{{400, dual, 0}, {200, nil, 0}, {400, dual, 0}, {1000, nil, 0}}
 	case soundIncoming: // two-note chime, 180 ms
 		return []soundSegment{{80, []float64{880}, 0.08}, {100, []float64{1318.5}, 0.06}}
 	case soundIncomingSoft: // lower two-note chime, 220 ms
@@ -125,8 +135,8 @@ func soundSegments(k soundKind) []soundSegment {
 // (5 ms), so segments start and end at zero (no clicks).
 const soundFadeSamples = soundRate * 5 / 1000
 
-// synthTone renders k as a 16-bit mono 22 050 Hz PCM WAV (nil when k is not a
-// synthesised message sound). Deterministic: the same bytes on every call.
+// synthTone renders k as a 16-bit mono 22 050 Hz PCM WAV (nil when k is not
+// synthesised). Deterministic: the same bytes on every call.
 func synthTone(k soundKind) []byte {
 	segs := soundSegments(k)
 	if segs == nil {
@@ -265,13 +275,12 @@ func soundFile(dir string, k soundKind) (string, error) {
 // next one.
 const soundRest = 30 * time.Second
 
-const soundPreviewDuration = 5 * time.Second
-
-var soundPreviewAfter = callAfter
-
-type soundPreviewStop struct {
-	cancel func()
-}
+// How long a sound plays at most: a preview in the settings, and a file of the
+// user's own for a message, which may be a whole song.
+const (
+	soundPreviewMax = 5 * time.Second
+	soundMessageMax = 10 * time.Second
+)
 
 // soundPlayer is the process's sound state. Main thread only.
 type soundPlayer struct {
@@ -279,8 +288,16 @@ type soundPlayer struct {
 	waiting   map[soundKind][]func(string) // callbacks while preparing ("" = failed)
 	streams   map[soundKind]*mediaStream   // one per kind, restarted
 	rests     map[soundKind]func()         // cancels the release of a stream that played out
-	previews  map[soundKind]*soundPreviewStop
-	failedLog bool // the preparation failure was logged
+	limits    map[soundKind]func()         // cancels the end of a sound that is too long
+	previewed *soundRun                    // what the settings play (nil: nothing)
+	failedLog bool                         // the preparation failure was logged
+}
+
+// soundRun is a sound that was asked for, until it is stopped.
+type soundRun struct {
+	stopped bool
+	kind    soundKind
+	s       *mediaStream
 }
 
 var sounds = &soundPlayer{
@@ -345,13 +362,12 @@ func (p *soundPlayer) prepare(h *Host, k soundKind, then func(path string)) {
 	}()
 }
 
-// start (re)starts k's stream from the beginning, looping or not; it
-// beeps (once) and gives nil when the media backend cannot play. Main
-// thread.
-func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
-	p.stopPreview(k)
+// start (re)starts k's stream from the beginning, looping or not, for limit at
+// most (0: to its end). When the media backend cannot play it, now (the result
+// is nil) or later, failed runs once. Main thread.
+func (p *soundPlayer) start(k soundKind, path string, loop bool, limit time.Duration, failed func()) *mediaStream {
 	if path == "" {
-		soundBeep()
+		failed()
 		return nil
 	}
 	s := p.streams[k]
@@ -365,19 +381,17 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
 	}
 	if s.Error() != nil {
 		p.drop(k, s)
-		soundBeep()
+		failed()
 		return nil
 	}
 	p.wake(k)
-	beeped := false
 	s.OnChange(func() {
 		switch {
-		case s.Error() != nil && !beeped:
-			beeped = true
+		case s.Error() != nil:
 			resting := p.rests[k] != nil // nothing was to be heard
-			p.drop(k, s)
+			p.drop(k, s)                 // the last change we hear of
 			if !resting {
-				soundBeep()
+				failed()
 			}
 		case !loop && s.Ended() && p.rests[k] == nil:
 			if p.rests == nil {
@@ -394,52 +408,29 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool) *mediaStream {
 		}
 	}
 	s.Play()
+	if limit > 0 {
+		if p.limits == nil {
+			p.limits = map[soundKind]func(){}
+		}
+		p.limits[k] = callAfter(limit, func() { p.drop(k, s) })
+	}
 	return s
 }
 
-// wake ends the rest of k's stream, if it rests.
+// wake ends the rest of k's stream, if it rests, and the limit of what it
+// played last.
 func (p *soundPlayer) wake(k soundKind) {
-	if cancel := p.rests[k]; cancel != nil {
-		cancel()
-		delete(p.rests, k)
-	}
-}
-
-func (p *soundPlayer) stopPreview(k soundKind) {
-	if timer := p.previews[k]; timer != nil {
-		delete(p.previews, k)
-		timer.cancel()
-	}
-}
-
-func (p *soundPlayer) preview(k soundKind, path string) {
-	s := p.start(k, path, false)
-	if s == nil {
-		return
-	}
-	p.limitPreview(k, s)
-}
-
-func (p *soundPlayer) limitPreview(k soundKind, s *mediaStream) {
-	p.stopPreview(k)
-	if p.previews == nil {
-		p.previews = map[soundKind]*soundPreviewStop{}
-	}
-	timer := &soundPreviewStop{}
-	p.previews[k] = timer
-	timer.cancel = soundPreviewAfter(soundPreviewDuration, func() {
-		if p.previews[k] != timer {
-			return
+	for _, timers := range []map[soundKind]func(){p.rests, p.limits} {
+		if cancel := timers[k]; cancel != nil {
+			cancel()
+			delete(timers, k)
 		}
-		delete(p.previews, k)
-		p.drop(k, s)
-	})
+	}
 }
 
 // drop releases k's stream s (if it is still k's).
 func (p *soundPlayer) drop(k soundKind, s *mediaStream) {
 	if p.streams[k] == s {
-		p.stopPreview(k)
 		delete(p.streams, k)
 		p.wake(k)
 	}
@@ -448,78 +439,130 @@ func (p *soundPlayer) drop(k soundKind, s *mediaStream) {
 
 // stopAll releases every stream (shutdown, logout).
 func (p *soundPlayer) stopAll() {
+	p.stopPreview()
 	for k, s := range p.streams {
 		p.drop(k, s)
 	}
 }
 
-// playSound plays k once (restarting it if it still plays). The file is
-// prepared off the main thread on first use. Main thread.
-func playSound(h *Host, k soundKind) {
+// soundInstead is the built-in sound that plays when the user's own file of kind
+// k cannot be.
+func soundInstead(k soundKind) (soundKind, bool) {
+	switch k {
+	case soundRingCustom:
+		return soundRing, true
+	case soundIncomingCustom:
+		return soundIncoming, true
+	}
+	return k, false
+}
+
+// run plays r: the user's own file path, or the built-in sound k, whose file is
+// prepared off the main thread on first use. A file that cannot be played gives
+// way to the built-in sound. That one's file is written once more, as the cache
+// may have been emptied since; after that there is only a beep.
+func (p *soundPlayer) run(h *Host, r *soundRun, k soundKind, path string, loop bool) {
+	instead, own := soundInstead(k)
+	var limit time.Duration
+	if k == soundIncomingCustom {
+		limit = soundMessageMax
+	}
+	begin := func(path string, failed func()) {
+		if r.stopped {
+			return
+		}
+		if s := p.start(k, path, loop, limit, failed); s != nil {
+			r.kind, r.s = k, s
+		}
+	}
+	if own {
+		begin(path, func() {
+			if !r.stopped {
+				p.run(h, r, instead, "", loop)
+			}
+		})
+		return
+	}
+	again := func() {
+		if r.stopped {
+			return
+		}
+		if _, ok := p.files[k]; !ok { // it could not be written
+			soundBeep()
+			return
+		}
+		delete(p.files, k)
+		p.prepare(h, k, func(path string) { begin(path, soundBeep) })
+	}
+	p.prepare(h, k, func(path string) { begin(path, again) })
+}
+
+// playSound plays k, or path for a sound of the user's own, once (restarting it
+// if it still plays). Main thread.
+func playSound(h *Host, k soundKind, path string) {
+	if !soundsMuted(h) {
+		sounds.run(h, &soundRun{}, k, path, false)
+	}
+}
+
+// loopSound plays k, or path for a sound of the user's own, in a loop until stop
+// is called (stop is idempotent and also cancels a start still waiting for the
+// file). Main thread.
+func loopSound(h *Host, k soundKind, path string) (stop func()) {
+	if soundsMuted(h) {
+		return func() {}
+	}
+	// A call rings: nothing that may be long is to be heard over it.
+	sounds.stopPreview()
+	if s := sounds.streams[soundIncomingCustom]; s != nil {
+		sounds.drop(soundIncomingCustom, s)
+	}
+	r := &soundRun{}
+	sounds.run(h, r, k, path, true)
+	return func() {
+		if r.stopped {
+			return
+		}
+		r.stopped = true
+		if r.s != nil {
+			sounds.drop(r.kind, r.s)
+		}
+	}
+}
+
+// previewSound plays k, or path for a sound of the user's own, in the settings:
+// soundPreviewMax at most, and until the next preview. It has a stream of its
+// own, so that it never ends what plays for a call or message. failed runs when
+// it cannot be played. Main thread.
+func previewSound(h *Host, k soundKind, path string, failed func()) {
 	if soundsMuted(h) {
 		return
 	}
-	sounds.prepare(h, k, func(path string) { sounds.start(k, path, false) })
-}
-
-// playSoundFile plays an already-selected file once. Main thread.
-func playSoundFile(h *Host, k soundKind, path string) {
-	if soundsMuted(h) {
-		return
-	}
-	sounds.start(k, path, false)
-}
-
-// playSoundPreview limits settings auditions; actual notifications remain uncapped.
-func playSoundPreview(h *Host, k soundKind, path string) {
-	if soundsMuted(h) {
-		return
+	p := sounds
+	p.stopPreview()
+	r := &soundRun{kind: soundPreview}
+	p.previewed = r
+	begin := func(path string) {
+		if !r.stopped {
+			r.s = p.start(soundPreview, path, false, soundPreviewMax, failed)
+		}
 	}
 	if path != "" {
-		sounds.preview(k, path)
+		begin(path)
 		return
 	}
-	sounds.prepare(h, k, func(path string) { sounds.preview(k, path) })
+	p.prepare(h, k, begin)
 }
 
-// loopSound plays k in a loop until stop is called (stop is idempotent
-// and also cancels a start still waiting for the file). Main thread.
-func loopSound(h *Host, k soundKind) (stop func()) {
-	if soundsMuted(h) {
-		return func() {}
+// stopPreview ends the sound that the settings play.
+func (p *soundPlayer) stopPreview() {
+	r := p.previewed
+	if r == nil {
+		return
 	}
-	stopped := false
-	var s *mediaStream
-	sounds.prepare(h, k, func(path string) {
-		if !stopped {
-			s = sounds.start(k, path, true)
-		}
-	})
-	return func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		if s != nil {
-			sounds.drop(k, s)
-		}
-	}
-}
-
-// loopSoundFile loops an already-selected file until stop is called. Main thread.
-func loopSoundFile(h *Host, k soundKind, path string) (stop func()) {
-	if soundsMuted(h) {
-		return func() {}
-	}
-	s := sounds.start(k, path, true)
-	stopped := false
-	return func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		if s != nil {
-			sounds.drop(k, s)
-		}
+	p.previewed = nil
+	r.stopped = true
+	if r.s != nil {
+		p.drop(soundPreview, r.s)
 	}
 }

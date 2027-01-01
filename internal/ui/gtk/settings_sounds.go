@@ -46,10 +46,9 @@ func (t *notifyPrefThrottle) allow(k soundKind, now time.Time) bool {
 
 // Seams (tests replace them).
 var (
-	notifyPrefPlay     = playSound     // plays a sound kind once
-	notifyPrefPlayFile = playSoundFile // plays a selected file once
-	notifyPrefNow      = time.Now
-	notifyPrefDND      = notifyPrefDesktopDND
+	notifyPrefPlay = playSound // plays a sound once
+	notifyPrefNow  = time.Now
+	notifyPrefDND  = notifyPrefDesktopDND
 )
 
 var notifyPrefSounds notifyPrefThrottle
@@ -61,57 +60,46 @@ func notifyPrefSound(h *Host, k soundKind) {
 	if soundsMuted(h) || notifyPrefDND() || !notifyPrefSounds.allow(k, notifyPrefNow()) {
 		return
 	}
-	sound, path := selectedSound(h, k)
-	if path != "" {
-		notifyPrefPlayFile(h, sound, path)
-	} else {
-		notifyPrefPlay(h, sound)
-	}
+	kind, path := selectedSound(h.Prefs(), k)
+	notifyPrefPlay(h, kind, path)
 }
 
-func selectedSound(h *Host, k soundKind) (soundKind, string) {
-	if h == nil {
-		return k, ""
+// The built-in sounds by their names in the settings. SoundPresetClassic, and a
+// name that is not here, is the sound that is asked for itself.
+var (
+	soundRings = map[string]soundKind{
+		model.SoundPresetPhone:      soundRingPhone,
+		model.SoundPresetPhoneQuiet: soundRingPhoneQuiet,
+		model.SoundPresetPhoneLow:   soundRingPhoneLow,
+		model.SoundPresetPhoneLoud:  soundRingPhoneLoud,
+		model.SoundPresetPhoneBooth: soundRingPhoneBooth,
 	}
-	s := h.Prefs()
+	soundMessages = map[string]soundKind{
+		model.SoundPresetSoft:         soundIncomingSoft,
+		model.SoundPresetSingleChime:  soundIncomingSingleChime,
+		model.SoundPresetConfirmation: soundIncomingConfirmation,
+		model.SoundPresetBong:         soundIncomingBong,
+	}
+)
+
+// selectedSound is what the user chose to hear for k (soundRing or
+// soundIncoming; any other sound is itself), with the path when it is a file of
+// theirs.
+func selectedSound(s model.Settings, k soundKind) (soundKind, string) {
+	name, file, own, built := "", "", k, map[string]soundKind(nil)
 	switch k {
 	case soundRing:
-		switch s.IncomingCallRingtone {
-		case model.SoundPresetSoft:
-			return soundRingSoft, ""
-		case model.SoundPresetDoubleChime:
-			return soundRingDoubleChime, ""
-		case model.SoundPresetConfirmation:
-			return soundRingConfirmation, ""
-		case model.SoundPresetBong:
-			return soundRingBong, ""
-		case model.SoundPresetCustom:
-			if s.IncomingCallSoundFile != "" {
-				return soundRingCustom, s.IncomingCallSoundFile
-			}
-		}
+		name, file, own, built = s.IncomingCallRingtone, s.IncomingCallSoundFile, soundRingCustom, soundRings
 	case soundIncoming:
-		switch s.IncomingMessageSound {
-		case model.SoundPresetSoft:
-			return soundIncomingSoft, ""
-		case model.SoundPresetSingleChime:
-			return soundIncomingSingleChime, ""
-		case model.SoundPresetConfirmation:
-			return soundIncomingConfirmation, ""
-		case model.SoundPresetBong:
-			return soundIncomingBong, ""
-		case model.SoundPresetCustom:
-			if s.IncomingMessageSoundFile != "" {
-				return soundIncomingCustom, s.IncomingMessageSoundFile
-			}
-		}
+		name, file, own, built = s.IncomingMessageSound, s.IncomingMessageSoundFile, soundIncomingCustom, soundMessages
+	}
+	if name == model.SoundPresetCustom && file != "" {
+		return own, customSoundPath(file)
+	}
+	if b, ok := built[name]; ok {
+		return b, ""
 	}
 	return k, ""
-}
-
-func selectedSoundKind(h *Host, k soundKind) soundKind {
-	sound, _ := selectedSound(h, k)
-	return sound
 }
 
 // notifyPrefGNOME is GNOME's notification settings (nil when the schema

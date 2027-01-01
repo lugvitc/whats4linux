@@ -3,7 +3,9 @@ package model
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // ThemeColors overrides the built-in palette: group → label → colour, with
@@ -22,8 +24,11 @@ type Settings struct {
 	// Notifications
 	MessageNotifications, ShowPreviews, ShowReactionNotifications, StatusReactions bool
 	CallNotifications, IncomingCallSounds, IncomingSounds, OutgoingSounds          bool
-	IncomingCallRingtone, IncomingMessageSound                                     string
-	IncomingCallSoundFile, IncomingMessageSoundFile                                string
+	// CallRingtones and MessageSounds have the names. The files are the user's own
+	// sounds in <config>/sounds, with "/" on every system ("" = none); they stay
+	// while another sound is chosen.
+	IncomingCallRingtone, IncomingMessageSound      string
+	IncomingCallSoundFile, IncomingMessageSoundFile string
 	// General
 	StartAtLogin, MinimizeToTray bool
 	Language                     string // BCP 47 tag, "en" default
@@ -40,19 +45,26 @@ type Settings struct {
 	SecurityNotifications bool
 }
 
+// The sounds to choose from, as they are in the settings file: a name there
+// stays what it is.
 const (
 	SoundPresetClassic      = "classic"
 	SoundPresetSoft         = "soft"
-	SoundPresetDoubleChime  = "double-chime"
 	SoundPresetSingleChime  = "single-chime"
 	SoundPresetConfirmation = "confirmation"
 	SoundPresetBong         = "bong"
-	SoundPresetCustom       = "custom"
+	SoundPresetPhone        = "telephone"
+	SoundPresetPhoneQuiet   = "telephone-quiet"
+	SoundPresetPhoneLow     = "telephone-low"
+	SoundPresetPhoneLoud    = "telephone-loud"
+	SoundPresetPhoneBooth   = "telephone-booth"
+	SoundPresetCustom       = "custom" // the user's own file
 )
 
-// CallRingtones and MessageSounds are the available built-in sound presets.
+// CallRingtones and MessageSounds are the valid values of
+// Settings.IncomingCallRingtone and IncomingMessageSound. Do not modify.
 var (
-	CallRingtones = []string{SoundPresetClassic, SoundPresetSoft, SoundPresetDoubleChime, SoundPresetConfirmation, SoundPresetBong, SoundPresetCustom}
+	CallRingtones = []string{SoundPresetClassic, SoundPresetPhone, SoundPresetPhoneQuiet, SoundPresetPhoneLow, SoundPresetPhoneLoud, SoundPresetPhoneBooth, SoundPresetCustom}
 	MessageSounds = []string{SoundPresetClassic, SoundPresetSoft, SoundPresetSingleChime, SoundPresetConfirmation, SoundPresetBong, SoundPresetCustom}
 )
 
@@ -149,15 +161,7 @@ func (s Settings) Validate() error {
 const maxSoundFilePathLen = 4096
 
 func validSoundFilePath(path string) bool {
-	if len(path) > maxSoundFilePathLen {
-		return false
-	}
-	for i := range len(path) {
-		if path[i] == 0 {
-			return false
-		}
-	}
-	return true
+	return path == "" || len(path) <= maxSoundFilePathLen && !strings.Contains(path, "\x00") && filepath.IsLocal(filepath.FromSlash(path))
 }
 
 func (tc ThemeColors) validate() error {

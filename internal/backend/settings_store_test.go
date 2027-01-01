@@ -18,7 +18,7 @@ func m6sTestCustom() model.Settings {
 	s.ReadReceipts, s.BlockUnknown, s.DisableLinkPreviews = false, true, true
 	s.ShowPreviews, s.ShowReactionNotifications, s.StatusReactions = false, false, false
 	s.CallNotifications, s.IncomingCallSounds, s.IncomingSounds, s.OutgoingSounds = false, false, false, false
-	s.IncomingCallRingtone, s.IncomingMessageSound = model.SoundPresetSoft, model.SoundPresetSoft
+	s.IncomingCallRingtone, s.IncomingMessageSound = model.SoundPresetPhone, model.SoundPresetSoft
 	s.IncomingCallSoundFile, s.IncomingMessageSoundFile = "call-custom.ogg", "message-custom.wav"
 	s.StartAtLogin, s.MinimizeToTray = true, true
 	s.SpellCheck, s.ReplaceTextWithEmojis, s.EnterIsSend = false, false, false
@@ -118,7 +118,8 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"theme number", map[string]any{keyTheme: 1}, nil},
 		{"call ringtone unknown", map[string]any{keyIncomingCallRingtone: "unknown"}, nil},
 		{"call ringtone wrong type", map[string]any{keyIncomingCallRingtone: 1}, nil},
-		{"call ringtone soft", map[string]any{keyIncomingCallRingtone: model.SoundPresetSoft}, func(s *model.Settings) { s.IncomingCallRingtone = model.SoundPresetSoft }},
+		{"call ringtone", map[string]any{keyIncomingCallRingtone: model.SoundPresetPhone}, func(s *model.Settings) { s.IncomingCallRingtone = model.SoundPresetPhone }},
+		{"call ringtone of messages", map[string]any{keyIncomingCallRingtone: model.SoundPresetSoft}, nil},
 		{"call ringtone custom without file", map[string]any{keyIncomingCallRingtone: model.SoundPresetCustom}, nil},
 		{"call ringtone custom with file", map[string]any{keyIncomingCallRingtone: model.SoundPresetCustom, keyIncomingCallSoundFile: "call.ogg"}, func(s *model.Settings) {
 			s.IncomingCallRingtone, s.IncomingCallSoundFile = model.SoundPresetCustom, "call.ogg"
