@@ -38,14 +38,6 @@ const (
 	loginRetryLabel  = "Try again"
 )
 
-// loginInstructions mirrors the numbered list in LoginScreen.tsx (Pango markup).
-var loginInstructions = []string{
-	"Open WhatsApp on your phone",
-	"Tap <b>Menu</b> or <b>Settings</b>",
-	"Select <b>Linked devices</b> and tap <b>Link a device</b>",
-	"Point your phone at this screen",
-}
-
 // LoginView shows the pairing QR code, mirroring LoginScreen.tsx.
 type LoginView struct {
 	Root gtk.Widgetter
@@ -116,13 +108,13 @@ func (l *LoginView) buildLeft() gtk.Widgetter {
 
 	list := gtk.NewBox(gtk.OrientationVertical, 16)
 	list.AddCSSClass("login-steps")
-	instructions := []string{
+	// Numbered steps, Pango markup.
+	for i, markup := range []string{
 		i18n.T("Open WhatsApp on your phone"),
 		i18n.T("Tap <b>Menu</b> or <b>Settings</b>"),
 		i18n.T("Select <b>Linked devices</b> and tap <b>Link a device</b>"),
 		i18n.T("Point your phone at this screen"),
-	}
-	for i, markup := range instructions {
+	} {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 0)
 		num := gtk.NewLabel(strconv.Itoa(i+1) + ".")
 		num.AddCSSClass("login-step")
