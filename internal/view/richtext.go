@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -448,23 +449,22 @@ type NameFunc func(jid string) (name string, ok bool)
 // maxMentionName bounds a substituted mention name (bytes).
 const maxMentionName = 256
 
-// mentionRepl swaps text[a:b) for a string of length n.
-type mentionRepl struct{ a, b, n int }
+// mentionRepl swaps text[a:b) for a string of length n, which starts at byte
+// at of the new text.
+type mentionRepl struct{ a, b, n, at int }
 
 // RichTextWithNames is RichText with each mention shown as "@Name" when name
 // knows its JID, else as "@<number>" (the JID's user part). Entities after or
 // around a mention move with the new text; an entity boundary inside a
-// replaced mention snaps to its edge. A nil name leaves the text as sent.
+// replaced mention snaps to its edge. A nil name leaves user mentions as
+// sent, but group mentions still drop their "@g.us" suffix.
 func RichTextWithNames(text string, ents []model.Entity, name NameFunc) (string, []AttrSpan) {
 	body, moved, _ := expandMentions(text, ents, name)
 	return RichText(body, moved)
 }
 
 func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []model.Entity, []mentionRepl) {
-	if name == nil {
-		return text, ents, nil
-	}
-	ents = validEntities(text, ents)
+	ents = groupMentions(text, validEntities(text, ents))
 	var mentions []model.Entity
 	for _, e := range ents {
 		if e.Type == textfmt.Mention && e.Data != "" {
@@ -484,13 +484,16 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 		if m.Offset < pos {
 			continue // overlaps the previous mention
 		}
+		if name == nil && !MentionGroup(m.Data) {
+			continue // nil names keep user mentions as sent
+		}
 		shown := mentionShown(m.Data, name)
 		if shown == "" {
 			continue
 		}
 		b.WriteString(text[pos:m.Offset])
+		reps = append(reps, mentionRepl{a: m.Offset, b: m.Offset + m.Length, n: len(shown), at: b.Len()})
 		b.WriteString(shown)
-		reps = append(reps, mentionRepl{a: m.Offset, b: m.Offset + m.Length, n: len(shown)})
 		pos = m.Offset + m.Length
 	}
 	b.WriteString(text[pos:])
@@ -504,6 +507,62 @@ func expandMentions(text string, ents []model.Entity, name NameFunc) (string, []
 		}
 	}
 	return out, moved, reps
+}
+
+// groupMentions returns ents with one Mention for every group token of text
+// ("@<group ID>@g.us") outside code and links. Messages stored before the
+// parser knew these tokens have none there, or one that covers the digits
+// only. The result is for showing; it is never stored or sent.
+func groupMentions(text string, ents []model.Entity) []model.Entity {
+	if !strings.Contains(text, "@"+groupServer) {
+		return ents
+	}
+	var tokens []model.Entity
+	for i := 0; i < len(text); i++ {
+		if text[i] != '@' {
+			continue
+		}
+		if end, group := textfmt.MentionToken(text, i); group {
+			tokens = append(tokens, model.Entity{Type: textfmt.Mention, Offset: i, Length: end - i, Data: text[i+1 : end]})
+			i = end - 1
+		}
+	}
+	if len(tokens) == 0 {
+		return ents
+	}
+	literal := textfmt.URLs(text)
+	for _, e := range ents {
+		if e.Type == textfmt.URL || e.Type == textfmt.Code || e.Type == textfmt.Pre {
+			literal = append(literal, e)
+		}
+	}
+	tokens = slices.DeleteFunc(tokens, overlapping(literal))
+	replaced := overlapping(tokens)
+	out := make([]model.Entity, 0, len(ents)+len(tokens))
+	for _, e := range ents {
+		if e.Type != textfmt.Mention || !replaced(e) {
+			out = append(out, e)
+		}
+	}
+	return append(out, tokens...)
+}
+
+// overlapping sorts ents and returns a check for entities that share text
+// with one of them. The sender picks how many there are on both sides, so the
+// check is a binary search.
+func overlapping(ents []model.Entity) func(model.Entity) bool {
+	sort.Slice(ents, func(i, j int) bool { return ents[i].Offset < ents[j].Offset })
+	ends := make([]int, len(ents)) // furthest end so far
+	for i, e := range ents {
+		ends[i] = e.Offset + e.Length
+		if i > 0 {
+			ends[i] = max(ends[i], ends[i-1])
+		}
+	}
+	return func(e model.Entity) bool {
+		n := sort.Search(len(ents), func(i int) bool { return ents[i].Offset >= e.Offset+e.Length })
+		return n > 0 && ends[n-1] > e.Offset
+	}
 }
 
 // isolateName removes explicit bidi controls from a display name and,
@@ -529,17 +588,20 @@ func isolateName(n string) string {
 	return n
 }
 
-// mentionShown is the shown text of a mention of jid: "@Name" or "@<user>";
-// "" keeps the original text (a JID without a user part).
+// mentionShown is the shown text of a mention of jid: "@Name" or "@<user>".
+// A group JID falls back to its digits only, never the "@g.us" suffix; ""
+// keeps the original text (a JID without a user part).
 func mentionShown(jid string, name NameFunc) string {
-	if n, ok := name(jid); ok {
-		n = strings.TrimSpace(strings.ToValidUTF8(n, "�"))
-		n = strings.NewReplacer("\n", " ", "\r", " ").Replace(n)
-		if len(n) > maxMentionName {
-			n = cutNameUTF8(n, maxMentionName) + "…"
-		}
-		if n = isolateName(n); n != "" {
-			return "@" + n
+	if name != nil {
+		if n, ok := name(jid); ok {
+			n = strings.TrimSpace(strings.ToValidUTF8(n, "�"))
+			n = strings.NewReplacer("\n", " ", "\r", " ").Replace(n)
+			if len(n) > maxMentionName {
+				n = cutNameUTF8(n, maxMentionName) + "…"
+			}
+			if n = isolateName(n); n != "" {
+				return "@" + n
+			}
 		}
 	}
 	user, _, _ := strings.Cut(jid, "@")
@@ -565,21 +627,18 @@ func cutNameUTF8(s string, n int) string {
 // (sorted, non-overlapping). An offset strictly inside a replaced range maps
 // to the range's new start (start offsets) or new end (end offsets).
 func mapMentionOffset(reps []mentionRepl, x int, isEnd bool) int {
-	delta := 0
-	for _, r := range reps {
-		switch {
-		case x <= r.a:
-			return x + delta
-		case x >= r.b:
-			delta += r.n - (r.b - r.a)
-		default:
-			if isEnd {
-				return r.a + delta + r.n
-			}
-			return r.a + delta
-		}
+	n := sort.Search(len(reps), func(i int) bool { return reps[i].a >= x })
+	if n == 0 {
+		return x
 	}
-	return x + delta
+	switch r := reps[n-1]; {
+	case x >= r.b:
+		return r.at + r.n + x - r.b
+	case isEnd:
+		return r.at + r.n
+	default:
+		return r.at
+	}
 }
 
 // BubbleRichWithNames is BubbleRich with mentions resolved through name (see
@@ -665,4 +724,10 @@ func HasMention(ents []model.Entity) bool {
 		}
 	}
 	return false
+}
+
+// HasMentionText is HasMention for a message as it is shown: it also counts
+// a group token of text that has no entity.
+func HasMentionText(text string, ents []model.Entity) bool {
+	return HasMention(groupMentions(text, ents))
 }

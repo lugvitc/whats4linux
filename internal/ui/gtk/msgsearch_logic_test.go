@@ -291,3 +291,23 @@ func TestSenderRows(t *testing.T) {
 		t.Fatalf("self by label %v", rows)
 	}
 }
+
+func TestBuildSearchHitsSynthesizesGroupMention(t *testing.T) {
+	const group = "123@g.us"
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	m := model.Message{ID: "g", Kind: model.KindText, Text: "hi @123@g.us now", At: now}
+	names := func(jid string) (string, bool) {
+		if jid == group {
+			return "Group", true
+		}
+		return "", false
+	}
+	hits := buildSearchHits([]model.Message{m}, "", now, names)
+	if len(hits) != 1 || hits[0].snippet != "hi @Group now" || strings.Contains(hits[0].snippet, "@g.us") {
+		t.Fatalf("resolved hit %+v", hits)
+	}
+	hits = buildSearchHits([]model.Message{m}, "", now, nil)
+	if len(hits) != 1 || hits[0].snippet != "hi @123 now" || strings.Contains(hits[0].snippet, "@g.us") {
+		t.Fatalf("fallback hit %+v", hits)
+	}
+}

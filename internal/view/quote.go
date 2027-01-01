@@ -80,13 +80,11 @@ func QuoteSelection(m model.Message, shown string, start, end int, name NameFunc
 		return ""
 	}
 	selection := shown[start:end]
-	if shown != m.Text && HasMention(m.Entities) {
+	if shown != m.Text {
 		expanded, _, reps := expandMentions(m.Text, m.Entities, name)
 		if expanded == shown {
-			delta := 0
-			for i, r := range reps {
-				reps[i] = mentionRepl{a: r.a + delta, b: r.a + delta + r.n, n: r.b - r.a}
-				delta += r.n - (r.b - r.a)
+			for i, r := range reps { // the way back
+				reps[i] = mentionRepl{a: r.at, b: r.at + r.n, n: r.b - r.a, at: r.a}
 			}
 			selection = m.Text[mapMentionOffset(reps, start, false):mapMentionOffset(reps, end, true)]
 		}
