@@ -1136,7 +1136,7 @@ func TestSettingsA11y(t *testing.T) {
 			}
 			labelled = 0
 			setTestPage(u).Select("general")
-			if labelled != 5 { // 2 switches + 3 dropdowns
+			if labelled != 6 { // 2 switches + 4 dropdowns
 				failf("labelled-by %d", labelled)
 			}
 			return true
