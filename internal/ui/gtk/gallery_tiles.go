@@ -7,6 +7,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/internal/view"
 )
 
 // Gallery tiles and rows: square media tiles (thumbnail, kind icon, play
@@ -49,8 +50,8 @@ func galleryTileTooltip(m model.Message, st galleryThumbState) string {
 
 // galleryTileKind is a tile's caption, else its kind.
 func galleryTileKind(m model.Message) string {
-	if m.Text != "" {
-		return validText(m.Text)
+	if caption, _ := view.CaptionRichWithNames(m, nil); caption != "" {
+		return validText(caption)
 	}
 	if m.Kind == model.KindVideo {
 		if m.Media != nil && m.Media.GIF {

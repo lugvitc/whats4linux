@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/textfmt"
@@ -162,7 +163,7 @@ func TestRichTextWithNamesEdgeCases(t *testing.T) {
 }
 
 func TestMentionGroup(t *testing.T) {
-	for _, jid := range []string{"123@g.us", "12036336714014632@g.us"} {
+	for _, jid := range []string{"123@g.us", "12036336714014632@g.us", "919800000001-1500000000@g.us"} {
 		if !MentionGroup(jid) {
 			t.Errorf("MentionGroup(%q) = false", jid)
 		}
@@ -433,19 +434,19 @@ func TestLegacyShortGroupMentionGuards(t *testing.T) {
 			want: "@Group@g.usx hi", wantMent: group, wantMLen: len("@Group"),
 		},
 		{
-			name: "malformed suffix underscore", text: "@123@g.us_ hi",
+			name: "underscore after the suffix", text: "@123@g.us_ hi",
 			ents: []model.Entity{ent(textfmt.Mention, 0, 4, group)},
-			want: "@Group@g.us_ hi", wantMent: group, wantMLen: len("@Group"),
+			want: "@Group_ hi", wantMent: group, wantMLen: len("@Group"),
 		},
 		{
-			name: "entity digits mismatch", text: "@456@g.us hi",
+			name: "the text names another group", text: "@456@g.us hi",
 			ents: []model.Entity{ent(textfmt.Mention, 0, 4, group)},
-			want: "@Group@g.us hi", wantMent: group, wantMLen: len("@Group"),
+			want: "@456 hi", wantMent: "456@g.us", wantMLen: len("@456"),
 		},
 		{
-			name: "not a group JID", text: "@123@g.us hi",
+			name: "stored as a person", text: "@123@g.us hi",
 			ents: []model.Entity{ent(textfmt.Mention, 0, 4, "123@s.whatsapp.net")},
-			want: "@User@g.us hi", wantMent: "123@s.whatsapp.net", wantMLen: len("@User"),
+			want: "@Group hi", wantMent: group, wantMLen: len("@Group"),
 		},
 		{
 			name: "already full token", text: "@123@g.us hi",
@@ -512,34 +513,12 @@ func TestGroupMentionSynthesisWithoutEntity(t *testing.T) {
 		})
 	}
 
-	// The synthesized entity is visible to the message entity builder, and a
-	// legacy short entity is left to the expansion path instead of duplicating.
-	filled := messageEntities(m)
-	mentions := 0
-	for _, e := range filled {
-		if e.Type == textfmt.Mention {
-			mentions++
-			if e.Offset != len("hi ") || e.Length != len("@123@g.us") || e.Data != group {
-				t.Fatalf("synthesized entity %+v", e)
-			}
-		}
+	// Only what is shown changes: the message keeps what is stored.
+	if len(m.Entities) != 2 || m.Entities[0] != ents[0] || m.Entities[1] != ents[1] || m.Text != text {
+		t.Fatalf("message changed: %q %+v", m.Text, m.Entities)
 	}
-	if mentions != 1 {
-		t.Fatalf("synthesized mentions = %d, entities %+v", mentions, filled)
-	}
-	short := messageEntities(model.Message{Kind: model.KindText, Text: "@123@g.us hi",
-		Entities: []model.Entity{ent(textfmt.Mention, 0, 4, group)}})
-	mentions = 0
-	for _, e := range short {
-		if e.Type == textfmt.Mention {
-			mentions++
-			if e.Offset != 0 || e.Length != 4 {
-				t.Fatalf("short legacy entity changed: %+v", e)
-			}
-		}
-	}
-	if mentions != 1 {
-		t.Fatalf("short legacy mention duplicated: %+v", short)
+	if q := QuoteOf(m); q.Text != text || len(q.Entities) != 2 {
+		t.Fatalf("quote to send %q %+v", q.Text, q.Entities)
 	}
 }
 
@@ -596,7 +575,6 @@ func TestGroupMentionSynthesisBoundaries(t *testing.T) {
 		"1@123@g.us",
 		"@123@g.usx",
 		"@123@g.us2",
-		"@123@g.us_",
 		"@x@g.us",
 		"@123:5@g.us",
 	} {
@@ -633,14 +611,6 @@ func TestHasMentionText(t *testing.T) {
 }
 
 func TestMalformedGroupMentionJID(t *testing.T) {
-	if isGroupMentionJID("abc@g.us") || isGroupMentionJID("@g.us") || isGroupMentionJID("123.g.us") {
-		t.Fatal("malformed group JID accepted")
-	}
-	for _, jid := range []string{"123@g.us", "123:5@g.us", "123.0:2@g.us"} {
-		if !isGroupMentionJID(jid) {
-			t.Fatalf("valid group JID %q rejected", jid)
-		}
-	}
 	text := "@abc@g.us hi"
 	ents := []model.Entity{ent(textfmt.Mention, 0, len("@abc@g.us"), "abc@g.us")}
 	got, spans := RichTextWithNames(text, ents, nil)
@@ -648,4 +618,55 @@ func TestMalformedGroupMentionJID(t *testing.T) {
 		t.Fatalf("malformed entity shortened %q", got)
 	}
 	spansEqual(t, spans, []AttrSpan{{Start: 0, End: len("@abc@g.us"), Mention: "abc@g.us"}})
+}
+
+// Messages in scripts without spaces, old group IDs and rows an earlier
+// version stored with a person over the digits all name the group.
+func TestGroupMentionShown(t *testing.T) {
+	const group, old, person = "123@g.us", "919800000001-1500000000@g.us", "123@lid"
+	names := mnNames(map[string]string{group: "Book club", old: "Family", person: "Asha"})
+	wrong := []model.Entity{ent(textfmt.Mention, 0, 4, person), ent(textfmt.Mention, 9, 4, person)}
+	for _, tc := range []struct {
+		text, want, unnamed string
+		ents                []model.Entity
+	}{
+		{"请@123@g.us看", "请@Book club看", "请@123看", nil},
+		{"🎉🎉 @123@g.us.", "🎉🎉 @Book club.", "🎉🎉 @123.", nil},
+		{"שלום @123@g.us שלום", "שלום @Book club שלום", "שלום @123 שלום", nil},
+		{"hi @919800000001-1500000000@g.us", "hi @Family", "hi @919800000001-1500000000", nil},
+		{"@123 and @123@g.us", "@Asha and @Book club", "@123 and @123", wrong},
+	} {
+		if got, _ := RichTextWithNames(tc.text, tc.ents, names); got != tc.want {
+			t.Errorf("%q shows %q, want %q", tc.text, got, tc.want)
+		}
+		if got, _ := RichTextWithNames(tc.text, tc.ents, nil); got != tc.unnamed {
+			t.Errorf("%q without names shows %q, want %q", tc.text, got, tc.unnamed)
+		}
+	}
+}
+
+// The sender decides how many mentions, links and code spans a message has,
+// and rows are bound on the main thread: neither step may compare each one
+// with all others (minutes here).
+func TestMentionsMany(t *testing.T) {
+	const n = 200000
+	start := time.Now()
+	var ents []model.Entity
+	var reps []mentionRepl
+	for i := range n {
+		ents = append(ents, ent(textfmt.Code, 10*i, 5))
+		reps = append(reps, mentionRepl{a: 10 * i, b: 10*i + 5, n: 2, at: 7 * i})
+	}
+	hit := overlapping(ents)
+	for i := range n {
+		if !hit(ent(textfmt.Mention, 10*i+4, 3)) || hit(ent(textfmt.Mention, 10*i+5, 5)) {
+			t.Fatalf("overlap with span %d is wrong", i)
+		}
+		if got := mapMentionOffset(reps, 10*i+7, false); got != 7*i+4 {
+			t.Fatalf("offset after mention %d is %d, want %d", i, got, 7*i+4)
+		}
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("%d spans took %v", n, d)
+	}
 }

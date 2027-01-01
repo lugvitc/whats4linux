@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+	"github.com/lugvitc/whats4linux/internal/textfmt"
 	"github.com/lugvitc/whats4linux/internal/view"
 )
 
@@ -146,6 +147,9 @@ func (k *composer) showDraftMentions() {
 		m, ok := names[string(rs[i+1:end])]
 		if !ok {
 			continue
+		}
+		if _, group := textfmt.MentionToken(string(rs[i:]), 0); group {
+			continue // its ID may start with a member's number
 		}
 		label := m.MentionLabel()
 		k.buf.Delete(k.buf.IterAtOffset(i), k.buf.IterAtOffset(end))

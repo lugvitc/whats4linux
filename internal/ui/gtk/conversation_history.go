@@ -101,7 +101,7 @@ func writeChatLine(w io.Writer, chat model.Chat, m model.Message) error {
 	case name == "" && m.SenderID != "":
 		name = jidFallbackName(m.SenderID)
 	}
-	body := m.Text
+	body, _ := view.CaptionRichWithNames(m, nil)
 	switch {
 	case m.Deleted || m.Kind == model.KindDeleted:
 		body = i18n.T("This message was deleted")
