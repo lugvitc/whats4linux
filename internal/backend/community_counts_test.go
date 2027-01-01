@@ -163,11 +163,14 @@ func TestCommunityGroupCountLinkChange(t *testing.T) {
 	b.tasks.Wait()
 	mu.Lock()
 	subErr = nil
+	gate = make(chan struct{})
+	held = gate
 	mu.Unlock()
 	queries = fk.count("GetSubGroups")
-	if n := count(); n != 5 { // this load starts the retry
+	if n := count(); n != 5 { // this load starts the retry, which is held
 		t.Fatalf("retrying: %d", n)
 	}
+	close(held)
 	b.tasks.Wait()
 	if n := count(); n != 4 || fk.count("GetSubGroups") != queries+1 {
 		t.Fatalf("retried: %d (%d queries)", n, fk.count("GetSubGroups")-queries)
