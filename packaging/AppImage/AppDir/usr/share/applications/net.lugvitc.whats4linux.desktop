@@ -2,6 +2,7 @@
 Type=Application
 Name=Whats4Linux
 Comment=Send messages and make calls from your desktop
+Comment[de]=Nachrichten senden und Anrufe direkt vom Desktop führen
 Exec=whats4linux
 Icon=net.lugvitc.whats4linux
 Terminal=false

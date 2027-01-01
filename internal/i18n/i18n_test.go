@@ -24,6 +24,25 @@ func reset(t *testing.T) {
 	})
 }
 
+// resetEmpty is like reset but also starts the test with only the built-in
+// English catalog registered, so tests that call Register("de", ...) do not
+// collide with the built-in German catalog.
+func resetEmpty(t *testing.T) {
+	t.Helper()
+	mu.Lock()
+	saved := maps.Clone(langs)
+	langs = map[string]*language{"en": english}
+	cur := current.Load()
+	current.Store(english)
+	mu.Unlock()
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		langs = saved
+		current.Store(cur)
+	})
+}
+
 func TestTDefault(t *testing.T) {
 	reset(t)
 	if Current() != "en" {
@@ -47,7 +66,7 @@ func TestTDefault(t *testing.T) {
 }
 
 func TestRegisterSetLanguage(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", map[string]string{
 		"Settings":        "Einstellungen",
 		"%d new messages": "%d neue Nachrichten",
@@ -103,7 +122,7 @@ func TestRegisterSetLanguage(t *testing.T) {
 }
 
 func TestUnknownLanguage(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", map[string]string{"Yes": "Ja"})
 	_ = SetLanguage("de")
 	for _, tag := range []string{"xx", "", "DE", "de "} {
@@ -152,7 +171,7 @@ func TestN(t *testing.T) {
 }
 
 func TestConcurrentSetLanguage(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", map[string]string{"Yes": "Ja"})
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -187,7 +206,7 @@ func TestConcurrentSetLanguage(t *testing.T) {
 }
 
 func TestRegisterPanics(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", nil)
 	cases := map[string]func(){
 		"empty tag":    func() { Register("", "X", nil) },
@@ -226,7 +245,7 @@ func TestResetRestoresRegistry(t *testing.T) {
 }
 
 func TestNormalize(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", nil)
 	Register("pt-BR", "Português (Brasil)", nil)
 	for in, want := range map[string]string{
@@ -250,7 +269,7 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	reset(t)
+	resetEmpty(t)
 	Register("de", "Deutsch", nil)
 	for _, c := range []struct {
 		in, tag string

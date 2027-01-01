@@ -8,6 +8,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -107,7 +108,7 @@ func (l *LoginView) buildLeft() gtk.Widgetter {
 	logo.SetHAlign(gtk.AlignCenter)
 	logo.SetVAlign(gtk.AlignCenter)
 	head.Append(logo)
-	title := gtk.NewLabel("Link " + appName)
+	title := gtk.NewLabel(i18n.Tf("Link %s", appName))
 	title.AddCSSClass("login-title")
 	title.SetXAlign(0)
 	head.Append(title)
@@ -115,7 +116,13 @@ func (l *LoginView) buildLeft() gtk.Widgetter {
 
 	list := gtk.NewBox(gtk.OrientationVertical, 16)
 	list.AddCSSClass("login-steps")
-	for i, markup := range loginInstructions {
+	instructions := []string{
+		i18n.T("Open WhatsApp on your phone"),
+		i18n.T("Tap <b>Menu</b> or <b>Settings</b>"),
+		i18n.T("Select <b>Linked devices</b> and tap <b>Link a device</b>"),
+		i18n.T("Point your phone at this screen"),
+	}
+	for i, markup := range instructions {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 0)
 		num := gtk.NewLabel(strconv.Itoa(i+1) + ".")
 		num.AddCSSClass("login-step")
@@ -169,7 +176,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	spinner.Start()
 	spinner.SetSizeRequest(32, 32)
 	l.spinner = spinner
-	loading := gtk.NewLabel("Loading QR…")
+	loading := gtk.NewLabel(i18n.T("Loading QR…"))
 	loading.AddCSSClass("login-loading")
 	spinBox := gtk.NewBox(gtk.OrientationVertical, 12)
 	spinBox.SetVAlign(gtk.AlignCenter)
@@ -186,7 +193,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	l.stack.SetHAlign(gtk.AlignStart)
 	l.stack.AddNamed(spinBox, qrPageSpinner)
 	l.stack.AddNamed(l.picture, qrPagePicture)
-	l.retry = gtk.NewButtonWithLabel(loginRetryLabel)
+	l.retry = gtk.NewButtonWithLabel(i18n.T(loginRetryLabel))
 	l.retry.AddCSSClass("login-retry")
 	l.retry.SetHAlign(gtk.AlignCenter)
 	l.retry.SetVAlign(gtk.AlignCenter)
@@ -203,7 +210,7 @@ func (l *LoginView) buildRight() gtk.Widgetter {
 	qrBox.Append(l.stack)
 	right.Append(qrBox)
 
-	caption := gtk.NewLabel("Scan this QR code with your phone")
+	caption := gtk.NewLabel(i18n.T("Scan this QR code with your phone"))
 	l.caption = caption
 	caption.AddCSSClass("login-caption")
 	caption.SetJustify(gtk.JustifyCenter)
@@ -240,7 +247,7 @@ func (l *LoginView) SetQR(code string) {
 	l.showQRArea(true)
 	l.shown, l.reason = true, false
 	if !l.loggedIn {
-		l.setStatusText(loginWaitingScan, false)
+		l.setStatusText(i18n.T(loginWaitingScan), false)
 	}
 }
 
@@ -249,7 +256,7 @@ func (l *LoginView) qrFailed() {
 	if l.shown || l.loggedIn {
 		return
 	}
-	l.showRetry(loginQRFailed)
+	l.showRetry(i18n.T(loginQRFailed))
 }
 
 // SetStatus reflects a login state. Connection states of a paired device
@@ -260,23 +267,23 @@ func (l *LoginView) SetStatus(s model.LoginStatus) {
 	case model.LoginLoggedIn:
 		l.loggedIn = true
 		l.spinner.Stop()
-		l.setStatusText("Logged in", false)
+		l.setStatusText(i18n.T("Logged in"), false)
 	case model.LoginTimeout:
 		l.loggedIn = false
-		l.showRetry(loginExpired)
+		l.showRetry(i18n.T(loginExpired))
 	case model.LoginError:
 		l.loggedIn = false
 		if l.reason && l.stack.VisibleChildName() == qrPageRetry {
 			return // keep the specific reason SetError just showed
 		}
-		l.showRetry(loginFailed)
+		l.showRetry(i18n.T(loginFailed))
 	case model.LoginLoggedOut:
 		// A fresh QR flow follows: wait for its first code.
 		l.loggedIn = false
 		l.showWaiting()
 	case model.LoginQR:
 		if !l.loggedIn {
-			l.setStatusText(loginWaitingScan, false)
+			l.setStatusText(i18n.T(loginWaitingScan), false)
 		}
 	}
 }

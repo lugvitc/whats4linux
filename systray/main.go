@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/getlantern/systray"
@@ -118,6 +119,22 @@ func sendCommand(cmd string) {
 	}
 }
 
+func isGermanLocale() bool {
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := strings.ToLower(strings.TrimSpace(os.Getenv(key))); v != "" {
+			return strings.HasPrefix(v, "de")
+		}
+	}
+	return false
+}
+
+func tr(en, de string) string {
+	if isGermanLocale() {
+		return de
+	}
+	return en
+}
+
 func main() {
 	go func() {
 		if err := connectSocket(); err != nil {
@@ -136,7 +153,7 @@ func main() {
 	systray.Run(func() {
 		systray.SetTemplateIcon(icon, icon)
 		systray.SetTooltip("Whats4Linux") // not drawn on Linux: setName
-		mQuitOrig := systray.AddMenuItem("Quit", "Quit the whole app")
+		mQuitOrig := systray.AddMenuItem(tr("Quit", "Beenden"), tr("Quit the whole app", "Anwendung vollständig beenden"))
 		go func() {
 			<-mQuitOrig.ClickedCh
 			fmt.Println("Requesting quit")
@@ -145,9 +162,9 @@ func main() {
 			fmt.Println("Finished quitting")
 		}()
 		var mShow, mHide *systray.MenuItem
-		mShow = systray.AddMenuItem("Open", "Open Whats4Linux window")
+		mShow = systray.AddMenuItem(tr("Open", "Öffnen"), tr("Open Whats4Linux window", "Whats4Linux-Fenster öffnen"))
 		mShow.Hide()
-		mHide = systray.AddMenuItem("Hide", "Hide Whats4Linux window")
+		mHide = systray.AddMenuItem(tr("Hide", "Ausblenden"), tr("Hide Whats4Linux window", "Whats4Linux-Fenster ausblenden"))
 		go func() {
 			for {
 				<-mHide.ClickedCh
@@ -174,7 +191,7 @@ func main() {
 		// Checkbox mirroring the app's global notification switch. The app is
 		// authoritative: clicking sends a toggle and the app replies with the
 		// new state, which checks/unchecks the item.
-		mNotifs := systray.AddMenuItemCheckbox("Notifications", "Enable or disable desktop notifications", true)
+		mNotifs := systray.AddMenuItemCheckbox(tr("Notifications", "Benachrichtigungen"), tr("Enable or disable desktop notifications", "Desktop-Benachrichtigungen aktivieren oder deaktivieren"), true)
 		go func() {
 			for {
 				<-mNotifs.ClickedCh

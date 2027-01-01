@@ -13,6 +13,7 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 
+	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -43,9 +44,9 @@ func logoutFailureToast(err error) string {
 
 // newLogoutDialog builds the confirmation asked before Log out.
 func newLogoutDialog() *gtk.AlertDialog {
-	d := newAlertDialog(logoutConfirmTitle)
-	d.SetDetail(logoutConfirmDetail)
-	d.SetButtons([]string{logoutConfirmCancel, logoutConfirmOK})
+	d := newAlertDialog(i18n.T(logoutConfirmTitle))
+	d.SetDetail(i18n.T(logoutConfirmDetail))
+	d.SetButtons([]string{i18n.T(logoutConfirmCancel), i18n.T(logoutConfirmOK)})
 	d.SetCancelButton(0)
 	d.SetDefaultButton(0) // Enter does not log out by accident
 	d.SetModal(true)

@@ -220,10 +220,14 @@ func TestCatalogLint(t *testing.T) {
 			ast.Inspect(f, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
 					if _, nids := i18nCall(call); nids > 0 && len(call.Args) >= nids {
-						for _, a := range call.Args[:nids] {
-							if s, ok := src.constString(a); ok {
-								msgids[s] = true
+						if nids == 2 {
+							one, ok1 := src.constString(call.Args[0])
+							other, ok2 := src.constString(call.Args[1])
+							if ok1 && ok2 {
+								msgids[one+pluralSep+other] = true
 							}
+						} else if s, ok := src.constString(call.Args[0]); ok {
+							msgids[s] = true
 						}
 					}
 				}
