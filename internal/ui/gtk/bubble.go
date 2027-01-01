@@ -488,7 +488,9 @@ func (w *timelineRow) showTail(show, outgoing bool) {
 	if w.tail == nil {
 		w.tail = gtk.NewDrawingArea()
 		w.tail.AddCSSClass("bubble-tail")
-		w.tail.SetContentWidth(8)
+		// CSS shifts the tail 8 px into the gutter. Paint one extra pixel
+		// over the body so fractional positioning cannot expose the wallpaper.
+		w.tail.SetContentWidth(9)
 		w.tail.SetContentHeight(12)
 		w.tail.SetVAlign(gtk.AlignStart)
 		w.tail.SetCanTarget(false)
@@ -506,10 +508,11 @@ func (w *timelineRow) showTail(show, outgoing bool) {
 func drawBubbleTail(da *gtk.DrawingArea, cr *cairo.Context, width, height int) {
 	color := da.Color()
 	cr.SetSourceRGBA(float64(color.Red()), float64(color.Green()), float64(color.Blue()), float64(color.Alpha()))
-	cr.MoveTo(8, 0)
+	cr.MoveTo(9, 0)
 	cr.LineTo(2.5, 0)
 	cr.CurveTo(1.1, 0, 0.6, 1.3, 1.45, 2.65)
 	cr.LineTo(8, 11.5)
+	cr.LineTo(9, 11.5)
 	cr.ClosePath()
 	cr.Fill()
 }
