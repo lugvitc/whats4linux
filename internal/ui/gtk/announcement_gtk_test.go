@@ -131,7 +131,7 @@ func TestAnnouncementSenderHeaderEveryBubble(t *testing.T) {
 		{model.Message{ID: "2", SenderID: "a@s.whatsapp.net", SenderName: "Ann"}, false, true, "Ann", false},
 		{model.Message{ID: "3", SenderID: "b@s.whatsapp.net", SenderName: "فاطمة 🎉"}, false, true, "فاطمة 🎉", false},
 		{model.Message{ID: "4", SenderID: "c@s.whatsapp.net"}, true, true, "~ Unknown", false},
-		{model.Message{ID: "5", SenderID: "d@s.whatsapp.net", SenderName: long}, false, true, long, false},
+		{model.Message{ID: "5", SenderID: "d@s.whatsapp.net", SenderName: long}, false, true, strings.TrimSpace(long), false},
 		{model.Message{ID: "6", FromMe: true}, true, false, "", false},
 	}
 	for _, c := range cases {
@@ -179,7 +179,8 @@ func TestAnnouncementSenderHeaderEveryBubble(t *testing.T) {
 // post in) with a run of two posts by one admin and one by another.
 func announcementBackend() *lockBackend {
 	b := &lockBackend{extBackend: newExtBackend(),
-		groups: map[string]model.GroupInfo{annChat.ID: {JID: annChat.ID, SelfIsMember: true, Announce: true, IsDefaultSub: true}}}
+		groups: map[string]model.GroupInfo{annChat.ID: {JID: annChat.ID, SelfIsMember: true, Announce: true, IsDefaultSub: true,
+			Members: []model.Member{{JID: "y@s.whatsapp.net", IsAdmin: true}}}}}
 	chat := annChat
 	chat.LastAt = extT0.Add(time.Hour)
 	b.chats = append(b.chats, chat)
@@ -231,8 +232,8 @@ func TestAnnouncementTimelineGTK(t *testing.T) {
 	)...)
 }
 
-// TestAnnouncementATSPI: the sender header and the lock line reach
-// assistive technologies as labels.
+// TestAnnouncementATSPI: the sender header with the role and the lock line
+// reach assistive technologies as labels.
 func TestAnnouncementATSPI(t *testing.T) {
 	isolateExtensions(t)
 	registerSendLock()
@@ -244,6 +245,11 @@ func TestAnnouncementATSPI(t *testing.T) {
 		stepATSPI(probe, "sender name", func() []string { return []string{"exact", "Yara Admin", "label"} }, func(u *ui, r atspiReply) {
 			if !r.Found || !r.has("showing") {
 				failf("sender name not exposed: %+v", r)
+			}
+		}),
+		stepATSPI(probe, "role", func() []string { return []string{"exact", "Community admin", "label"} }, func(u *ui, r atspiReply) {
+			if !r.Found || !r.has("showing") {
+				failf("role not exposed: %+v", r)
 			}
 		}),
 		stepATSPI(probe, "lock text", func() []string { return []string{"exact", communityLockText, "label"} }, func(u *ui, r atspiReply) {

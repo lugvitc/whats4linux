@@ -93,7 +93,10 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 	if len(b.Album) < 2 {
 		return false
 	}
-	const width = view.MediaMaxW
+	width := view.MediaMaxW
+	if b.mediaW > 0 {
+		width = b.mediaW
+	}
 	if albumTileStamps(b.Album) {
 		a.stamps = make([]albumStamp, len(b.Album))
 	}
@@ -102,11 +105,11 @@ func (a *albumPart) Bind(b BubbleBinding) bool {
 		row := gtk.NewBox(gtk.OrientationHorizontal, 3)
 		a.root.Append(row)
 		w := (width - 3*(cols-1)) / cols
-		h := min(w, 180)
+		h := min(w, 180*width/view.MediaMaxW)
 		if len(b.Album) == 2 {
 			h = width / 2
 		} else if len(b.Album) == 4 {
-			h = 168
+			h = 168 * width / view.MediaMaxW
 		}
 		for col := 0; col < cols; col++ {
 			item := b.Album[len(a.tiles)]
@@ -152,7 +155,7 @@ func (a *albumPart) updateStamp(i int, m model.Message) {
 // changes only affect the timestamps, never the decoded pictures.
 func (a *albumPart) update(old, b BubbleBinding) bool {
 	if len(b.Album) < 2 || len(b.Album) != len(a.tiles) || len(old.Album) != len(a.tiles) ||
-		old.Host != b.Host || old.Chat.ID != b.Chat.ID || old.Dark != b.Dark ||
+		old.Host != b.Host || old.Chat.ID != b.Chat.ID || old.Dark != b.Dark || old.mediaW != b.mediaW ||
 		(len(a.stamps) != 0) != albumTileStamps(b.Album) {
 		return false
 	}

@@ -503,9 +503,13 @@ phone number. Manage reserved usernames on your phone.
   and link previews. The app saves the link preview setting but does not
   generate outgoing previews. Spell checking is unavailable.
 - **Notifications** controls message, reaction, status reaction and call
-  alerts, previews and sounds. Disable previews to display “New message”
-  in place of the text. GNOME's Do Not Disturb also silences sounds.
-  Other desktops may hide banners while sounds still play.
+  alerts, previews and sounds. Choose the **Call ringtone** and the
+  **Message sound** from the list, or pick **Your own file**: a WAV, OGG,
+  Opus, MP3, FLAC, M4A or AAC file of up to 10 MB, which the app copies to
+  `~/.config/whats4linux/sounds`. A message plays its first 10 seconds. If
+  the file can't be played, you hear the classic sound. Disable previews to
+  display “New message” in place of the text. GNOME's Do Not Disturb also
+  silences sounds. Other desktops may hide banners while sounds still play.
 - **Advanced** includes theme colours, custom CSS and **Reload customizations**.
   **Re-initialize connection** disconnects and reconnects without deleting data.
 - Settings also provides **Keyboard shortcuts**, **Help** and **Log out**.

@@ -242,6 +242,52 @@ func TestVoiceNoteLayoutRecycles(t *testing.T) {
 	}
 }
 
+// TestVoiceNoteSpeedKept: a voice note that plays at 2× goes on at 2× when
+// its message changes (a receipt, a reaction); the next one starts at 1×.
+func TestVoiceNoteSpeedKept(t *testing.T) {
+	testUI(t)
+	registerPlayerForTest(t)
+	resetActive(t)
+	path := writeWAV(t, mediaTempDir(t), "note.wav", 30*time.Second)
+	requireMediaBackend(t, path)
+	row := newTimelineRow(mediaContext(&stubBackend{}))
+	defer row.release()
+	m := audioMsg("v", path, true, 30*time.Second, model.MediaReady)
+	row.bind(msgRow(m), false)
+	a := row.parts.slots[SlotContent].parts["media.audio"].(*audioPart)
+	play := func() {
+		t.Helper()
+		a.toggle()
+		pumpWithin(t, "voice note playing", 5*time.Second, func() bool { return a.stream != nil && a.stream.Playing() && a.stream.Prepared() })
+	}
+	play()
+	s := a.stream
+	a.cycleRate()
+	a.cycleRate()
+	for _, change := range []struct {
+		what string
+		do   func()
+	}{
+		{"receipt", func() { m.Status = model.StatusPlayed }},
+		{"reaction", func() { m.Reactions = &model.ReactionSet{} }},
+	} {
+		change.do()
+		row.bind(msgRow(m), false)
+		if a.stream != s || mediaFileRate(s.mf) != 2 || a.speed.Label() != "2×" {
+			t.Errorf("%s: same stream %v, speed %g, button %q; want 2", change.what, a.stream == s, mediaFileRate(s.mf), a.speed.Label())
+		}
+	}
+	m.ID = "next"
+	row.bind(msgRow(m), false)
+	if got := a.speed.Label(); got != "1×" {
+		t.Errorf("another voice note starts at %q, want 1×", got)
+	}
+	play()
+	if got := mediaFileRate(a.stream.mf); got != 1 || a.stream.speed != 0 {
+		t.Errorf("another voice note plays at %g×", got)
+	}
+}
+
 func TestVideoPartOpensViewer(t *testing.T) {
 	testUI(t)
 	registerPlayerForTest(t)

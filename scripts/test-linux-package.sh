@@ -46,6 +46,13 @@ nightly=$(linux_package_version "$format" 2027.01.01 nightly)
 rc=$(linux_package_version "$format" 1.2.3-rc.1 release)
 assert_older "$(linux_package_version "$format" 2026.12.31 nightly)" "$nightly"
 assert_older "$nightly" "$(linux_package_version "$format" 0.0.1 release)"
+# Nightly versions end with the number of their workflow run.
+for next in 2027.01.01.99 2027.01.01.130 2027.01.02.131 2027.10.01.132; do
+  next=$(linux_package_version "$format" "$next" nightly)
+  assert_older "$nightly" "$next"
+  nightly=$next
+done
+assert_older "$nightly" "$(linux_package_version "$format" 0.0.1 release)"
 assert_older "$nightly" "$rc"
 assert_older "$rc" "$(linux_package_version "$format" 1.2.3 release)"
 

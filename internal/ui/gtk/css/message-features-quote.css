@@ -11,6 +11,10 @@
   margin: 3px 5px 6px;
 }
 
+.bubble.quoted:not(.photo) .announcement-header {
+  margin: 3px 5px 8px;
+}
+
 .bubble.quoted:not(.photo) .bubble-body {
   padding: 0 5px;
 }

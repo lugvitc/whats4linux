@@ -216,7 +216,8 @@ type callCtl struct {
 
 	ringStop     func() // stops the ringtone (nil: silent)
 	ringID       string // the call the ringtone is for
-	ringKind     soundKind
+	ringSound    soundKind
+	ringPath     string
 	ringCap      func() // cancels the ring safety cap
 	ringOver     string // the call whose ring hit callRingMax
 	hold         func() // cancels the ended hold
@@ -357,18 +358,19 @@ func (ctl *callCtl) render() {
 // updateRing starts or stops the ringtone for the current call, or the tone for
 // one that waits beside it.
 func (ctl *callCtl) updateRing() {
-	c, kind := ctl.call, soundRing
+	c := ctl.call
+	kind, path := selectedSound(ctl.h.Prefs(), soundRing)
 	if s, ok := callSecond(c); ok && !callRinging(c) {
-		c, kind = s, soundWaiting
+		c, kind, path = s, soundWaiting, ""
 	}
 	want := !ctl.down && callShouldRing(c, ctl.h.Prefs()) && ctl.ringOver != c.ID && !ctl.quiet(c.ID)
-	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID || ctl.ringKind != kind) {
+	if ctl.ringStop != nil && (!want || ctl.ringID != c.ID || ctl.ringSound != kind || ctl.ringPath != path) {
 		ctl.stopRing()
 	}
 	if want && ctl.ringStop == nil {
 		id := c.ID
-		ctl.ringID, ctl.ringKind = id, kind
-		ctl.ringStop = callRingLoop(ctl.h, kind)
+		ctl.ringID, ctl.ringSound, ctl.ringPath = id, kind, path
+		ctl.ringStop = callRingLoop(ctl.h, kind, path)
 		ctl.ringCap = callAfter(callRingMax, func() {
 			ctl.ringCap = nil
 			ctl.ringOver = id
@@ -392,7 +394,7 @@ func (ctl *callCtl) stopRing() {
 		ctl.ringStop()
 		ctl.ringStop = nil
 	}
-	ctl.ringID = ""
+	ctl.ringID, ctl.ringSound, ctl.ringPath = "", soundRing, ""
 }
 
 // reconsider re-checks the ring and the notification (preferences or

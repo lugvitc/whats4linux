@@ -122,3 +122,41 @@ func TestQuoteSelection(t *testing.T) {
 		t.Fatalf("whole-message selection: %q", got)
 	}
 }
+
+func TestQuoteSelectionSynthesizedGroupMention(t *testing.T) {
+	const group = "123@g.us"
+	m := model.Message{Kind: model.KindText, Text: "hi @123@g.us now"}
+	names := func(jid string) (string, bool) {
+		if jid == group {
+			return "Group", true
+		}
+		return "", false
+	}
+
+	shown, _ := RichTextWithNames(m.Text, nil, names)
+	if shown != "hi @Group now" {
+		t.Fatalf("resolved shown %q", shown)
+	}
+	if got := QuoteSelection(m, shown, 0, len("hi @Group"), names); got != "hi @123@g.us" {
+		t.Fatalf("resolved excerpt %q", got)
+	}
+	if got := QuoteSelection(m, shown, len("hi "), len("hi @Group"), names); got != "@123@g.us" {
+		t.Fatalf("resolved selection %q", got)
+	}
+	if got := QuoteSelection(m, shown, len("hi @G"), len("hi @Gro"), names); got != "@123@g.us" {
+		t.Fatalf("resolved partial selection %q", got)
+	}
+
+	for _, fallback := range []NameFunc{nil, func(string) (string, bool) { return "", false }} {
+		raw, _ := RichTextWithNames(m.Text, nil, fallback)
+		if raw != "hi @123 now" {
+			t.Fatalf("fallback shown %q", raw)
+		}
+		if got := QuoteSelection(m, raw, len("hi "), len("hi @123"), fallback); got != "@123@g.us" {
+			t.Fatalf("fallback selection %q", got)
+		}
+		if strings.Contains(QuoteSelection(m, raw, len("hi "), len("hi @123"), fallback), " now") {
+			t.Fatal("selection leaked surrounding text")
+		}
+	}
+}

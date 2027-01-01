@@ -30,7 +30,18 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       variant: ${{ steps.version.outputs.variant }}
+      signed: ${{ steps.key.outputs.signed }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: See whether the app expects signed releases
+        id: key
+        run: |
+          set -euo pipefail
+          signed=false
+          if grep -qv -e '^#' -e '^[[:space:]]*$' internal/updater/release.pub; then signed=true; fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
       - name: Validate release version
         id: version
         env:
@@ -39,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TAG" == nightly ]]; then
-            version=$(date -u +%Y.%m.%d)
+            version="$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER"
             variant=nightly
           elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
             version=${TAG#v}
@@ -88,6 +99,8 @@ jobs:
           windows=Whats4Linux-Windows-x64.zip
           installer=Whats4Linux-Setup-x64.exe
           test "$(od -An -tx1 -j8 -N3 "$linux" | tr -d ' ')" = 414902
+          grep -aFxq "Filename: $linux" "$linux.zsync"
+          grep -aFxq "Length: $(stat -c %s "$linux")" "$linux.zsync"
           test "$(dpkg-deb --field "$debian" Architecture)" = amd64
           test "$(od -An -tx1 -N4 "$fedora" | tr -d ' ')" = edabeedb
           tar --zstd -tf "$arch" > arch-files
@@ -98,7 +111,7 @@ jobs:
           unzip -Z1 "$windows" | grep -Fx 'bin/Whats4Linux.exe'
           # NSIS installers are PE files ("MZ" magic) and must not be empty.
           test "$(head -c 2 "$installer")" = MZ
-          files=("$linux" "$debian" "$fedora" "$arch" "$windows" "$installer")
+          files=("$linux" "$linux.zsync" "$debian" "$fedora" "$arch" "$windows" "$installer")
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             srpm=Whats4Linux-Fedora.src.rpm
             test "$(od -An -tx1 -N4 "$srpm" | tr -d ' ')" = edabeedb
@@ -113,9 +126,44 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  publish:
+  # Once internal/updater/release.pub has a key, the app refuses releases
+  # without this signature. Only this job can read the private key: the
+  # environment "release" is limited to master (scripts/update-signing-key.sh).
+  sign:
     needs: [prepare, verify]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: SHA256SUMS
+          path: dist
+          skip-decompress: true
+      - name: Sign the checksums
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          channel=stable
+          if [[ "$TAG" == nightly ]]; then channel=nightly; fi
+          scripts/sign-checksums.sh internal/updater/release.pub "$channel" "$VERSION" dist/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/SHA256SUMS.sig
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, verify, sign]
+    if: >-
+      !cancelled() && !inputs.dry_run && needs.verify.result == 'success' &&
+      (needs.sign.result == 'success' || needs.prepare.outputs.signed == 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,6 +177,7 @@ jobs:
         working-directory: dist
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -136,6 +185,7 @@ jobs:
           sha256sum --check SHA256SUMS
           mapfile -t files < <(cut -d " " -f3- SHA256SUMS)
           files+=(SHA256SUMS)
+          if [[ -f SHA256SUMS.sig ]]; then files+=(SHA256SUMS.sig); fi
           platforms='Available for Linux and Windows. **macOS is coming soon.**'
           if [[ "$TAG" != nightly ]]; then
             flags=()
@@ -147,10 +197,13 @@ jobs:
 
           notes=$(printf '%s\n\nAutomated nightly build of %s. See the README for installation instructions.' "$platforms" "$GITHUB_SHA")
           if gh release view nightly --json assets --jq '.assets[].name' > old-assets; then
+            # The app offers no release without a version: none while the
+            # files are being replaced.
+            gh release edit nightly --title "Nightly Build"
             gh release upload nightly --clobber "${files[@]}"
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
               -f sha="$GITHUB_SHA" -F force=true --silent
-            gh release edit nightly --prerelease --title "Nightly Build" --notes "$notes"
+            gh release edit nightly --prerelease --title "Nightly Build $VERSION" --notes "$notes"
             # Retire old downloads only after the new packages are live.
             for old in Whats4Linux-macOS-arm64.zip whats4linux-darwin.zip whats4linux-windows.exe; do
               if grep -Fxq "$old" old-assets; then
@@ -159,14 +212,14 @@ jobs:
             done
           else
             gh release create nightly --target "$GITHUB_SHA" --prerelease \
-              --title "Nightly Build" --notes "$notes" "${files[@]}"
+              --title "Nightly Build $VERSION" --notes "$notes" "${files[@]}"
           fi
 
   copr:
     name: Request Fedora COPR build
     needs: [prepare, verify, publish]
     if: >-
-      github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
+      !cancelled() && github.repository == 'lugvitc/whats4linux' && !inputs.dry_run &&
       needs.publish.result == 'success' && needs.verify.outputs.srpm_sha256 != ''
     runs-on: ubuntu-latest
     permissions: {}

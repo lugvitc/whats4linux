@@ -75,7 +75,7 @@ func (s *groupAboutSection) Refresh() {
 // and entities (invalid UTF-8 replaced), styled like a bubble's text.
 func (s *groupAboutSection) setTopic(topic string) {
 	text, ents := textfmt.Parse(topic, nil)
-	text, s.spans = view.RichText(text, ents)
+	text, s.spans = view.RichTextWithNames(text, ents, nil)
 	// Enter and the Menu key open its links from the focused label.
 	s.topicSel.keyboardLinks(len(uniqueLinks(s.spans)) > 0)
 	if key := strings.Join(uniqueLinks(s.spans), "\x00"); key != s.menuLinks {

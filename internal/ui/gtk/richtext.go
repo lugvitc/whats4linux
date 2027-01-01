@@ -98,7 +98,11 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: link})
 			add(attrUnderline)
 		} else if sp.Mention != "" {
-			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: mention})
+			color := mention
+			if view.MentionGroup(sp.Mention) {
+				color = link // group mentions use the link green
+			}
+			out = append(out, attrSpec{kind: attrForeground, start: sp.Start, end: sp.End, color: color})
 		}
 		if sp.Quote {
 			out = append(out, attrSpec{kind: attrAlpha, start: sp.Start, end: sp.End, alpha: quoteAlpha})

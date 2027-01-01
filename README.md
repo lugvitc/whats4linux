@@ -38,6 +38,11 @@ not there yet. For the newest changes, take a [nightly build](https://github.com
 | Windows · x64 | [**Windows installer**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Setup-x64.exe) or [**Windows ZIP**](https://github.com/lugvitc/whats4linux/releases/latest/download/Whats4Linux-Windows-x64.zip) | Run the installer for a per-user install, or extract the whole ZIP and run `bin/Whats4Linux.exe`. The executables are unsigned. |
 | macOS · Apple Silicon | **Coming soon** | — |
 
+The AppImage and the Windows installer can update themselves: open **Settings → Help and feedback**.
+The app asks GitHub once a day whether there is a new version; you can switch that off there. An
+AppImage update downloads only the parts that changed. The other packages are updated by your
+package manager. In v0.1.0 this is not there yet, so update from it by hand once.
+
 **Upgrading from the old Linux client?** Back up your data first. The first launch
 [removes legacy databases and caches](GUIDE.md#first-launch-and-data-migration).
 

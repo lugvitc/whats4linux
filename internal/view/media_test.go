@@ -167,3 +167,36 @@ func TestFitInto(t *testing.T) {
 		}
 	}
 }
+
+// TestMediaBoxIn: pictures of an announcement fill its bubble in their own
+// shape, a tall one only up to the shape it may have elsewhere.
+func TestMediaBoxIn(t *testing.T) {
+	for _, c := range []struct {
+		what         string
+		width        int
+		kind         model.MessageKind
+		gif          bool
+		w, h         int
+		wantW, wantH int
+	}{
+		{"ordinary bubble", 0, model.KindImage, false, 1600, 1200, 330, 248},
+		{"ordinary portrait", 0, model.KindImage, false, 1200, 1600, 240, 320},
+		{"landscape", 474, model.KindImage, false, 1600, 1200, 474, 356},
+		{"portrait", 474, model.KindImage, false, 1000, 1100, 474, 521},
+		{"very tall", 474, model.KindImage, false, 100, 9000, 474, 574},
+		{"very wide", 474, model.KindImage, false, 9000, 10, 474, PhotoMinH},
+		{"tiny", 474, model.KindImage, false, 10, 10, 474, 474},
+		{"photo of unknown size", 474, model.KindImage, false, 0, 0, 474, 368},
+		{"video", 474, model.KindVideo, false, 1920, 1080, 474, 267},
+		{"video of unknown size", 474, model.KindVideo, false, 0, -1, 474, 474},
+		{"GIF", 474, model.KindVideo, true, 200, 100, 474, 237},
+		{"at 200%", 948, model.KindImage, false, 1600, 1200, 948, 711},
+		{"sticker", 474, model.KindSticker, false, 512, 512, StickerSize, StickerSize},
+		{"audio", 474, model.KindAudio, false, 0, 0, AudioW, AudioH},
+		{"text", 474, model.KindText, false, 10, 10, 0, 0},
+	} {
+		if w, h := MediaBoxIn(c.width, c.kind, c.gif, c.w, c.h); w != c.wantW || h != c.wantH {
+			t.Errorf("%s: %dx%d, want %dx%d", c.what, w, h, c.wantW, c.wantH)
+		}
+	}
+}

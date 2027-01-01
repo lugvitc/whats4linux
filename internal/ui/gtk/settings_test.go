@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -518,24 +517,23 @@ func TestSettingsShortcutList(t *testing.T) {
 }
 
 func TestSettingsVersion(t *testing.T) {
-	prev := settingsBuildInfo
-	t.Cleanup(func() { settingsBuildInfo = prev })
 	cases := []struct {
-		info *debug.BuildInfo
-		ok   bool
-		want string
+		version string
+		want    string
 	}{
-		{nil, false, "development build"},
-		{nil, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: ""}}, true, "development build"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "v1.2.3"}}, true, "v1.2.3"},
+		{"", "development build"},
+		{"0.0.0", "development build"},
+		{"1.2.3", "1.2.3"},
+		{"2026.12.25.42", "2026.12.25.42"},
 	}
 	for _, c := range cases {
-		settingsBuildInfo = func() (*debug.BuildInfo, bool) { return c.info, c.ok }
-		if got := settingsVersion(); got != c.want {
-			t.Errorf("%+v: %q", c.info, got)
+		h := &Host{u: &ui{opts: Options{Version: c.version}}}
+		if got := settingsVersion(h); got != c.want {
+			t.Errorf("%q: %q", c.version, got)
 		}
+	}
+	if got := settingsVersion(nil); got != "development build" {
+		t.Errorf("no host: %q", got)
 	}
 }
 

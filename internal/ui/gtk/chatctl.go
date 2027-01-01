@@ -738,15 +738,28 @@ func isRealName(name string) bool {
 	return strings.Trim(name, "+0123456789 -()") != ""
 }
 
-// nameOf resolves jid for mentions and the typing line: our profile, a contact name, a
-// sender name seen in messages, or the direct chat's name. Unknown JIDs are
-// looked up once in the background; namesChanged follows a hit.
+// lookedUpName is a looked-up name fit to show for jid, or "". Only a group
+// may be called "2024"; for a person that is just the number again.
+func lookedUpName(jid, name string) string {
+	if !isRealName(name) && !view.MentionGroup(jid) {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
+// nameOf resolves jid for mentions and the typing line: our profile, a group
+// in the chat list, a contact name, a sender name seen in messages, or the
+// direct chat's name. Unknown JIDs are looked up once in the background, in
+// local data only; namesChanged follows a hit.
 func (k *chatController) nameOf(jid string) (string, bool) {
 	if jid == "" {
 		return "", false
 	}
 	if h := k.c.host(); h != nil {
 		if name := h.sidebar.ownMentionName(jid); name != "" {
+			return name, true
+		}
+		if name := h.sidebar.groupName(jid); name != "" {
 			return name, true
 		}
 	}
@@ -804,12 +817,12 @@ func (k *chatController) lookup(jid string) {
 	c, sess := k.c, k.session.Load()
 	go func() {
 		name, err := cn.ContactName(c.Ctx, jid)
-		if err != nil || !isRealName(name) {
+		if name = lookedUpName(jid, name); err != nil || name == "" {
 			return
 		}
 		c.Post(func() {
 			if sess == k.session.Load() { // else the account changed
-				k.gotName(jid, strings.TrimSpace(name))
+				k.gotName(jid, name)
 			}
 		})
 	}()

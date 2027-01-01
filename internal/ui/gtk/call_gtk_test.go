@@ -258,18 +258,20 @@ func (s *callTestSeams) every(d time.Duration) int {
 
 // callTestSeams replaces the clock, ringtone and notification seams.
 type callTestSeams struct {
-	now       time.Time
-	timers    []*callTestTimer
-	tickers   int // running callEvery timers
-	tickFns   []func()
-	everies   []*callTestEvery
-	rings     int
-	stops     int
-	ringing   bool
-	kind      soundKind // of the last ring
-	notes     []callNotice
-	withdrawn []string
-	active    bool // the window counts as focused
+	now        time.Time
+	timers     []*callTestTimer
+	tickers    int // running callEvery timers
+	tickFns    []func()
+	everies    []*callTestEvery
+	rings      int
+	stops      int
+	ringing    bool
+	kind       soundKind // of the last ring
+	ringSounds []soundKind
+	path       string // of the last ring, when it is a file of the user's
+	notes      []callNotice
+	withdrawn  []string
+	active     bool // the window counts as focused
 }
 
 func callTestInstall(t *testing.T) *callTestSeams {
@@ -286,12 +288,15 @@ func callTestInstall(t *testing.T) *callTestSeams {
 		callSendNotification, callWithdraw, callWindowActive = pSend, pWithdraw, pActive
 	})
 	callNow = func() time.Time { return s.now }
-	callRingLoop = func(_ *Host, k soundKind) func() {
-		if k != soundRing && k != soundWaiting {
+	callRingLoop = func(_ *Host, k soundKind, path string) func() {
+		switch k {
+		case soundRing, soundRingPhone, soundRingCustom, soundWaiting:
+		default:
 			failf("ring kind %d", k)
 		}
-		s.kind = k
+		s.kind, s.path = k, path
 		s.rings++
+		s.ringSounds = append(s.ringSounds, k)
 		s.ringing = true
 		return func() { s.stops++; s.ringing = false }
 	}
@@ -548,6 +553,21 @@ func TestRingStopsOnStateChange(t *testing.T) {
 			u.c.host().ApplyPrefs(p)
 			if !s.ringing || s.rings != 3 {
 				failf("not ringing again: %d", s.rings)
+			}
+			p.IncomingCallRingtone = model.SoundPresetPhone
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 4 || s.stops != 3 || s.ringSounds[3] != soundRingPhone {
+				failf("ringtone change: rings %d stops %d sounds %v", s.rings, s.stops, s.ringSounds)
+			}
+			p.IncomingCallRingtone, p.IncomingCallSoundFile = model.SoundPresetCustom, "mine/a.ogg"
+			u.c.host().ApplyPrefs(p)
+			if !s.ringing || s.rings != 5 || s.stops != 4 || s.kind != soundRingCustom || s.path != customSoundPath("mine/a.ogg") {
+				failf("own ringtone: rings %d stops %d sound %d %q", s.rings, s.stops, s.kind, s.path)
+			}
+			p.IncomingCallSoundFile = "mine/b.ogg"
+			u.c.host().ApplyPrefs(p)
+			if s.rings != 6 || s.stops != 5 || s.path != customSoundPath("mine/b.ogg") {
+				failf("another file: rings %d stops %d %q", s.rings, s.stops, s.path)
 			}
 			// Answering silences at once; the answer fails: ringing resumes.
 			b.setErr("answer", errors.New("boom"))
@@ -1367,14 +1387,14 @@ func TestSoundPlayer(t *testing.T) {
 	seams := callTestInstall(t) // callAfter: the test ends the rests
 
 	// First use: one preparation for two plays, then one stream.
-	playSound(h, soundIncoming)
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
 	if prepares.Load() != 1 || len(created) != 1 || sounds.streams[soundIncoming] == nil {
 		t.Fatalf("prepares %d streams %d", prepares.Load(), len(created))
 	}
 	// The file is known now: the stream is restarted, not recreated.
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if prepares.Load() != 1 || len(created) != 1 {
 		t.Fatalf("replay prepared %d / created %d", prepares.Load(), len(created))
 	}
@@ -1396,7 +1416,7 @@ func TestSoundPlayer(t *testing.T) {
 	if !created[0].live() || sounds.streams[soundIncoming] != created[0] {
 		t.Fatal("played-out notification stream was released at once")
 	}
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if len(created) != 1 {
 		t.Fatalf("replay created %d streams, want reuse", len(created))
 	}
@@ -1410,7 +1430,7 @@ func TestSoundPlayer(t *testing.T) {
 	if seams.fire(soundRest) != 1 || created[0].live() || sounds.streams[soundIncoming] != nil {
 		t.Fatal("stream kept after its rest")
 	}
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	if len(created) != 2 || !created[1].live() {
 		t.Fatalf("%d streams after the release", len(created))
 	}
@@ -1423,7 +1443,7 @@ func TestSoundPlayer(t *testing.T) {
 	}
 
 	// A loop stopped before its file exists never starts.
-	stop := loopSound(h, soundRing)
+	stop := loopSound(h, soundRing, "")
 	stop()
 	stop()
 	q.runOne(t)
@@ -1431,9 +1451,9 @@ func TestSoundPlayer(t *testing.T) {
 		t.Fatal("stopped loop started")
 	}
 	// A loop with its file ready starts at once and stop releases it.
-	stop = loopSound(h, soundRing)
+	stop = loopSound(h, soundRing, "")
 	ring := sounds.streams[soundRing]
-	if ring == nil || !ring.live() || !ring.mf.Loop() {
+	if ring == nil || !ring.live() || !ring.loop {
 		t.Fatal("loop not started")
 	}
 	stop()
@@ -1443,8 +1463,9 @@ func TestSoundPlayer(t *testing.T) {
 
 	// No media backend: one beep, nothing kept.
 	forced = errors.New("no media backend")
-	playSound(h, soundOutgoing)
+	playSound(h, soundOutgoing, "")
 	q.runOne(t)
+	q.runOne(t) // tried once more: the cache may have been emptied
 	if beeps != 1 || sounds.streams[soundOutgoing] != nil {
 		t.Fatalf("beeps %d stream %v", beeps, sounds.streams[soundOutgoing])
 	}
@@ -1453,9 +1474,9 @@ func TestSoundPlayer(t *testing.T) {
 	// The file cannot be written: a beep, the failure logged once.
 	sounds.files = map[soundKind]string{}
 	prepErr.Store(errors.New("read-only cache"))
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
-	playSound(h, soundIncoming)
+	playSound(h, soundIncoming, "")
 	q.runOne(t)
 	if beeps != 3 || !sounds.failedLog {
 		t.Fatalf("beeps %d logged %v", beeps, sounds.failedLog)
@@ -1464,8 +1485,8 @@ func TestSoundPlayer(t *testing.T) {
 	// Screenshot runs stay silent.
 	muted := &Host{c: h.c, u: &ui{opts: Options{Screenshot: "x.png"}}}
 	before := prepares.Load()
-	playSound(muted, soundIncoming)
-	loopSound(muted, soundRing)()
+	playSound(muted, soundIncoming, "")
+	loopSound(muted, soundRing, "")()
 	if prepares.Load() != before || beeps != 3 {
 		t.Fatal("muted host made sound")
 	}

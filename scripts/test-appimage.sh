@@ -9,12 +9,16 @@ export HOME="$work/home" XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/confi
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME/kiconcache"
 touch "$XDG_CACHE_HOME/icon-cache.kcache" "$XDG_CACHE_HOME/kiconcache/icon" "$XDG_CACHE_HOME/ksycoca6_test"
 cd "$work"
+update=$("$image" --appimage-updateinformation)
+[[ "$update" == *"/${image##*/}.zsync" || "$update" == *"|${image##*/}.zsync" ]]
 "$image" --appimage-extract >/dev/null
 export APPDIR="$work/squashfs-root"
 export FONTCONFIG_FILE="$APPDIR/usr/share/fonts.conf"
 cd "$APPDIR"
 appid=net.lugvitc.whats4linux
 test -s .DirIcon
+grep -Fxq "X-AppImage-Version=${BUILD_VERSION:-0.0.0}" "$appid.desktop"
+grep -Fxq 'X-AppImage-Arch=x86_64' "$appid.desktop"
 grep -Fxq "Icon=$appid" "$appid.desktop"
 grep -Fxq 'StartupWMClass=whats4linux' "$appid.desktop"
 test -s usr/share/icons/hicolor/index.theme

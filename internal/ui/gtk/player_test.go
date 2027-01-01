@@ -398,7 +398,7 @@ func TestSingleMediaFileCreationSite(t *testing.T) {
 		for i, line := range strings.Split(string(data), "\n") {
 			if create.MatchString(line) {
 				sites++
-				if f != "player.go" || !strings.Contains(line, "gtk.NewMediaFileForFilename(path)") {
+				if f != "player.go" || !strings.Contains(line, "mf = gtk.NewMediaFileFor") {
 					t.Errorf("%s:%d creates a GtkMediaFile outside newMediaStream: %s", f, i+1, strings.TrimSpace(line))
 				}
 			}
@@ -407,8 +407,8 @@ func TestSingleMediaFileCreationSite(t *testing.T) {
 			}
 		}
 	}
-	if sites != 1 {
-		t.Fatalf("%d GtkMediaFile creation sites, want 1 (newMediaStream)", sites)
+	if sites != 2 {
+		t.Fatalf("%d GtkMediaFile creation sites, want 2 (newMediaStream: with and without tags)", sites)
 	}
 	if !video.MatchString("gtk.NewVideoForFilename(p)") || !video.MatchString("p.video.SetFile(f)") || video.MatchString("p.video.SetMediaStream(ms)") {
 		t.Fatal("video pattern wrong")

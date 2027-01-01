@@ -28,6 +28,7 @@ const (
 	NumberedItem
 	URL
 	Mention
+	GroupName // over the Mention of a group: the name its sender gave it
 )
 
 // Entity is a formatted range of the plain text.
@@ -35,7 +36,7 @@ type Entity struct {
 	Type   EntityType
 	Offset int    // UTF-8 byte offset into the text
 	Length int    // UTF-8 byte length
-	Data   string // URL: normalized URL; Mention: full JID (empty for @all); otherwise empty
+	Data   string // URL: normalized URL; Mention: full JID (empty for @all); GroupName: the name; otherwise empty
 }
 
 const preFence = "```"
@@ -74,7 +75,9 @@ func markerOf(t EntityType) string {
 // Parse turns WhatsApp markup into plain text + entities. mentions are the
 // message's ContextInfo.MentionedJID strings; "@<user>" tokens whose digits
 // equal a mentioned JID's user part become Mention entities (Data = full JID);
-// the "@<user>" text is kept as-is.
+// the "@<user>" text is kept as-is. "@<group ID>@g.us" is a mention of that
+// group (Data = the group JID) whether or not mentions lists it; see
+// MentionToken.
 //
 // Invalid UTF-8 is replaced with U+FFFD first, so the returned text is always
 // valid (Pango requires it). Entities are sorted by Offset, outer before inner.
@@ -90,7 +93,7 @@ func HasMentionAll(markup string) bool {
 	}
 	_, entities := ParseWithAll(markup, nil, true)
 	for _, e := range entities {
-		if e.Type == Mention {
+		if e.Type == Mention && e.Data == "" {
 			return true
 		}
 	}
@@ -153,12 +156,13 @@ func newParser(src string, mentions []string) *parser {
 
 // mentionIndex maps the user part of each JID ("1234" for "1234@lid",
 // "1234:5@s.whatsapp.net" or "1234.0:5@s.whatsapp.net") to the JID. Non-numeric
-// users are ignored; the first JID for a user wins.
+// users and groups (whose token holds the whole JID) are ignored; the first
+// JID for a user wins.
 func mentionIndex(jids []string) map[string]string {
 	m := map[string]string{}
 	for _, jid := range jids {
 		at := strings.IndexByte(jid, '@')
-		if at <= 0 {
+		if at <= 0 || jid[at:] == groupServer {
 			continue
 		}
 		user := jid[:at]
@@ -417,39 +421,22 @@ func (p *parser) inline(lo, hi int, active uint8) {
 }
 
 // mention returns the end of a standalone mention and its JID (empty
-// for @all), or zero when no token matches the message's metadata.
+// for @all), or zero when no token matches the message's metadata. A group
+// needs none: its token holds the whole JID.
 func (p *parser) mention(i, hi int) (int, string) {
-	if !p.all && len(p.mentions) == 0 {
+	if end, group := MentionToken(p.src, i); group {
+		return end, p.src[i+1 : end]
+	} else if end > 0 {
+		if jid, ok := p.mentions[p.src[i+1:end]]; ok {
+			return end, jid
+		}
 		return 0, ""
 	}
-	if i > 0 {
-		if prev, _ := utf8.DecodeLastRuneInString(p.src[:i]); unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-			return 0, ""
-		}
-	}
-	j := i + 1
-	if p.all && strings.HasPrefix(p.src[i:hi], "@all") {
+	if p.all && strings.HasPrefix(p.src[i:hi], "@all") && !afterWord(p.src, i) {
 		end := i + len("@all")
-		next, _ := utf8.DecodeRuneInString(p.src[end:])
-		if !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '@' {
+		if next, _ := utf8.DecodeRuneInString(p.src[end:]); !wordRune(next) && next != '_' && next != '@' {
 			return end, ""
 		}
-		return 0, ""
 	}
-	for j < hi && isDigit(p.src[j]) {
-		j++
-	}
-	if j == i+1 {
-		return 0, ""
-	}
-	if j < len(p.src) {
-		if next, _ := utf8.DecodeRuneInString(p.src[j:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-			return 0, ""
-		}
-	}
-	jid, ok := p.mentions[p.src[i+1:j]]
-	if !ok {
-		return 0, ""
-	}
-	return j, jid
+	return 0, ""
 }

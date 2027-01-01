@@ -125,6 +125,9 @@ func (b *Backend) onGroupInfo(s *session, v *events.GroupInfo) {
 		cache.invalidate(id)
 	}
 	b.publish(ev)
+	if len(v.Leave) > 0 {
+		b.onMembersLeft(s, id, v.Leave)
+	}
 }
 
 // hasSelf reports whether js contains one of our own JIDs.

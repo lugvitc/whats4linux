@@ -18,8 +18,10 @@ const (
 	bubbleMargin       = 20
 	senderAvatarSize   = 28
 	senderAvatarMargin = bubbleMargin
-	senderAvatarIcon   = 20 // [&_svg]:w-5
 	senderBubbleGap    = 12
+	announcementWidth  = 480 // every bubble of an announcement group, as on WhatsApp Web
+	photoRim           = 3   // media.css .bubble.photo
+	bubblePadX         = 9   // chat.css .bubble
 )
 
 // timelineRow renders one timeline row: a date separator or a message bubble.
@@ -76,10 +78,13 @@ type timelineRow struct {
 	first       bool                  // bound message starts a sender run
 
 	// Announcement header (community announcement group): avatar + sender
-	// name atop every received bubble; built on first need.
+	// name, phone number and role atop every received bubble; built on
+	// first need (announcement_meta.go).
 	annHeader *gtk.Box
 	annAvatar *senderAvatar
 	annName   *gtk.Label
+	annPhone  *gtk.Label
+	annRole   *gtk.Label
 	annShown  string // "name\x00id" the header shows
 	annDark   bool
 }
@@ -331,10 +336,14 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	setClass(&w.bubble.Widget, "first", r.FirstInGroup)
 	setClass(&w.bubble.Widget, "last", r.LastInGroup)
 
-	// A community's announcement group: bubbles centred, every received
-	// one headed by its sender (no avatar column).
+	// A community's announcement group: bubbles of one width, centred,
+	// every received one headed by its sender (no avatar column).
 	announcement := isGroup && w.boundChat().IsDefaultSub
 	setClass(&w.row.Widget, "announcement", announcement)
+	mediaW := 0
+	if announcement {
+		mediaW = scaleSize(announcementWidth-2*photoRim, uiScalePercent)
+	}
 	switch {
 	case announcement:
 		w.content.SetHAlign(gtk.AlignCenter)
@@ -381,7 +390,7 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 		w.fwdLabel.SetText(fwd)
 	}
 
-	content := w.parts.bind(w.bubble, BubbleBinding{Album: r.Album, Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), Names: w.c.host().namesGen()})
+	content := w.parts.bind(w.bubble, BubbleBinding{Album: r.Album, Host: w.c.host(), Chat: w.boundChat(), Msg: *m, First: r.FirstInGroup, Dark: w.dark(), mediaW: mediaW, Names: w.c.host().namesGen()})
 	var text string
 	var spans []view.AttrSpan
 	var phLen int
@@ -416,6 +425,15 @@ func (w *timelineRow) bind(r view.Row, isGroup bool) {
 	isPoll := content != nil && content.BubbleClass == "poll"
 	bareSticker := w.bubble.HasCSSClass("sticker") && !w.bubble.HasCSSClass("quoted")
 	w.showTail(r.FirstInGroup && !announcement && !bareSticker, m.FromMe)
+	rowW := 0
+	switch {
+	case announcement && bareSticker:
+		// No bubble to see: sender, sticker and time stay together.
+		rowW = view.StickerSize + scaleSize(2*bubblePadX, uiScalePercent) + 2*bubbleMargin
+	case announcement:
+		rowW = scaleSize(announcementWidth, uiScalePercent) + 2*bubbleMargin
+	}
+	setRowDesignWidth(w.row, w.bubbleSide, rowW)
 	extra += w.layoutPoll(isPoll || content != nil && content.BubbleClass == "event", m.FromMe)
 	setRowExtra(w.row, extra)
 	voice := w.placeFooter(content, showText)
@@ -647,12 +665,22 @@ func (w *timelineRow) showSenderAvatar(first bool, id string) {
 		w.avatarSlot.Append(w.avatar.root)
 		w.senderProfile(w.avatar.root)
 	}
-	w.avatar.set(id)
+	w.avatar.set(id, w.profileName(id))
 	w.avatar.root.SetVisible(true)
 }
 
+// pictureChanged loads jid's picture again in every sender avatar of the row,
+// hidden ones too: they keep their picture for the next message.
+func (w *timelineRow) pictureChanged(jid string) {
+	w.avatar.pictureChanged(jid)
+	w.annAvatar.pictureChanged(jid)
+	w.parts.pictureChanged(jid)
+}
+
 // showAnnouncementHeader shows (on) or hides the announcement header with
-// m's sender: avatar and name (plain text, the sender's color).
+// m's sender: avatar, name (plain text, the sender's color) and phone
+// number, and under them the role. Name and number are labels of their own:
+// in one text a name written from right to left would turn the number round.
 func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 	if !on {
 		if w.annHeader != nil {
@@ -666,23 +694,42 @@ func (w *timelineRow) showAnnouncementHeader(on bool, m *model.Message) {
 		w.annName = gtk.NewLabel("")
 		w.annName.AddCSSClass("announcement-sender")
 		w.annName.SetXAlign(0)
-		w.annName.SetHExpand(true)
 		w.annName.SetEllipsize(pango.EllipsizeEnd)
+		w.annPhone = gtk.NewLabel("")
+		w.annPhone.AddCSSClass("announcement-phone")
+		w.annPhone.SetVAlign(gtk.AlignBaseline)
+		w.annRole = gtk.NewLabel(i18n.T("Community admin"))
+		w.annRole.AddCSSClass("announcement-role")
+		w.annRole.SetXAlign(0)
+		w.annRole.SetEllipsize(pango.EllipsizeEnd)
+		who := gtk.NewBox(gtk.OrientationHorizontal, 6)
+		who.Append(w.annName)
+		who.Append(w.annPhone)
+		text := gtk.NewBox(gtk.OrientationVertical, 0)
+		text.SetHExpand(true)
+		text.SetVAlign(gtk.AlignCenter)
+		text.Append(who)
+		text.Append(w.annRole)
 		w.annHeader = gtk.NewBox(gtk.OrientationHorizontal, 8)
 		w.annHeader.AddCSSClass("announcement-header")
 		w.annHeader.Append(w.annAvatar.root)
-		w.annHeader.Append(w.annName)
+		w.annHeader.Append(text)
 		w.senderProfile(w.annHeader)
 		w.bubble.Prepend(w.annHeader)
 	}
 	w.annHeader.SetVisible(true)
-	w.annAvatar.set(m.SenderID)
-	name := senderName(w.profileName(m.SenderID))
+	shown := w.profileName(m.SenderID)
+	w.annAvatar.set(m.SenderID, shown)
+	meta := announcementMetaOf(w.c.host())
+	name, phone := announcementSender(meta.person(m.SenderID), shown)
 	if key := name + "\x00" + m.SenderID; key != w.annShown || w.annDark != w.dark() {
 		w.annShown, w.annDark = key, w.dark()
 		w.annName.SetText(name)
 		w.annName.SetAttributes(senderAttrs(m.SenderID, w.annDark))
 	}
+	w.annPhone.SetText(phone)
+	w.annPhone.SetVisible(phone != "")
+	w.annRole.SetVisible(meta.isAdmin(w.boundChat(), m.SenderID))
 }
 
 // senderName is the group sender line text.

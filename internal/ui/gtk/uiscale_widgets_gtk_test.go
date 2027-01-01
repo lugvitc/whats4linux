@@ -323,7 +323,7 @@ func TestAvatarsFollowUIScale(t *testing.T) {
 	c := mediaContext(&stubBackend{})
 	c.Ctx = context.Background()
 	a := NewAvatar(c, "", "Aarav Mehta", 40)
-	s := newSizedSenderAvatar(c, 28, 14)
+	s := newSizedSenderAvatar(c, 28)
 	q := newShapedAvatar(c.host(), "", "Group", 48, 12, iconPin, 24)
 	box := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	box.Append(a.Root)
@@ -339,14 +339,14 @@ func TestAvatarsFollowUIScale(t *testing.T) {
 		}
 		return width
 	}
-	check := func(percent, avatar, sender, senderIcon, square int, radius, glyph float64) {
+	check := func(percent, avatar, sender, square int, radius, glyph float64) {
 		t.Helper()
 		setTestUIScale(percent)
 		if got := request(a.box); got != avatar || a.initials.ContentWidth() != avatar || a.initials.ContentHeight() != avatar || a.size != avatar {
 			t.Errorf("%d%%: avatar request %d, initials %dx%d, size %d; want %d", percent, got, a.initials.ContentWidth(), a.initials.ContentHeight(), a.size, avatar)
 		}
-		if got := request(s.root); got != sender || s.size != sender || s.icon.ContentWidth() != senderIcon {
-			t.Errorf("%d%%: sender avatar request %d, size %d, icon %d; want %d and %d", percent, got, s.size, s.icon.ContentWidth(), sender, senderIcon)
+		if got := request(s.root); got != sender || s.size != sender || s.initials.ContentWidth() != sender || s.initials.ContentHeight() != sender {
+			t.Errorf("%d%%: sender avatar request %d, size %d, initials %dx%d; want %d", percent, got, s.size, s.initials.ContentWidth(), s.initials.ContentHeight(), sender)
 		}
 		if got := request(q.root); got != square || q.bg.ContentWidth() != square || q.bg.ContentHeight() != square || q.size != square {
 			t.Errorf("%d%%: square avatar request %d, background %dx%d, size %d; want %d", percent, got, q.bg.ContentWidth(), q.bg.ContentHeight(), q.size, square)
@@ -355,10 +355,11 @@ func TestAvatarsFollowUIScale(t *testing.T) {
 			t.Errorf("%d%%: square avatar radius %v, glyph %v; want %v and %v", percent, q.radius, q.glyphSize, radius, glyph)
 		}
 	}
-	check(100, 40, 28, 14, 48, 12, 24)
-	check(150, 60, 42, 21, 72, 18, 36)
-	check(80, 32, 22, 11, 38, 12*38.0/48, 24*38.0/48)
-	check(100, 40, 28, 14, 48, 12, 24)
+	check(100, 40, 28, 48, 12, 24)
+	check(150, 60, 42, 72, 18, 36)
+	check(200, 80, 56, 96, 24, 48)
+	check(80, 32, 22, 38, 12*38.0/48, 24*38.0/48)
+	check(100, 40, 28, 48, 12, 24)
 	iterate(func() bool { return a.box.Width() == 40 && s.root.Width() == 28 && q.root.Width() == 48 })
 	if a.box.Width() != 40 || a.box.Height() != 40 || s.root.Width() != 28 || q.root.Width() != 48 {
 		t.Fatalf("allocated at 100%%: avatar %dx%d, sender %d, square %d", a.box.Width(), a.box.Height(), s.root.Width(), q.root.Width())

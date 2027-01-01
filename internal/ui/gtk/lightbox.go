@@ -513,7 +513,8 @@ func (lb *lightbox) show(m model.Message) {
 		when = view.VoteTimeLabel(m.At.Local(), lb.now())
 	}
 	lb.when.SetText(when)
-	lb.caption.SetText(m.Text)
+	caption, _ := view.CaptionRichWithNames(m, lb.h.Name)
+	lb.caption.SetText(caption)
 	lb.caption.SetVisible(m.Text != "")
 	lb.save.SetVisible(mediaSaver != nil && m.Media != nil && m.Media.State != model.MediaExpired)
 	what := i18n.T("Photo")
