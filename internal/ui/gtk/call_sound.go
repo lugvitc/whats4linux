@@ -282,6 +282,11 @@ const (
 	soundMessageMax = 10 * time.Second
 )
 
+// soundOpenMax is how long a file of the user's own may take to open. GStreamer
+// waits for ever, without an error, for the first sound of a WAV file that has
+// none.
+const soundOpenMax = 3 * time.Second
+
 // soundPlayer is the process's sound state. Main thread only.
 type soundPlayer struct {
 	files     map[soundKind]string         // prepared files
@@ -289,6 +294,8 @@ type soundPlayer struct {
 	streams   map[soundKind]*mediaStream   // one per kind, restarted
 	rests     map[soundKind]func()         // cancels the release of a stream that played out
 	limits    map[soundKind]func()         // cancels the end of a sound that is too long
+	opens     map[soundKind]func()         // cancels the wait for a file to open
+	loops     int                          // how many loopSound play (a call rings)
 	previewed *soundRun                    // what the settings play (nil: nothing)
 	failedLog bool                         // the preparation failure was logged
 }
@@ -363,8 +370,8 @@ func (p *soundPlayer) prepare(h *Host, k soundKind, then func(path string)) {
 }
 
 // start (re)starts k's stream from the beginning, looping or not, for limit at
-// most (0: to its end). When the media backend cannot play it, now (the result
-// is nil) or later, failed runs once. Main thread.
+// most (0: to its end). When nothing can be heard of it, now (the result is nil)
+// or later, failed runs once. Main thread.
 func (p *soundPlayer) start(k soundKind, path string, loop bool, limit time.Duration, failed func()) *mediaStream {
 	if path == "" {
 		failed()
@@ -387,17 +394,16 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool, limit time.Dura
 	p.wake(k)
 	s.OnChange(func() {
 		switch {
-		case s.Error() != nil:
+		// A picture or video with the name of a sound has no error, nor has a loop
+		// that is too short to go on.
+		case s.Error() != nil, s.Prepared() && !s.mf.HasAudio(), loop && s.Ended() && !s.loops():
 			resting := p.rests[k] != nil // nothing was to be heard
 			p.drop(k, s)                 // the last change we hear of
 			if !resting {
 				failed()
 			}
 		case !loop && s.Ended() && p.rests[k] == nil:
-			if p.rests == nil {
-				p.rests = map[soundKind]func(){}
-			}
-			p.rests[k] = callAfter(soundRest, func() { p.drop(k, s) })
+			p.after(&p.rests, k, soundRest, func() { p.drop(k, s) })
 		}
 	})
 	if s.live() {
@@ -409,18 +415,31 @@ func (p *soundPlayer) start(k soundKind, path string, loop bool, limit time.Dura
 	}
 	s.Play()
 	if limit > 0 {
-		if p.limits == nil {
-			p.limits = map[soundKind]func(){}
-		}
-		p.limits[k] = callAfter(limit, func() { p.drop(k, s) })
+		p.after(&p.limits, k, limit, func() { p.drop(k, s) })
+	}
+	if _, own := soundInstead(k); (own || k == soundPreview) && !s.Prepared() {
+		p.after(&p.opens, k, soundOpenMax, func() {
+			if !s.Prepared() {
+				p.drop(k, s)
+				failed()
+			}
+		})
 	}
 	return s
 }
 
-// wake ends the rest of k's stream, if it rests, and the limit of what it
+// after runs f for k's stream in d, unless it is woken or dropped before.
+func (p *soundPlayer) after(timers *map[soundKind]func(), k soundKind, d time.Duration, f func()) {
+	if *timers == nil {
+		*timers = map[soundKind]func(){}
+	}
+	(*timers)[k] = callAfter(d, f)
+}
+
+// wake ends the rest of k's stream, if it rests, and the limits of what it
 // played last.
 func (p *soundPlayer) wake(k soundKind) {
-	for _, timers := range []map[soundKind]func(){p.rests, p.limits} {
+	for _, timers := range []map[soundKind]func(){p.rests, p.limits, p.opens} {
 		if cancel := timers[k]; cancel != nil {
 			cancel()
 			delete(timers, k)
@@ -457,10 +476,25 @@ func soundInstead(k soundKind) (soundKind, bool) {
 	return k, false
 }
 
+// builtIn lets begin play the file of the built-in sound k. When it cannot, the
+// file is written once more, as the cache may have been emptied since; after
+// that failed runs.
+func (p *soundPlayer) builtIn(h *Host, k soundKind, begin func(path string, failed func()), failed func()) {
+	p.prepare(h, k, func(path string) {
+		begin(path, func() {
+			if path == "" { // it could not be written
+				failed()
+				return
+			}
+			delete(p.files, k)
+			p.prepare(h, k, func(path string) { begin(path, failed) })
+		})
+	})
+}
+
 // run plays r: the user's own file path, or the built-in sound k, whose file is
 // prepared off the main thread on first use. A file that cannot be played gives
-// way to the built-in sound. That one's file is written once more, as the cache
-// may have been emptied since; after that there is only a beep.
+// way to the built-in sound, and that one to a beep.
 func (p *soundPlayer) run(h *Host, r *soundRun, k soundKind, path string, loop bool) {
 	instead, own := soundInstead(k)
 	var limit time.Duration
@@ -483,26 +517,19 @@ func (p *soundPlayer) run(h *Host, r *soundRun, k soundKind, path string, loop b
 		})
 		return
 	}
-	again := func() {
-		if r.stopped {
-			return
-		}
-		if _, ok := p.files[k]; !ok { // it could not be written
-			soundBeep()
-			return
-		}
-		delete(p.files, k)
-		p.prepare(h, k, func(path string) { begin(path, soundBeep) })
-	}
-	p.prepare(h, k, func(path string) { begin(path, again) })
+	p.builtIn(h, k, begin, soundBeep)
 }
 
 // playSound plays k, or path for a sound of the user's own, once (restarting it
 // if it still plays). Main thread.
 func playSound(h *Host, k soundKind, path string) {
-	if !soundsMuted(h) {
-		sounds.run(h, &soundRun{}, k, path, false)
+	if soundsMuted(h) {
+		return
 	}
+	if k == soundIncomingCustom && sounds.loops > 0 { // it may be long, and a call rings
+		k, path = soundIncoming, ""
+	}
+	sounds.run(h, &soundRun{}, k, path, false)
 }
 
 // loopSound plays k, or path for a sound of the user's own, in a loop until stop
@@ -512,20 +539,23 @@ func loopSound(h *Host, k soundKind, path string) (stop func()) {
 	if soundsMuted(h) {
 		return func() {}
 	}
+	p := sounds
 	// A call rings: nothing that may be long is to be heard over it.
-	sounds.stopPreview()
-	if s := sounds.streams[soundIncomingCustom]; s != nil {
-		sounds.drop(soundIncomingCustom, s)
+	p.stopPreview()
+	if s := p.streams[soundIncomingCustom]; s != nil {
+		p.drop(soundIncomingCustom, s)
 	}
+	p.loops++
 	r := &soundRun{}
-	sounds.run(h, r, k, path, true)
+	p.run(h, r, k, path, true)
 	return func() {
 		if r.stopped {
 			return
 		}
 		r.stopped = true
+		p.loops--
 		if r.s != nil {
-			sounds.drop(r.kind, r.s)
+			p.drop(r.kind, r.s)
 		}
 	}
 }
@@ -542,17 +572,20 @@ func previewSound(h *Host, k soundKind, path string, failed func()) {
 	p.stopPreview()
 	r := &soundRun{kind: soundPreview}
 	p.previewed = r
-	begin := func(path string) {
+	begin := func(path string, failed func()) {
 		if !r.stopped {
 			r.s = p.start(soundPreview, path, false, soundPreviewMax, failed)
 		}
 	}
 	if path != "" {
-		begin(path)
+		begin(path, failed)
 		return
 	}
-	p.prepare(h, k, begin)
+	p.builtIn(h, k, begin, failed)
 }
+
+// soundLoops reports whether a loopSound plays: a call rings. Main thread.
+func soundLoops() bool { return sounds.loops > 0 }
 
 // stopPreview ends the sound that the settings play.
 func (p *soundPlayer) stopPreview() {

@@ -69,6 +69,18 @@ func TestStoreCustomSound(t *testing.T) {
 		t.Fatalf("damaged copy kept: %q", got)
 	}
 
+	// A copy that is fine is left alone: it may be open.
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := storeCustomSound(source, "call", first); err != nil || again != first {
+		t.Fatalf("once more: %q, %v", again, err)
+	}
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("a good copy was replaced, %v", err)
+	}
+
 	// A new file with the old name has another path, and what is in the settings
 	// stays until the next one. Files of the other sound are not ours to remove.
 	store := func(kind, content, before string) string {

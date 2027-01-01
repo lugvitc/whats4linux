@@ -180,7 +180,7 @@ func (s *mediaStream) changed() {
 		}
 		// Not GTK's own loop: with GTK 4.24 and GStreamer 1.28 it stops, silent,
 		// at the first end, and says nothing.
-		if s.loop && s.mf.Ended() && s.mf.IsSeekable() {
+		if s.loop && s.mf.Ended() && s.loops() {
 			s.mf.Seek(0)
 			s.mf.Play()
 		}
@@ -200,6 +200,15 @@ func (s *mediaStream) OnChange(f func()) {
 	if s != nil {
 		s.onChange = f
 	}
+}
+
+// mediaLoopMin is the shortest sound or video that plays in a loop. The rounds
+// of a shorter one would keep the processor busy.
+const mediaLoopMin = 100 * time.Millisecond
+
+// loops reports whether s, at its end, can start again.
+func (s *mediaStream) loops() bool {
+	return s.mf.IsSeekable() && max(s.mf.Duration(), s.mf.Timestamp()) >= mediaLoopMin.Microseconds()
 }
 
 func (s *mediaStream) live() bool { return s != nil && !s.released && s.mf != nil }

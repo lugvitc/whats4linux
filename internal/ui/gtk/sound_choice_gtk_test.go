@@ -5,8 +5,12 @@
 package gtkui
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,6 +138,72 @@ func TestOwnSoundGivesWayToOurs(t *testing.T) {
 	}
 }
 
+// silentWAV is a WAV file with n samples of silence.
+func silentWAV(n int) []byte {
+	b := append(synthTone(soundRing)[:44:44], make([]byte, 2*n)...)
+	binary.LittleEndian.PutUint32(b[4:], uint32(36+2*n))
+	binary.LittleEndian.PutUint32(b[40:], uint32(2*n))
+	return b
+}
+
+// What GStreamer opens without an error can still have nothing to hear.
+func TestOwnSoundWithoutASound(t *testing.T) {
+	st := newSoundTest(t)
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		data  []byte
+		waits bool // it never opens, and never fails
+		loops bool // only a loop is silent
+	}{
+		"empty.wav":   {data: silentWAV(0), waits: true},
+		"picture.mp3": {data: picture.Bytes()},
+		"click.wav":   {data: silentWAV(1), loops: true},
+	} {
+		path := st.file(name, tc.data)
+		waited := 0
+		until := func(what string, cond func() bool) {
+			t.Helper()
+			waited = 0
+			st.until(name+": "+what, func() bool {
+				if tc.waits {
+					waited += st.seams.fire(soundOpenMax)
+				}
+				return cond()
+			})
+			if tc.waits && waited != 1 {
+				t.Errorf("%s: %s: waited %d times", name, what, waited)
+			}
+		}
+		stop := loopSound(st.h, soundRingCustom, path)
+		until("a call does not ring", func() bool { return st.plays(soundRing, "ring.wav", true) })
+		if stop(); len(sounds.streams) != 0 {
+			t.Errorf("%s: %d streams after the call", name, len(sounds.streams))
+		}
+		if tc.loops {
+			continue
+		}
+		playSound(st.h, soundIncomingCustom, path)
+		until("a message is silent", func() bool { return st.plays(soundIncoming, "incoming.wav", false) })
+		said := 0
+		previewSound(st.h, soundRingCustom, path, func() { said++ })
+		until("the settings say nothing", func() bool { return said > 0 })
+		if sounds.stopAll(); said != 1 || st.beeps != 0 {
+			t.Errorf("%s: said %d times, %d beeps", name, said, st.beeps)
+		}
+	}
+
+	// A file that opens in time plays on.
+	stop := loopSound(st.h, soundRingCustom, st.file("mine.wav", synthTone(soundRing)))
+	st.until("no ring", func() bool { return st.plays(soundRingCustom, "mine.wav", true) })
+	if st.seams.fire(soundOpenMax); !st.plays(soundRingCustom, "mine.wav", true) {
+		t.Error("a good file was given up")
+	}
+	stop()
+}
+
 // The cache is emptied while the app runs: the sounds are written again.
 func TestSoundComesBackAfterTheCacheIsEmptied(t *testing.T) {
 	st := newSoundTest(t)
@@ -146,6 +216,24 @@ func TestSoundComesBackAfterTheCacheIsEmptied(t *testing.T) {
 	stop = loopSound(st.h, soundRing, "")
 	st.until("the second call does not ring", func() bool { return st.plays(soundRing, "ring.wav", true) })
 	stop()
+	if err := os.Remove(filepath.Join(st.dir, "ring.wav")); err != nil {
+		t.Fatal(err)
+	}
+	previewSound(st.h, soundRing, "", func() { t.Error("the preview failed") })
+	st.until("no preview", func() bool { return st.plays(soundPreview, "ring.wav", false) })
+	sounds.stopPreview()
+
+	// The cache cannot be written either.
+	if err := os.Remove(filepath.Join(st.dir, "ring.wav")); err != nil {
+		t.Fatal(err)
+	}
+	prepare, said := soundPrepare, 0
+	soundPrepare = func(soundKind) (string, error) { return "", errors.New("read-only") }
+	previewSound(st.h, soundRing, "", func() { said++ })
+	st.until("nothing said", func() bool { return said > 0 })
+	if soundPrepare = prepare; said != 1 {
+		t.Errorf("said %d times", said)
+	}
 	if st.beeps != 0 || len(sounds.streams) != 0 {
 		t.Errorf("%d beeps, %d streams", st.beeps, len(sounds.streams))
 	}
@@ -238,7 +326,19 @@ func TestOwnMessageSoundIsShort(t *testing.T) {
 		t.Error("the song plays over the call")
 	}
 	st.until("no tone", func() bool { return st.plays(soundWaiting, "waiting.wav", true) })
+	// Another message while the call rings: our own, short chime.
+	playSound(st.h, soundIncomingCustom, song)
+	st.until("a message is silent", func() bool { return st.plays(soundIncoming, "incoming.wav", false) })
+	if sounds.streams[soundIncomingCustom] != nil {
+		t.Error("a song over the call")
+	}
 	stop()
+	stop()
+	playSound(st.h, soundIncomingCustom, song)
+	if sounds.streams[soundIncomingCustom] == nil {
+		t.Error("their own sound is gone after the call")
+	}
+	sounds.stopAll()
 	playSound(st.h, soundIncoming, "")
 	st.until("no chime", func() bool { return sounds.streams[soundIncoming] != nil })
 	if st.seams.pending(soundMessageMax) != 0 {
@@ -274,6 +374,7 @@ type soundRowsTest struct {
 	stopped  int
 	choose   string // what the user chooses in the dialog
 	dialogs  int
+	later    func(string) // the answer of a dialog that stays open ("later")
 }
 
 func newSoundRowsTest(t *testing.T) *soundRowsTest {
@@ -295,7 +396,12 @@ func newSoundRowsTest(t *testing.T) *soundRowsTest {
 		}
 	}
 	settingsSoundChooseFile = func(_ *Host, done func(string)) {
-		if r.dialogs++; r.choose != "closed" {
+		r.dialogs++
+		switch r.choose {
+		case "closed":
+		case "later":
+			r.later = done
+		default:
 			done(r.choose)
 		}
 	}
@@ -454,5 +560,46 @@ func TestSettingsOwnSound(t *testing.T) {
 			}
 			return true
 		}},
+	)...)
+}
+
+// The file is there only when a call rings already, or the page is gone: it is
+// stored, and not to be heard.
+func TestSettingsOwnSoundTooLate(t *testing.T) {
+	r := newSoundRowsTest(t)
+	r.choose = "later"
+	custom := uint(len(model.CallRingtones) - 1)
+	prev := sounds
+	t.Cleanup(func() { sounds = prev })
+	sounds = &soundPlayer{loops: 1}
+	stored := func(s model.Settings, name string) bool {
+		return s.IncomingCallRingtone == model.SoundPresetCustom && filepath.Base(s.IncomingCallSoundFile) == name
+	}
+	silent := func(u *ui) bool {
+		if len(r.previews) != 0 {
+			failf("played %v", r.previews)
+		}
+		return true
+	}
+	runUISteps(t, r.b, Options{}, steps(
+		stepLoaded,
+		uiStep{"open", r.open},
+		uiStep{"a call rings", func(u *ui) bool {
+			setTestDropdowns(setTestPage(u))[0].SetSelected(custom)
+			r.later(customSoundTestFile(t, "one.wav", []byte("1")))
+			return true
+		}},
+		uiStep{"stored", func(*ui) bool { return stored(r.b.lastSave(), "one.wav") }},
+		uiStep{"silent", silent},
+		uiStep{"the page is left", func(u *ui) bool {
+			sounds.loops = 0
+			_, choose := r.own(u, 0)
+			choose.Emit("clicked")
+			setTestPage(u).Select("chats")
+			r.later(customSoundTestFile(t, "two.wav", []byte("2")))
+			return true
+		}},
+		uiStep{"stored, too", func(*ui) bool { return stored(r.b.lastSave(), "two.wav") }},
+		uiStep{"silent, too", silent},
 	)...)
 }

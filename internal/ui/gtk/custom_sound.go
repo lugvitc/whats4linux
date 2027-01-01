@@ -7,6 +7,7 @@ package gtkui
 // The settings have what follows sounds/: the folders above may change.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -79,6 +80,7 @@ type settingsSoundChoice struct {
 	own    *gtk.Box // the user's file
 	file   *gtk.Label
 	choose *gtk.Button
+	left   bool // the page is gone
 }
 
 func (r *settingsSoundChoice) build(title string) gtk.Widgetter {
@@ -116,7 +118,10 @@ func (r *settingsSoundChoice) build(title string) gtk.Widgetter {
 	body.Append(r.own)
 	r.show(r.sc.Prefs.Current())
 	r.sc.OnLeave(r.sc.Host.OnPrefsChanged(r.show))
-	r.sc.OnLeave(settingsSoundStopped)
+	r.sc.OnLeave(func() {
+		r.left = true
+		settingsSoundStopped()
+	})
 	return body
 }
 
@@ -153,8 +158,9 @@ func (r *settingsSoundChoice) preview() {
 	settingsSoundPreview(r.sc.Host, kind, path, func() { r.sc.Prefs.toast(i18n.T("Couldn't play this sound")) })
 }
 
-// chooseFile lets the user choose a file of their own, stores it and plays it:
-// they hear at once whether it is the right one.
+// chooseFile lets the user choose a file of their own, stores it and plays it,
+// if they are still here and no call rings: they hear at once whether it is the
+// right one.
 func (r *settingsSoundChoice) chooseFile() {
 	h := r.sc.Host
 	settingsSoundChooseFile(h, func(source string) {
@@ -182,7 +188,9 @@ func (r *settingsSoundChoice) chooseFile() {
 					*name, *file = model.SoundPresetCustom, stored
 					return s
 				}, nil)
-				r.preview()
+				if !r.left && !soundLoops() {
+					r.preview()
+				}
 			})
 		}()
 	})
@@ -250,8 +258,12 @@ func storeCustomSound(source, kind, before string) (string, error) {
 	if err := misc.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return "", err
 	}
-	if err := writeFileAtomic(path, data); err != nil {
-		return "", err
+	// Windows does not replace a file that is still open, as it may be after it
+	// was played.
+	if old, err := readCustomSound(path); err != nil || !bytes.Equal(old, data) {
+		if err := writeFileAtomic(path, data); err != nil {
+			return "", err
+		}
 	}
 	entries, _ := os.ReadDir(customSoundPath(""))
 	for _, e := range entries { // best effort: the next file tries again

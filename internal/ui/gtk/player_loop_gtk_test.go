@@ -6,6 +6,9 @@ package gtkui
 
 import (
 	"testing"
+	"time"
+
+	"github.com/diamondburned/gotk4/pkg/glib/v2"
 )
 
 // A sound in a loop starts again at each end: with GTK 4.24's own loop a call
@@ -35,6 +38,24 @@ func TestMediaStreamLoops(t *testing.T) {
 		}
 		s.Release()
 	}
+}
+
+// A loop of almost nothing ends: its rounds kept the processor busy.
+func TestMediaStreamLoopsNotTooShort(t *testing.T) {
+	st := newSoundTest(t)
+	s := newMediaStream(st.file("a.wav", silentWAV(1)), true, true)
+	changes := 0
+	s.OnChange(func() { changes++ })
+	s.Play()
+	st.until("does not end", s.Ended)
+	changes = 0
+	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		glib.MainContextDefault().Iteration(false)
+	}
+	if changes > 10 || !s.Ended() {
+		t.Errorf("%d changes after its end, ended %v", changes, s.Ended())
+	}
+	s.Release()
 }
 
 // Files with tags play; GTK 4.24 with GStreamer 1.28 ended the process.
