@@ -141,9 +141,16 @@ label := i18n.T("Quit")
 ### **Translations**
 
 - Every new text the user sees goes through `i18n.T`, `i18n.Tf` or `i18n.N`.
+  A text with a number that can be one uses `i18n.N`, so every language can have
+  a singular.
+- Names of days and months come from `view.WeekdayName`, `view.MonthName` and
+  `view.MonthAbbr`; dates and times from `view.Date` and `view.Clock`.
 - A language is one file, `internal/i18n/catalog_<tag>.go`. The rules are in
   `internal/i18n/catalog_doc.go`. Apart from tests and data files such as the
-  desktop entry, adding a language changes no other file.
+  desktop entry, adding a language changes no other file. The tests check every
+  catalog, so a new one needs no test of its own. It may be incomplete: a missing
+  text shows in English. This lists what each language lacks:
+  `go test -v -run TestCatalogLint ./internal/i18n`
 - If a text cannot be translated yet, make it translatable for all languages, in
   a commit of its own.
 - Programs that the app starts, such as the tray helper, follow the language of
@@ -156,6 +163,9 @@ label := i18n.T("Quit")
 
 Before submitting a pull request, ensure:
 - `go vet ./...` and `go test -race ./...` pass
+- The code is formatted with the Go version in `go.mod`, as CI does. Another
+  version can format the same file differently:
+  `GOTOOLCHAIN=go$(go list -m -f '{{.GoVersion}}') go fmt ./...`
 - `go test ./internal/ui/gtk/` passes on a desktop session (GTK display
   tests skip without a display and are excluded from `-race` builds)
 - Basic flows work as expected (`--fake default`, `--fake live`):
