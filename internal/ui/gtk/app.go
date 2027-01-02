@@ -31,8 +31,14 @@ import (
 // The separate AppIndicator process and XDG login entry are Linux integrations.
 const linuxDesktop = runtime.GOOS == "linux"
 
+// nativeTray is a tray icon drawn by the app itself. Main thread only.
+type nativeTray struct {
+	setIcon func(style string) // one of trayicon.Styles
+	stop    func()
+}
+
 // Windows registers its native desktop integrations at startup.
-var startNativeTray func(*ui) func()
+var startNativeTray func(*ui) *nativeTray
 var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
@@ -331,12 +337,12 @@ type ui struct {
 	chatRelayout func() // re-applies the chat-list split (UI scale changes)
 
 	// Extension surfaces (sidepanel.go, pages.go).
-	panel          *sidePanelHost
-	fullPages      *pageHost
-	contentPage    *contentHost
-	closeToTray    bool // Settings.MinimizeToTray: closing hides to the tray
-	trayRunning    bool // a tray is available to restore the window
-	stopNativeTray func()
+	panel       *sidePanelHost
+	fullPages   *pageHost
+	contentPage *contentHost
+	closeToTray bool // Settings.MinimizeToTray: closing hides to the tray
+	trayRunning bool // a tray is available to restore the window
+	nativeTray  *nativeTray
 
 	// Screenshot action (Options.Show): started once the UI is ready.
 	showStarted, showDone bool
@@ -455,7 +461,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		if linuxDesktop {
 			u.startTray()
 		} else if startNativeTray != nil {
-			u.stopNativeTray = startNativeTray(u)
+			u.nativeTray = startNativeTray(u)
 		}
 	}
 	runStartup(extensions, u.c.host())
@@ -476,11 +482,14 @@ func (u *ui) closeRequested() bool {
 }
 
 // applyPrefs applies the window-level effects of s (Host.ApplyPrefs):
-// the theme (unless --theme forced light/dark) and close-to-tray. Enter
-// to send is read by the composer; the language applies at the next
-// start.
+// the theme (unless --theme forced light/dark), close-to-tray and the icon
+// of a native tray (the backend tells the tray helper). Enter to send is
+// read by the composer; the language applies at the next start.
 func (u *ui) applyPrefs(s model.Settings) {
 	u.closeToTray = s.MinimizeToTray
+	if u.nativeTray != nil {
+		u.nativeTray.setIcon(s.TrayIcon)
+	}
 	if u.theme != nil {
 		u.theme.setMode(effectiveTheme(u.opts.Theme, s.Theme))
 	}
@@ -1145,9 +1154,9 @@ func (u *ui) loadChats() {
 }
 
 func (u *ui) shutdown() {
-	if u.stopNativeTray != nil {
-		u.stopNativeTray()
-		u.stopNativeTray = nil
+	if u.nativeTray != nil {
+		u.nativeTray.stop()
+		u.nativeTray = nil
 		u.trayRunning = false
 	}
 	if h, ok := u.b.(windowHost); ok {

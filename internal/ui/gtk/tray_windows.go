@@ -56,6 +56,20 @@ static void w4l_tray_free(W4LTray *t) {
  g_free(t);
 }
 
+// The icon with this number in the executable's resources (windows-icon.go).
+static HICON w4l_tray_icon(int id) {
+ return LoadImageW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(id),IMAGE_ICON,
+     GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
+}
+
+// An icon the executable lacks leaves the one shown.
+static void w4l_tray_set_icon(W4LTray *t, int id) {
+ HICON icon=w4l_tray_icon(id);
+ if(!icon || icon==t->icon.hIcon) return;
+ t->icon.hIcon=icon;
+ Shell_NotifyIconW(NIM_MODIFY,&t->icon);
+}
+
 static W4LTray *w4l_tray_new(uintptr_t app, const WCHAR *show, const WCHAR *hide, const WCHAR *quit) {
  HINSTANCE instance=GetModuleHandleW(NULL);
  WNDCLASSW cls={0};
@@ -75,8 +89,7 @@ static W4LTray *w4l_tray_new(uintptr_t app, const WCHAR *show, const WCHAR *hide
  t->icon.uID=1;
  t->icon.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
  t->icon.uCallbackMessage=W4L_NOTIFY;
- t->icon.hIcon=LoadImageW(instance,MAKEINTRESOURCEW(1),IMAGE_ICON,
-     GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
+ t->icon.hIcon=w4l_tray_icon(1);
  if(!t->icon.hIcon) goto fail;
  lstrcpyW(t->icon.szTip,L"Whats4Linux");
  t->icon.hWnd=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"",WS_POPUP,
@@ -93,6 +106,7 @@ import "C"
 
 import (
 	"log"
+	"slices"
 	"unsafe"
 
 	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
@@ -101,11 +115,12 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 func init() { startNativeTray = windowsTray }
 
-func windowsTray(u *ui) func() {
+func windowsTray(u *ui) *nativeTray {
 	label := func(s string) *C.WCHAR {
 		p, _ := windows.UTF16PtrFromString(s)
 		return (*C.WCHAR)(unsafe.Pointer(p))
@@ -139,10 +154,16 @@ func windowsTray(u *ui) func() {
 		u.app.AddAction(action)
 	}
 	u.trayRunning = true
-	return func() {
-		C.w4l_tray_free(tray)
-		for name := range commands {
-			u.app.RemoveAction(name)
-		}
+	t := &nativeTray{
+		// The resources hold the icons in the order of trayicon.Styles, from 1.
+		setIcon: func(style string) { C.w4l_tray_set_icon(tray, C.int(slices.Index(trayicon.Styles, style)+1)) },
+		stop: func() {
+			C.w4l_tray_free(tray)
+			for name := range commands {
+				u.app.RemoveAction(name)
+			}
+		},
 	}
+	t.setIcon(u.c.host().Prefs().TrayIcon)
+	return t
 }

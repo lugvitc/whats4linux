@@ -72,6 +72,7 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 │   ├── fake/       # in-memory backend for demos and tests
 │   └── ui/gtk/     # GTK 4 widgets (gotk4)
 ├── shared/socket/  # IPC with the tray helper
+├── shared/trayicon/ # the looks of the tray icon
 ├── systray/        # tray helper (separate binary)
 ├── packaging/      # AppImage
 └── main.go         # entry point

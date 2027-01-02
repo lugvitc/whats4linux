@@ -74,10 +74,10 @@ func ensurePath() (string, error) {
 }
 
 // CommandHandler is invoked for every command received from the systray,
-// including the window commands (show/hide/quit). It returns the reply to
-// send back on the connection ("" for none) and whether the command was
-// recognised.
-type CommandHandler func(cmd string) (reply string, handled bool)
+// including the window commands (show/hide/quit). It reports whether the
+// command was recognised. There is no reply: what the systray shows is sent
+// with SendCommand, so that an answer and a newer state keep their order.
+type CommandHandler func(cmd string) (handled bool)
 
 type UnixSocket struct {
 	mu       sync.Mutex
@@ -231,8 +231,8 @@ func (s *UnixSocket) ListenAndServe() error {
 }
 
 // handleConn serves a single client (the systray) over a persistent
-// connection. Commands are newline-delimited; replies/pushes are written back
-// on the same connection via SendCommand.
+// connection. Commands are newline-delimited; SendCommand writes to the same
+// connection.
 func (s *UnixSocket) handleConn(conn net.Conn) {
 	s.mu.Lock()
 	s.conn = conn
@@ -255,15 +255,8 @@ func (s *UnixSocket) handleConn(conn net.Conn) {
 			continue
 		}
 
-		if handler != nil {
-			if reply, handled := handler(msg); handled {
-				if reply != "" {
-					if err := s.SendCommand(reply); err != nil {
-						log.Println("socket reply error:", err)
-					}
-				}
-				continue
-			}
+		if handler != nil && handler(msg) {
+			continue
 		}
 		log.Println("unknown socket command:", msg)
 	}

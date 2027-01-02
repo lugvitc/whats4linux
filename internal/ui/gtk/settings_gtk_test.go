@@ -20,6 +20,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // setTestBackend records SaveSettings calls (and emits
@@ -462,13 +463,13 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 				return uiScalePercent == percent
 			}},
 			{name("restyled"), func(u *ui) bool {
-				dd := setTestDropdowns(setTestPage(u))[1]
+				dd := setTestDropdowns(setTestPage(u))[2]
 				btn := gtk.BaseWidget(dd.FirstChild())
 				_, h, _, _ := btn.Measure(gtk.OrientationVertical, -1)
 				return h == px(40)+2 // min-height and border
 			}},
 			{name("popup"), func(u *ui) bool {
-				dd := setTestDropdowns(setTestPage(u))[1]
+				dd := setTestDropdowns(setTestPage(u))[2]
 				dd.Emit("activate")
 				pop = setTestAs[*gtk.Popover](gtk.BaseWidget(dd.LastChild()))
 				return true
@@ -484,7 +485,7 @@ func TestSettingsDropdownPopupScales(t *testing.T) {
 				i := slices.Index(model.FontScales, percent)
 				item := label(rows[i])
 				var shown *gtk.Widget // the same text on the button
-				dd := setTestDropdowns(setTestPage(u))[1]
+				dd := setTestDropdowns(setTestPage(u))[2]
 				var walk func(w *gtk.Widget)
 				walk = func(w *gtk.Widget) {
 					if l, ok := w.Cast().(*gtk.Label); ok && l.Mapped() && l.Text() == setTestAs[*gtk.Label](item).Text() {
@@ -546,18 +547,35 @@ func TestSettingsDropdowns(t *testing.T) {
 			setTestPage(u).Select("general")
 			return true
 		}},
+		uiStep{"tray icon", func(u *ui) bool {
+			p := setTestPage(u)
+			dds := setTestDropdowns(p)
+			if dds[0].Selected() != 0 || p.prefs.Current().TrayIcon != trayicon.Color {
+				failf("tray icon shows %d, is %q", dds[0].Selected(), p.prefs.Current().TrayIcon)
+			}
+			for i, style := range trayicon.Styles {
+				dds[0].SetSelected(uint(i))
+				if got := p.prefs.Current().TrayIcon; got != style {
+					failf("entry %d chose %q, want %q", i, got, style)
+				}
+			}
+			return true
+		}},
+		uiStep{"tray icon saved", func(u *ui) bool {
+			return b.lastSave().TrayIcon == trayicon.Black && !setTestPage(u).prefs.Busy()
+		}},
 		uiStep{"language", func(u *ui) bool {
 			p := setTestPage(u)
 			dds := setTestDropdowns(p)
-			if len(dds) != 3 {
+			if len(dds) != 4 {
 				failf("%d dropdowns", len(dds))
 				return true
 			}
 			idx := languageIndex(languageOptions(), "x-settest")
-			if dds[0].Selected() != 0 {
-				failf("language shows %d", dds[0].Selected())
+			if dds[1].Selected() != 0 {
+				failf("language shows %d", dds[1].Selected())
 			}
-			dds[0].SetSelected(uint(idx))
+			dds[1].SetSelected(uint(idx))
 			if p.prefs.Current().Language != "x-settest" {
 				failf("language %q", p.prefs.Current().Language)
 			}
@@ -575,10 +593,10 @@ func TestSettingsDropdowns(t *testing.T) {
 		uiStep{"font scale", func(u *ui) bool {
 			p := setTestPage(u)
 			dds := setTestDropdowns(p)
-			if dds[1].Selected() != 2 { // 100%
-				failf("font scale shows %d", dds[1].Selected())
+			if dds[2].Selected() != 2 { // 100%
+				failf("font scale shows %d", dds[2].Selected())
 			}
-			dds[1].SetSelected(5) // 130%
+			dds[2].SetSelected(5) // 130%
 			if p.prefs.Current().FontScale != 130 || u.css.layers[fontScaleLayer] == nil {
 				failf("font scale not applied: %d", p.prefs.Current().FontScale)
 			}
@@ -587,7 +605,7 @@ func TestSettingsDropdowns(t *testing.T) {
 		uiStep{"renderer", func(u *ui) bool {
 			p := setTestPage(u)
 			dds := setTestDropdowns(p)
-			dds[2].SetSelected(2) // gl
+			dds[3].SetSelected(2) // gl
 			if p.prefs.Current().Renderer != "gl" {
 				failf("renderer %q", p.prefs.Current().Renderer)
 			}
@@ -857,7 +875,7 @@ func TestFontScaleEnds(t *testing.T) {
 			return true
 		}},
 		uiStep{"dropdown lists every size", func(u *ui) bool {
-			dd := setTestDropdowns(setTestPage(u))[1]
+			dd := setTestDropdowns(setTestPage(u))[2]
 			labels, ok := dd.Model().Cast().(*gtk.StringList)
 			if !ok || int(labels.NItems()) != len(model.FontScales) {
 				failf("font size dropdown: %T", dd.Model().Cast())
@@ -878,7 +896,7 @@ func TestFontScaleEnds(t *testing.T) {
 			return true
 		}},
 		uiStep{"zoom in to the top", func(u *ui) bool {
-			dd := setTestDropdowns(setTestPage(u))[1]
+			dd := setTestDropdowns(setTestPage(u))[2]
 			for _, want := range []int{110, 120, 130, 140, 150, 150, 150} {
 				if got := zoom(u, "zoom-in"); got != want || !applied(u, want) {
 					failf("zoom in: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
@@ -892,7 +910,7 @@ func TestFontScaleEnds(t *testing.T) {
 		}},
 		uiStep{"saved at the top", func(u *ui) bool { return b.lastSave().FontScale == 150 && !settingsPrefsOf(u.c.host()).Busy() }},
 		uiStep{"zoom out to the bottom", func(u *ui) bool {
-			dd := setTestDropdowns(setTestPage(u))[1]
+			dd := setTestDropdowns(setTestPage(u))[2]
 			for _, want := range []int{140, 130, 120, 110, 100, 90, 80, 80, 80} {
 				if got := zoom(u, "zoom-out"); got != want || !applied(u, want) {
 					failf("zoom out: font scale %d (UI scale %d), want %d applied", got, uiScalePercent, want)
@@ -906,7 +924,7 @@ func TestFontScaleEnds(t *testing.T) {
 		}},
 		uiStep{"saved at the bottom", func(u *ui) bool { return b.lastSave().FontScale == 80 && !settingsPrefsOf(u.c.host()).Busy() }},
 		uiStep{"the last entry is 150%", func(u *ui) bool {
-			dd := setTestDropdowns(setTestPage(u))[1]
+			dd := setTestDropdowns(setTestPage(u))[2]
 			dd.SetSelected(uint(len(model.FontScales) - 1))
 			if got := u.c.host().Prefs().FontScale; got != 150 || !applied(u, 150) {
 				failf("last entry: font scale %d, UI scale %d", got, uiScalePercent)
@@ -1118,7 +1136,7 @@ func TestSettingsA11y(t *testing.T) {
 			}
 			labelled = 0
 			setTestPage(u).Select("general")
-			if labelled != 5 { // 2 switches + 3 dropdowns
+			if labelled != 6 { // 2 switches + 4 dropdowns
 				failf("labelled-by %d", labelled)
 			}
 			return true

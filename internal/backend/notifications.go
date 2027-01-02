@@ -85,8 +85,8 @@ const (
 )
 
 // notificationsStateMessage encodes the global switch for the systray.
-func notificationsStateMessage(enabled bool) string {
-	if enabled {
+func notificationsStateMessage() string {
+	if settings.GetNotificationsEnabled() {
 		return trayNotifStateOn
 	}
 	return trayNotifStateOff
@@ -154,34 +154,30 @@ func (b *Backend) StartTray(env []string) error {
 	return nil
 }
 
-// trayCommandHandler handles commands arriving from the systray helper;
-// replies keep the tray checkbox in sync.
-func (b *Backend) trayCommandHandler(cmd string) (string, bool) {
+// trayCommandHandler handles commands arriving from the systray helper.
+func (b *Backend) trayCommandHandler(cmd string) bool {
 	switch cmd {
 	case trayCmdShow:
 		b.windowCommand(model.WindowShow)
-		return "", true
 	case trayCmdHide:
 		b.windowCommand(model.WindowHide)
-		return "", true
 	case trayCmdQuit:
 		b.windowCommand(model.WindowQuit)
-		return "", true
 	case trayCmdToggleNotifications:
 		// SetNotificationsEnabled pushes the new state to the tray itself.
 		if err := b.SetNotificationsEnabled(!settings.GetNotificationsEnabled()); err != nil {
 			b.log.Warnf("toggle notifications: %v", err)
 		}
-		return "", true
 	case trayCmdGetNotifState:
-		return notificationsStateMessage(settings.GetNotificationsEnabled()), true
+		b.sendTray(notificationsStateMessage)
 	case socket.CmdGetWindowState:
-		// Sent here, not returned: a reply written after a newer push would
-		// leave the tray with the old state.
-		b.sendWindowState()
-		return "", true
+		b.sendTray(b.windowStateMessage)
+	case socket.CmdGetTrayIcon:
+		b.sendTray(trayIconMessage)
+	default:
+		return false
 	}
-	return "", false
+	return true
 }
 
 // SetWindowHandler installs the handler for the tray's show, hide and quit
@@ -210,23 +206,31 @@ func (b *Backend) windowCommand(c model.WindowCommand) {
 // Performs socket I/O; never call it on the GTK main thread.
 func (b *Backend) SetWindowVisible(visible bool) {
 	if b.windowVisible.Swap(visible) != visible {
-		b.sendWindowState()
+		b.sendTray(b.windowStateMessage)
 	}
 }
 
-// sendWindowState sends the current window state to the tray, if one runs.
-// The state is read under the lock, so the last message sent is always the
-// latest state.
-func (b *Backend) sendWindowState() {
+func (b *Backend) windowStateMessage() string {
+	return socket.WindowStateMessage(b.windowVisible.Load())
+}
+
+// trayIconMessage is the saved look of the tray icon.
+func trayIconMessage() string {
+	return socket.TrayIconMessage(settingsFromMap(settings.Snapshot()).TrayIcon)
+}
+
+// sendTray sends a state to the tray, if one runs. The state is read under
+// the lock, so the last message sent is always the latest state.
+func (b *Backend) sendTray(state func() string) {
 	b.lifecycleMu.Lock()
 	tray := b.tray
 	b.lifecycleMu.Unlock()
 	if tray == nil {
 		return
 	}
-	b.windowStateMu.Lock()
-	defer b.windowStateMu.Unlock()
-	_ = tray.SendCommand(socket.WindowStateMessage(b.windowVisible.Load())) // best effort: a new helper asks
+	b.trayStateMu.Lock()
+	defer b.trayStateMu.Unlock()
+	_ = tray.SendCommand(state()) // best effort: a new helper asks
 }
 
 // NotificationsEnabled reports the global desktop notification switch.
@@ -250,10 +254,5 @@ func (b *Backend) SetNotificationsEnabled(enabled bool) error {
 // EventNotificationsToggled event and the systray checkbox.
 func (b *Backend) notificationsToggled(enabled bool) {
 	b.publish(model.Event{Type: model.EventNotificationsToggled, Enabled: enabled})
-	b.lifecycleMu.Lock()
-	tray := b.tray
-	b.lifecycleMu.Unlock()
-	if tray != nil {
-		_ = tray.SendCommand(notificationsStateMessage(enabled)) // best effort
-	}
+	b.sendTray(notificationsStateMessage)
 }

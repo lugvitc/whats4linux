@@ -11,6 +11,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/shared/socket"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // trayBackend is a stubBackend with the windowHost tray hooks.
@@ -198,4 +199,20 @@ func TestHelperEnv(t *testing.T) {
 	if got := helperEnv(nil, []string{"A"}); got == nil || len(got) != 0 {
 		t.Fatalf("empty env must stay explicit (non-nil): %#v", got)
 	}
+}
+
+// A tray the app draws itself shows a changed icon at once; the tray helper is
+// told by the backend.
+func TestNativeTrayIconFollowsSetting(t *testing.T) {
+	var got []string
+	u := &ui{nativeTray: &nativeTray{setIcon: func(style string) { got = append(got, style) }}}
+	s := model.DefaultSettings()
+	for _, style := range trayicon.Styles {
+		s.TrayIcon = style
+		u.applyPrefs(s)
+	}
+	if !slices.Equal(got, trayicon.Styles) {
+		t.Fatalf("shown %q, want %q", got, trayicon.Styles)
+	}
+	(&ui{}).applyPrefs(s) // no tray of its own
 }
