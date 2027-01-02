@@ -611,3 +611,108 @@ func TestGalleryMediaChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestGalleryPreparePage(t *testing.T) {
+	now := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
+	msg := func(id string, y int, m time.Month, d int) model.Message {
+		return model.Message{ID: id, At: time.Date(y, m, d, 10, 0, 0, 0, time.UTC)}
+	}
+
+	// Simulate paging across partial tail rows, full tail rows, and new months.
+	pages := [][]model.Message{
+		{msg("a", 2026, 3, 14), msg("b", 2026, 3, 13)},                                              // partial tail (2/3)
+		{msg("c", 2026, 3, 12), msg("d", 2026, 3, 11), msg("e", 2026, 3, 10), msg("f", 2026, 3, 9)}, // fills tail + 1 full row (3/3)
+		{msg("g", 2026, 3, 8), msg("h", 2026, 2, 20), msg("i", 2026, 2, 19)},                        // appends to full tail + new month
+		{msg("j", 2026, 2, 18), msg("k", 2025, 12, 5)},                                              // merges partial Feb tail + Dec 2025
+		{},                                                                                          // empty page
+	}
+
+	var all []model.Message
+	var keys []string
+	byKey := map[string]galleryGridRow{}
+	tailMonth := ""
+	rev := map[string]int{}
+
+	for pi, pg := range pages {
+		// Simulate an in-place edit of "a" after page 0 (before page 1 merges into the partial tail row).
+		if pi == 1 {
+			rev["a"] = 2
+			rows := galleryRows(all, now, 3)
+			keys = make([]string, len(rows))
+			byKey = make(map[string]galleryGridRow, len(rows))
+			for i, r := range rows {
+				keys[i] = r.key(rev)
+				byKey[keys[i]] = r
+			}
+		}
+		var tailItems []model.Message
+		var tailRev map[string]int
+		if len(keys) > 0 {
+			last := byKey[keys[len(keys)-1]]
+			if len(last.Items) > 0 && len(last.Items) < 3 {
+				tailItems = slices.Clone(last.Items)
+				for _, m := range tailItems {
+					if n := rev[m.ID]; n > 0 {
+						if tailRev == nil {
+							tailRev = map[string]int{}
+						}
+						tailRev[m.ID] = n
+					}
+				}
+			}
+		}
+		patch := galleryPreparePage(pg, nil, now, 3, len(keys), tailMonth, tailItems, tailRev)
+		if !patch.ok {
+			t.Fatalf("page %d: expected ok patch", pi)
+		}
+		if len(patch.rows) > 0 {
+			if patch.removed == 1 {
+				delete(byKey, keys[patch.pos])
+				keys = append(keys[:patch.pos], patch.keys...)
+			} else {
+				keys = append(keys, patch.keys...)
+			}
+			for i, r := range patch.rows {
+				byKey[patch.keys[i]] = r
+			}
+			tailMonth = patch.tailMonth
+		}
+		all = append(all, pg...)
+
+		wantRows := galleryRows(all, now, 3)
+		wantKeys := make([]string, len(wantRows))
+		for i, r := range wantRows {
+			wantKeys[i] = r.key(rev)
+		}
+		if !slices.Equal(keys, wantKeys) {
+			t.Fatalf("page %d:\n got %v\nwant %v", pi, keys, wantKeys)
+		}
+		if len(byKey) != len(keys) {
+			t.Fatalf("page %d: byKey len %d != keys len %d", pi, len(byKey), len(keys))
+		}
+		for i, k := range keys {
+			if !slices.EqualFunc(byKey[k].Items, wantRows[i].Items, func(a, b model.Message) bool { return a.ID == b.ID }) || byKey[k].Header != wantRows[i].Header {
+				t.Fatalf("page %d row %d mismatch", pi, i)
+			}
+		}
+	}
+
+	// Out-of-order page visiting a new month then looping back to tailMonth forces fallback.
+	bad := galleryPreparePage(
+		[]model.Message{msg("x", 2025, 11, 1), msg("y", 2025, 12, 1)},
+		nil, now, 3, len(keys), "December 2025", nil, nil,
+	)
+	if bad.ok {
+		t.Fatal("expected fallback when page loops back to tailMonth")
+	}
+
+	// Duplicates within a page and rejected messages via accept are filtered.
+	accept := func(m model.Message) bool { return m.ID != "skip" }
+	filt := galleryPreparePage(
+		[]model.Message{msg("skip", 2026, 3, 1), msg("ok", 2026, 3, 1), msg("ok", 2026, 3, 1), {At: now}},
+		accept, now, 3, 0, "", nil, nil,
+	)
+	if !filt.ok || filt.accepted != 1 || len(filt.rows) != 2 || len(filt.rows[1].Items) != 1 || filt.rows[1].Items[0].ID != "ok" {
+		t.Fatalf("unexpected filtered patch: %+v", filt)
+	}
+}
