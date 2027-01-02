@@ -159,7 +159,7 @@ func TestConnBanner(t *testing.T) {
 	}
 }
 
-// The logo is our own picture: a handset in a circle is another app's.
+// The logo is the app icon.
 func TestLoginLogo(t *testing.T) {
 	testUI(t)
 	l := NewLoginView(&Context{})
@@ -167,8 +167,10 @@ func TestLoginLogo(t *testing.T) {
 	if !ok {
 		t.Fatal("no logo")
 	}
-	if logo.Paintable() == nil {
+	if p := logo.Paintable(); p == nil {
 		t.Fatalf("the logo is not a picture of ours but the icon %q", logo.IconName())
+	} else if w, h := p.IntrinsicWidth(), p.IntrinsicHeight(); w != 512 || h != 512 {
+		t.Fatalf("the logo is %dx%d, not the app icon", w, h)
 	}
 	if n := logo.PixelSize(); n != -1 {
 		t.Errorf("a fixed size of %d does not follow the font size", n)

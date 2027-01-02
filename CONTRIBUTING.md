@@ -75,8 +75,24 @@ needed (`default`, `empty`, `huge`, `login`, `login-timeout`, `offline`,
 ├── shared/trayicon/ # the looks of the tray icon
 ├── systray/        # tray helper (separate binary)
 ├── packaging/      # AppImage
+├── build/appicon.svg # the app icon
 └── main.go         # entry point
 ```
+
+### App icon
+
+`build/appicon.svg` is the source of the app icon on every system. After
+changing it, make both pictures again:
+
+```bash
+rsvg-convert -w 512 -h 512 build/appicon.svg -o build/appicon.png
+cp build/appicon.png packaging/AppImage/AppDir/usr/share/hicolor/512x512/apps/net.lugvitc.whats4linux.png
+```
+
+The tray helper carries the icon too, so `trayVendorHash` in `package.nix`
+changes with it: `nix flake check` prints the new value.
+
+The one-colour tray icons come from `shared/trayicon/icon.svg`.
 
 ### Structure Guidelines
 

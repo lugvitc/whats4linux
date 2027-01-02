@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/getlantern/systray"
+	"github.com/lugvitc/whats4linux/packaging"
 	"github.com/lugvitc/whats4linux/shared/socket"
 	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
@@ -132,7 +133,7 @@ func trayIcon(style string) []byte {
 	if img := trayicon.Image(style); img != nil {
 		return img
 	}
-	return icon
+	return packaging.Icon
 }
 
 func main() {

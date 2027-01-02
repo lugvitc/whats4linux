@@ -10,7 +10,7 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/shared/trayicon"
+	"github.com/lugvitc/whats4linux/packaging"
 )
 
 const (
@@ -96,12 +96,10 @@ func (l *LoginView) buildLeft() gtk.Widgetter {
 	head := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	head.AddCSSClass("login-head")
 	logo := gtk.NewImage()
-	if tex, err := gdk.NewTextureFromBytes(glib.NewBytes(trayicon.Image(trayicon.White))); err == nil {
+	if tex, err := gdk.NewTextureFromBytes(glib.NewBytes(packaging.Icon)); err == nil {
 		logo.SetFromPaintable(tex)
 	}
-	logo.AddCSSClass("login-logo") // the green behind it makes it the app icon
-	logo.SetHAlign(gtk.AlignCenter)
-	logo.SetVAlign(gtk.AlignCenter)
+	logo.AddCSSClass("login-logo")
 	head.Append(logo)
 	title := gtk.NewLabel(i18n.Tf("Link %s", appName))
 	title.AddCSSClass("login-title")

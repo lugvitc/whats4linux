@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lugvitc/whats4linux/packaging"
 	"github.com/lugvitc/whats4linux/shared/socket"
 	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
@@ -67,7 +68,7 @@ func TestTrayIcon(t *testing.T) {
 		}
 	}
 	for _, style := range []string{trayicon.Color, "", "later"} {
-		if !bytes.Equal(trayIcon(style), icon) {
+		if !bytes.Equal(trayIcon(style), packaging.Icon) {
 			t.Errorf("%q is not the app's icon", style)
 		}
 	}

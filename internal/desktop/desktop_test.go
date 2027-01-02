@@ -74,6 +74,44 @@ func TestIntegrate(t *testing.T) {
 	}
 }
 
+// A new version brings its icon along, also where an older one put its own.
+func TestIntegrateUpdatesTheIcon(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux desktop integration")
+	}
+	data := t.TempDir()
+	env := envOf(map[string]string{"XDG_DATA_HOME": data, "XDG_DATA_DIRS": t.TempDir()})
+	run := func() (icon, entry string) {
+		t.Helper()
+		if err := integrate(env, func() (string, error) { return "/opt/w4l", nil }); err != nil {
+			t.Fatal(err)
+		}
+		i, err := os.ReadFile(filepath.Join(data, "icons", "hicolor", "512x512", "apps", AppID+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := os.ReadFile(filepath.Join(data, "applications", AppID+".desktop"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(i), string(e)
+	}
+	now := packaging.Icon
+	t.Cleanup(func() { packaging.Icon = now })
+	packaging.Icon = []byte("the older icon")
+	if icon, _ := run(); icon != "the older icon" {
+		t.Fatalf("installed %q", icon)
+	}
+	packaging.Icon = now
+	icon, entry := run()
+	if icon != string(now) {
+		t.Fatal("the older icon stayed")
+	}
+	if !managed([]byte(entry), []byte(icon)) {
+		t.Fatal("the next version would take the icon for the user's own")
+	}
+}
+
 func TestIntegrateLeavesCachesUntouched(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux desktop integration")
