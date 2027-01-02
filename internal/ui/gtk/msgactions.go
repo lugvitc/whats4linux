@@ -77,8 +77,8 @@ func doubleClickAction(all []MessageAction, a MessageActionCtx) (MessageAction, 
 }
 
 // rowMenu is a timeline row's message-menu triggers: the hover chevron,
-// right click on the bubble, Menu / Shift+F10 on the text label and
-// double-click beside the bubble. The selectable text label keeps its
+// right click on the bubble or the chevron, Menu / Shift+F10 on the text
+// label and double-click beside the bubble. The selectable text label keeps its
 // selection but not its own context menu (Cut/Copy/Paste/Select All on a
 // read-only label, and a second Copy/Delete beside the app's): right
 // click and the menu keys open only the message menu. Rows get one only
@@ -140,10 +140,11 @@ func (m *rowMenu) attach(wrap *gtk.Overlay, bubble *gtk.Box, row gtk.Widgetter, 
 	right.SetPropagationPhase(gtk.PhaseCapture)
 	right.ConnectPressed(func(_ int, x, y float64) {
 		right.SetState(gtk.EventSequenceClaimed)
+		x, y, _ = pointIn(wrap, bubble, x, y) // its padding lies between them
 		r := gdk.NewRectangle(int(x), int(y), 1, 1)
 		m.open(&r)
 	})
-	bubble.AddController(right)
+	wrap.AddController(right) // with the chevron
 	m.right = right
 
 	text.AddController(newShortcuts("<Shift>F10|Menu", func() bool { return m.open(nil) }))

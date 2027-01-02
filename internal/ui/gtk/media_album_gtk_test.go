@@ -134,6 +134,8 @@ func TestAlbumHistoryGrid(t *testing.T) {
 func TestAlbumGrid(t *testing.T) {
 	testUI(t)
 	registerMediaForTest(t)
+	registerMessageMenuCore()
+	stubPopups(t)
 	c := mediaContext(&stubBackend{})
 	w := newTimelineRow(c)
 	var msgs []model.Message
@@ -151,6 +153,7 @@ func TestAlbumGrid(t *testing.T) {
 	row := view.AlbumRows(view.BuildRows(msgs, time.Now()))[1]
 	w.bind(row, false)
 	win := showInWindow(t, w.root)
+	appCSS(t, win) // the bubble has padding
 	win.SetDefaultSize(650, 490)
 	a := w.parts.slots[SlotContent].parts["media.album"].(*albumPart)
 	if len(a.tiles) != 3 || w.text.Text() != "test" {
@@ -171,6 +174,12 @@ func TestAlbumGrid(t *testing.T) {
 		m := w.albumItemAt(x, y)
 		if !ok || m == nil || m.ID != msgs[i].ID {
 			t.Fatalf("wrong target for tile %d", i)
+		}
+		// A right click on its right edge is for this file as well.
+		x, y, _ = pointIn(root, w.menu.right.Widget(), float64(root.Width())-1, float64(root.Height())/2)
+		w.menu.right.Emit("pressed", 1, x, y)
+		if c := w.menu.child; c == nil || c.ID != msgs[i].ID {
+			t.Errorf("right click on the edge of tile %d is for %v", i, c)
 		}
 	}
 	changed := msgs[2]

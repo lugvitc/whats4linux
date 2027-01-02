@@ -67,11 +67,16 @@ func hyprWindowAt(ctx context.Context, class string) (image.Point, bool) {
 // mouse button there (272 left, 273 right) in the window of class. It
 // does not wait: the test waits for the effect.
 func hyprClick(ctx context.Context, class string, p image.Point, button int) {
+	hyprClickMods(ctx, class, "", p, button)
+}
+
+// hyprClickMods is hyprClick with mods ("SHIFT", "CTRL") held.
+func hyprClickMods(ctx context.Context, class, mods string, p image.Point, button int) {
 	go func() {
 		for _, arg := range []string{
 			fmt.Sprintf("hl.dsp.cursor.move({ x = %d, y = %d })", p.X-1, p.Y),
 			fmt.Sprintf("hl.dsp.cursor.move({ x = %d, y = %d })", p.X, p.Y),
-			fmt.Sprintf("hl.dsp.send_shortcut({ mods = '', key = 'mouse:%d', window = 'class:%s' })", button, class),
+			fmt.Sprintf("hl.dsp.send_shortcut({ mods = '%s', key = 'mouse:%d', window = 'class:%s' })", mods, button, class),
 			// The release reaches the window with the next motion.
 			fmt.Sprintf("hl.dsp.cursor.move({ x = %d, y = %d })", p.X+1, p.Y),
 		} {

@@ -3,10 +3,9 @@ package gtkui
 import (
 	"context"
 	"image"
-	"math"
 	"time"
 
-	coreglib "github.com/diamondburned/gotk4/pkg/core/glib"
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -163,26 +162,6 @@ func chatHeaderMenuItems(h *Host, chat model.Chat) []chatHeaderMenuItem {
 	return items
 }
 
-func (v *ChatView) ensureHeaderMenu() *gtk.Popover {
-	if v.headerMenu != nil {
-		return v.headerMenu
-	}
-	for _, e := range v.header {
-		if e.id == headerInfo {
-			v.headerMenu = guardPopover(gtk.NewPopover())
-			v.headerMenu.AddCSSClass("chat-menu")
-			v.headerMenu.AddCSSClass("header-chat-menu")
-			v.headerMenu.SetHasArrow(false)
-			v.headerMenu.SetPosition(gtk.PosBottom)
-			v.headerMenu.SetHAlign(gtk.AlignEnd)
-			v.headerMenu.SetParent(e.widget)
-			repeatEntrance(v.headerMenu)
-			break
-		}
-	}
-	return v.headerMenu
-}
-
 func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 	if h == nil || h.chat == nil {
 		return
@@ -192,64 +171,56 @@ func toggleChatHeaderMenu(h *Host, chat model.Chat) {
 		v.headerMenu.Popdown()
 		return
 	}
-	p := v.ensureHeaderMenu()
-	if p == nil {
+	v.openHeaderMenu(h, chat, nil, 0, 0)
+}
+
+// rightClickMenu opens the same menu with a right click on w. Messages take
+// theirs first, and do not answer while some are being selected.
+func (v *ChatView) rightClickMenu(w gtk.Widgetter) {
+	click := gtk.NewGestureClick()
+	click.SetButton(gdk.BUTTON_SECONDARY)
+	click.ConnectPressed(func(_ int, x, y float64) {
+		h := v.c.host()
+		chat, ok := h.OpenChat()
+		if !ok || !hasChatInfo(chat) || v.selection != nil || eventFromPopover(click, w) {
+			return
+		}
+		click.SetState(gtk.EventSequenceClaimed)
+		v.openHeaderMenu(h, chat, w, x, y)
+	})
+	gtk.BaseWidget(w).AddController(click)
+}
+
+// openHeaderMenu opens the menu of chat at the point x, y of w (nil: under
+// its ⋮ button).
+func (v *ChatView) openHeaderMenu(h *Host, chat model.Chat, w gtk.Widgetter, x, y float64) {
+	if v.headerMenu == nil {
+		for _, e := range v.header {
+			if e.id == headerInfo {
+				v.headerMenu = guardPopover(gtk.NewPopover())
+				v.headerMenu.AddCSSClass("chat-menu")
+				v.headerMenu.AddCSSClass("header-chat-menu")
+				v.headerMenu.SetHasArrow(false)
+				v.headerMenu.SetParent(e.widget)
+				repeatEntrance(v.headerMenu)
+				break
+			}
+		}
+	}
+	if v.headerMenu == nil {
 		return
 	}
-	p.SetPosition(gtk.PosBottom)
-	p.SetHAlign(gtk.AlignEnd)
-	p.SetPointingTo(nil)
 	v.showHeaderItems(h, chat, chatHeaderMenuItems(h, chat))
-	showPopover(p)
-}
-
-func (v *ChatView) openHeaderMenuAt(x, y float64) bool {
-	h := v.c.host()
-	if h == nil {
-		return false
+	v.headerMenu.SetPosition(gtk.PosBottom)
+	v.headerMenu.SetHAlign(gtk.AlignEnd)
+	v.headerMenu.SetPointingTo(nil)
+	if w != nil {
+		button := v.headerMenu.Parent()
+		x, y, _ = pointIn(w, button, x, y)
+		area, _ := rectIn(v.rootBox, button)
+		popoverAt(v.headerMenu, menuAtPointer(image.Pt(int(x), int(y)), popoverSize(v.headerMenu), area))
 	}
-	chat, ok := h.OpenChat()
-	if !ok || !hasChatInfo(chat) {
-		return false
-	}
-	items := chatHeaderMenuItems(h, chat)
-	if len(items) == 0 {
-		return false
-	}
-	p := v.ensureHeaderMenu()
-	if p == nil {
-		return false
-	}
-	if p.IsVisible() {
-		p.Popdown()
-	}
-	v.showHeaderItems(h, chat, items)
-	parent := p.Parent()
-	px, py, ok := pointIn(v.rootBox, parent, x, y)
-	area, areaOK := rectIn(v.rootBox, parent)
-	if ok && areaOK {
-		popoverAt(p, menuAtPointer(image.Pt(int(math.Round(px)), int(math.Round(py))), popoverSize(p), area))
-	} else {
-		p.SetPosition(gtk.PosBottom)
-		p.SetHAlign(gtk.AlignEnd)
-		p.SetPointingTo(nil)
-	}
-	showPopover(p)
-	return true
-}
-
-func inBubble(root gtk.Widgetter, x, y float64) bool {
-	top := coreglib.InternObject(gtk.BaseWidget(root)).Native()
-	for w := gtk.BaseWidget(root).Pick(x, y, gtk.PickDefault); w != nil; w = gtk.BaseWidget(w).Parent() {
-		bw := gtk.BaseWidget(w)
-		if coreglib.InternObject(bw).Native() == top {
-			return false
-		}
-		if bw.HasCSSClass("bubble") || bw.HasCSSClass("bubble-wrap") {
-			return true
-		}
-	}
-	return false
+	showPopover(v.headerMenu)
 }
 
 func (v *ChatView) showHeaderItems(h *Host, chat model.Chat, items []chatHeaderMenuItem) {

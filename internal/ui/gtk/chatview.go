@@ -67,7 +67,6 @@ type ChatView struct {
 	header        []headerEntry   // built-in icons and registered actions, in order
 	titleTargets  []gtk.Widgetter // avatar and title text: activatable only with chat info
 	headerMenu    *gtk.Popover
-	headerRight   *gtk.GestureClick
 	banners       []ChatBanner
 	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
 
@@ -188,7 +187,9 @@ func NewChatView(c *Context) *ChatView {
 
 	root := gtk.NewBox(gtk.OrientationVertical, 0)
 	root.AddCSSClass("chat-view")
-	root.Append(v.buildHeader())
+	header := v.buildHeader()
+	v.rightClickMenu(header)
+	root.Append(header)
 	root.Append(v.channelAdvisory())
 	for _, spec := range extensions.banners {
 		b := spec.New(c.host())
@@ -197,6 +198,7 @@ func NewChatView(c *Context) *ChatView {
 	}
 	body := gtk.NewBox(gtk.OrientationVertical, 0)
 	body.Append(v.buildHistory())
+	v.rightClickMenu(v.area)
 	root.ConnectMap(v.mapped)
 	root.ConnectUnmap(v.unmapped)
 	// Unrealize, not destroy: Go keeps a reference to the root, so it is not
@@ -222,20 +224,6 @@ func NewChatView(c *Context) *ChatView {
 
 	v.Root = root
 	v.rootBox = root
-
-	right := gtk.NewGestureClick()
-	right.SetButton(gdk.BUTTON_SECONDARY)
-	right.ConnectPressed(func(_ int, x, y float64) {
-		if eventFromPopover(right, root) || inBubble(root, x, y) {
-			return
-		}
-		if v.openHeaderMenuAt(x, y) {
-			right.SetState(gtk.EventSequenceClaimed)
-		}
-	})
-	root.AddController(right)
-	v.headerRight = right
-
 	return v
 }
 

@@ -79,10 +79,6 @@ func (v *ChatView) messageAt(x, y float64) *timelineRow {
 }
 
 func (v *ChatView) beginSelectionDrag(x, y float64) {
-	v.beginSelectionDragAt(x, y, v.timelineDrag.CurrentEventState())
-}
-
-func (v *ChatView) beginSelectionDragAt(x, y float64, mod gdk.ModifierType) {
 	v.endSelectionDrag()
 	g := v.timelineDrag
 	if !selectableChat(v.ctl.chat) || eventFromPopover(g, v.scroll) {
@@ -92,7 +88,8 @@ func (v *ChatView) beginSelectionDragAt(x, y float64, mod gdk.ModifierType) {
 	if w == nil {
 		return
 	}
-	shortcut := mod&(gdk.ShiftMask|gdk.ControlMask|gdk.MetaMask) != 0
+	mod := g.CurrentEventState()
+	shortcut := mod&(gdk.ControlMask|gdk.MetaMask) != 0
 	if d := g.CurrentEventDevice(); d != nil && gdk.BaseDevice(d).Source() == gdk.SourceTouchscreen {
 		// Touch uses the checkbuttons directly and keeps kinetic scrolling.
 		return
@@ -108,7 +105,7 @@ func (v *ChatView) beginSelectionDragAt(x, y float64, mod gdk.ModifierType) {
 	d := &messageDrag{start: w.msg.ID, y: y}
 	v.selectionDrag = d
 	if v.selection != nil || shortcut {
-		if g.CurrentEvent() != nil && !g.SetState(gtk.EventSequenceClaimed) {
+		if !g.SetState(gtk.EventSequenceClaimed) {
 			v.endSelectionDrag()
 			return
 		}
