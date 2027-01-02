@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/lugvitc/whats4linux/internal/fake"
 	"github.com/lugvitc/whats4linux/internal/model"
 )
@@ -119,6 +120,83 @@ func TestMessageSelectionForward(t *testing.T) {
 			u.chatView.selectMessages(true)
 			if !u.escape() || u.chatView.selection != nil {
 				failf("Escape did not leave selection")
+			}
+			return true
+		}},
+	)...)
+}
+
+func TestShiftClickStartsMessageSelection(t *testing.T) {
+	setupForward(t)
+	registerStatus()
+	registerChatInfo()
+	fb := newM3(t)
+	var rows []*timelineRow
+	bubbleCenter := func(v *ChatView, w *timelineRow) (float64, float64, bool) {
+		r, ok := rectIn(w.bubble, v.scroll)
+		if !ok {
+			return 0, 0, false
+		}
+		return float64(r.Min.X + r.Dx()/2), float64(r.Min.Y + r.Dy()/2), true
+	}
+	runUISteps(t, fb, Options{Width: 1200, Height: 850, Theme: "dark"}, steps(
+		patient(stepLoaded, 3), stepOpen(fake.M3DirectID),
+		uiStep{"pick two visible messages", func(u *ui) bool {
+			v := u.chatView
+			rows = nil
+			for _, row := range v.rows {
+				if w := v.bound[row.Key]; w != nil && w.msg != nil && selectableMessage(*w.msg) && rowOnScreen(v, w) {
+					rows = append(rows, w)
+				}
+			}
+			return len(rows) >= 3
+		}},
+		uiStep{"plain click on bubble does not select", func(u *ui) bool {
+			v := u.chatView
+			x, y, ok := bubbleCenter(v, rows[0])
+			if !ok {
+				failf("no bubble bounds")
+				return true
+			}
+			v.beginSelectionDragAt(x, y, 0)
+			v.endSelectionDrag()
+			if v.selection != nil {
+				failf("plain click on bubble started selection")
+			}
+			return true
+		}},
+		uiStep{"shift+click starts selection", func(u *ui) bool {
+			v := u.chatView
+			first := rows[0]
+			x, y, ok := bubbleCenter(v, first)
+			if !ok {
+				failf("no bubble bounds")
+				return true
+			}
+			v.beginSelectionDragAt(x, y, gdk.ShiftMask)
+			v.endSelectionDrag()
+			if v.selection == nil {
+				failf("shift+click did not start selection")
+				return true
+			}
+			if v.selection.anchor != first.msg.ID || len(v.selectedMessages()) != 1 || v.selectedMessages()[0].ID != first.msg.ID {
+				failf("anchor=%q selected=%d", v.selection.anchor, len(v.selectedMessages()))
+			}
+			return true
+		}},
+		uiStep{"second shift+click extends range", func(u *ui) bool {
+			v := u.chatView
+			last := rows[len(rows)-1]
+			x, y, ok := bubbleCenter(v, last)
+			if !ok {
+				failf("no bubble bounds")
+				return true
+			}
+			v.beginSelectionDragAt(x, y, gdk.ShiftMask)
+			v.endSelectionDrag()
+			got := v.selectedMessages()
+			if len(got) < 3 {
+				failf("shift+click range selected %d messages, want >= 3", len(got))
 			}
 			return true
 		}},

@@ -67,6 +67,7 @@ type ChatView struct {
 	header        []headerEntry   // built-in icons and registered actions, in order
 	titleTargets  []gtk.Widgetter // avatar and title text: activatable only with chat info
 	headerMenu    *gtk.Popover
+	headerRight   *gtk.GestureClick
 	banners       []ChatBanner
 	area          gtk.Widgetter // timeline overlay (Host.ChatArea)
 
@@ -221,6 +222,20 @@ func NewChatView(c *Context) *ChatView {
 
 	v.Root = root
 	v.rootBox = root
+
+	right := gtk.NewGestureClick()
+	right.SetButton(gdk.BUTTON_SECONDARY)
+	right.ConnectPressed(func(_ int, x, y float64) {
+		if eventFromPopover(right, root) || inBubble(root, x, y) {
+			return
+		}
+		if v.openHeaderMenuAt(x, y) {
+			right.SetState(gtk.EventSequenceClaimed)
+		}
+	})
+	root.AddController(right)
+	v.headerRight = right
+
 	return v
 }
 
