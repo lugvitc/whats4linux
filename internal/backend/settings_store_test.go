@@ -57,15 +57,17 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 	}
 	// Every key constant is written; none is the switch's.
 	m := settingsToMap(nil, m6sTestCustom())
+	want := 0
 	for _, k := range []string{keyTheme, keyThemeColors, keyReadReceipts, keyBlockUnknown, keyDisableLinkPreviews,
 		keyShowPreviews, keyShowReactionNotifications, keyStatusReactions, keyCallNotifications, keyIncomingCallSounds,
-		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartInTray, keyStartAtLogin, keyMinimizeToTray, keyTrayIcon, keyLanguage, keyFontScale,
-		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
+		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyTrayIcon, keyLanguage, keyFontScale,
+		keySpellCheck, keyStartInTray, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %s not written", k)
 		}
+		want++
 	}
-	if len(m) != 28 {
+	if len(m) != want {
 		t.Errorf("%d keys written", len(m))
 	}
 	// MessageNotifications off is not read back from the map.
