@@ -517,9 +517,16 @@ func (v *ChatView) updateLatest() {
 	}
 	// Float over history without changing the reader's viewport. At the
 	// live edge, reserve the bubble's height so the last message slides up.
-	reserve := v.follows(g)
-	if v.typingBubble.RevealChild() && reserve != v.list.HasCSSClass("with-typing") {
-		v.setTypingSpace(reserve)
+	// Hysteresis prevents toggling .with-typing from oscillating the list
+	// height right across the follows() threshold.
+	if v.typingBubble.RevealChild() {
+		has := v.list.HasCSSClass("with-typing")
+		gap := g.upper - (g.value + g.page)
+		if !has && v.follows(g) {
+			v.setTypingSpace(true)
+		} else if has && !v.follows(g) && gap > 80 {
+			v.setTypingSpace(false)
+		}
 	}
 }
 
@@ -1295,7 +1302,7 @@ func (v *ChatView) keepBottom() bool {
 	switch {
 	case g.upper == prev.upper && g.page == prev.page:
 		v.stick = !v.detached && v.followAt(g) // a detached window has no bottom to follow
-	case v.stick && g.upper-(g.value+g.page) > 0.5:
+	case v.stick && !v.userScroll.settling && v.userScroll.carryTick == 0 && !v.userScroll.fingers && !v.userScroll.dragging && g.upper-(g.value+g.page) > 0.5:
 		if g.page != prev.page {
 			// Keep GTK's row anchor at the end during a viewport resize.
 			v.scrollEnd()
@@ -1380,6 +1387,7 @@ func (v *ChatView) scrollEnd() {
 	v.userScroll.leaving = false
 	if n := v.keys.NItems(); n > 0 {
 		v.list.ScrollTo(n-1, gtk.ListScrollNone, nil)
+		return
 	}
 	if upper, page := v.adj.Upper(), v.adj.PageSize(); upper > page {
 		v.adj.SetValue(upper - page)
@@ -1421,6 +1429,9 @@ func (v *ChatView) timelineKey(keyval uint) bool {
 // view is near an end (a scroll gesture, a scrolling key, a drag, an
 // overshoot).
 func (v *ChatView) userScrolled() {
+	if v.pinning > 0 {
+		v.stopPin()
+	}
 	if v.revealTick != 0 {
 		v.stopReveal()
 		v.pagingHeld = false
