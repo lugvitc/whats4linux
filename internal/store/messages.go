@@ -291,7 +291,7 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 	if err := validKey(chatJID, id); err != nil {
 		return err
 	}
-	return s.write(func(tx *sql.Tx) error {
+	if err := s.write(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`UPDATE messages SET deleted = 1, text = '' WHERE chat_jid = ? AND id = ?`, chatJID, id)
 		if err != nil {
 			return err
@@ -307,7 +307,12 @@ func (s *Store) MarkDeleted(chatJID, id string) error {
 		}
 		_, err = tx.Exec(`DELETE FROM starred_messages WHERE chat_jid = ? AND message_id = ?`, chatJID, id)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	// Flush the revoked row's old page images out of the WAL.
+	s.checkpointWAL()
+	return nil
 }
 
 // SetStatus advances the status of the listed messages. It never downgrades,

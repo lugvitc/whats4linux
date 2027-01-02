@@ -167,6 +167,9 @@ func (s *Store) deleteMessagesFull(chatJID string, ids []string, sync bool) (Del
 		return DeleteResult{}, err
 	}
 	s.removeUnreferencedImages(images)
+	// Truncate the WAL so the deleted rows do not remain recoverable in
+	// data.db-wal (secure_delete only zeroes pages as they are reused).
+	s.checkpointWAL()
 	return res, nil
 }
 

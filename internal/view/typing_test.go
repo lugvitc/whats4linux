@@ -242,3 +242,23 @@ func TestTypingBubbleParticipants(t *testing.T) {
 		t.Fatalf("after Alice expires: %v", got)
 	}
 }
+
+func TestTyperNameIsolation(t *testing.T) {
+	bidiOnly := func(string) string { return "\u202e\u2066\u2069" }
+	// A name made only of bidi controls isolates to "" and falls through to
+	// the phone number for a phone JID (issue #149).
+	if got := typerName(bidiOnly, "919876543210@s.whatsapp.net"); got != "+919876543210" {
+		t.Fatalf("bidi phone fallback = %q", got)
+	}
+	// Non-phone JIDs fall back to the generic label.
+	if got := typerName(bidiOnly, "120363@g.us"); got != "Someone" {
+		t.Fatalf("bidi group fallback = %q", got)
+	}
+	if got := typerName(nil, "120363@g.us"); got != "Someone" {
+		t.Fatalf("nil names = %q", got)
+	}
+	// An ordinary name passes through unchanged (LTR needs no wrapper).
+	if got := typerName(func(string) string { return "Alice" }, "a@s.whatsapp.net"); got != "Alice" {
+		t.Fatalf("ordinary name = %q", got)
+	}
+}

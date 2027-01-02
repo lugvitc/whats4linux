@@ -42,10 +42,10 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install GTK and media dependencies
         run: ./scripts/install-linux-deps.sh
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26'
           cache-dependency-path: |
@@ -66,7 +66,7 @@ jobs:
           (cd systray && go test -trimpath ./...)
       - name: Package Linux x86-64
         run: ./scripts/build-appimage.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: build/bin/Whats4Linux-Linux-x86_64.AppImage
           archive: false
@@ -83,10 +83,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: DeterminateSystems/determinate-nix-action@v3
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
       - name: Evaluate both Linux architectures and build the native check
         run: |
           nix flake check --all-systems --no-build --no-write-lock-file
@@ -115,7 +115,7 @@ jobs:
       IMAGE: ${{ matrix.image }}
       ARTIFACT: ${{ matrix.artifact }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -140,12 +140,12 @@ jobs:
           if [[ "$FORMAT" == rpm ]]; then
             install -Dm644 "$stage/Whats4Linux-Fedora.src.rpm" build/bin/Whats4Linux-Fedora.src.rpm
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: build/bin/${{ matrix.artifact }}
           archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: matrix.format == 'rpm' && inputs.variant == 'release' && !contains(inputs.version, '-')
         with:
           path: build/bin/Whats4Linux-Fedora.src.rpm
@@ -163,8 +163,8 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git xvfb xauth dbus
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Whats4Linux-Linux-x86_64.AppImage
           skip-decompress: true
@@ -176,11 +176,11 @@ jobs:
     timeout-minutes: 45
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26'
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: UCRT64
           path-type: inherit
@@ -216,7 +216,7 @@ jobs:
         working-directory: build/bin/Whats4Linux
         run: 7z a -tzip ../Whats4Linux-Windows-x64.zip .
       # Upload the portable ZIP first: an installer failure must not withhold it.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           archive: false
           path: build/bin/Whats4Linux-Windows-x64.zip
@@ -269,7 +269,7 @@ jobs:
           if (-not (Test-Path (Join-Path $data 'sentinel.txt'))) { throw 'silent uninstall deleted account data' }
           if (-not (Test-Path (Join-Path $cache 'sentinel.txt'))) { throw 'silent uninstall deleted the cache' }
           Write-Host 'Installer smoke test passed'
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           archive: false
           path: build/bin/Whats4Linux-Setup-x64.exe

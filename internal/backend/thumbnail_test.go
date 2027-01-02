@@ -237,3 +237,11 @@ func TestOrientationParsing(t *testing.T) {
 		t.Error("unavailable marker")
 	}
 }
+
+func TestGenerateThumbnailRejectsOversizedSide(t *testing.T) {
+	// One side over the max side but within the pixel budget.
+	data := pngIHDR(16777216, 1)
+	if thumb := generateThumbnail(data, "image/png"); thumb != nil {
+		t.Fatal("expected nil thumbnail for oversized side")
+	}
+}

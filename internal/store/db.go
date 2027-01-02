@@ -103,6 +103,7 @@ func Open(path string, opts ...Option) (*Store, error) {
 	q.Set("_foreign_keys", "1")
 	q.Set("_busy_timeout", "5000")
 	q.Set("_txlock", "immediate")
+	q.Set("_secure_delete", "1")
 	dsn := "file:" + url.PathEscape(path) + "?" + q.Encode()
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -240,6 +241,26 @@ func (s *Store) Close() error {
 	s.mu.Unlock()
 	<-s.done
 	return errors.Join(s.advanceOne.Close(), s.saveMessage.Close(), s.db.Close())
+}
+
+// checkpointWAL runs a best-effort TRUNCATE checkpoint so deleted or revoked
+// content (which secure_delete zeroes in pages) does not linger in the -wal
+// file after a bulk delete or revoke. It must not run inside a transaction.
+// A busy database simply leaves the WAL in place until the next checkpoint;
+// callers never fail because of this.
+func (s *Store) checkpointWAL() {
+	if s == nil || s.db == nil {
+		return
+	}
+	s.mu.RLock()
+	closed := s.closed
+	s.mu.RUnlock()
+	if closed {
+		return
+	}
+	var busy, logFrames, checkpointed int
+	_ = s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).
+		Scan(&busy, &logFrames, &checkpointed)
 }
 
 func (s *Store) runWriter() {

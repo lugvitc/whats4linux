@@ -658,8 +658,12 @@ func TestLogoutWhileOffline(t *testing.T) {
 	next := newFakeWA()
 	b.newSession = func() (*session, error) { return b.openTestSession(next) }
 
-	if err := b.Logout(context.Background()); err != nil {
-		t.Fatalf("offline logout: %v", err)
+	logoutErr := b.Logout(context.Background())
+	if logoutErr == nil {
+		t.Fatal("offline logout should report the failed unlink")
+	}
+	if !errors.Is(logoutErr, model.ErrDeviceUnlinkFailed) {
+		t.Fatalf("offline logout error %v must wrap ErrDeviceUnlinkFailed", logoutErr)
 	}
 	checkWiped(t, gone, kept)
 	dials := fk.count("ConnectContext")

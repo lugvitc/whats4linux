@@ -222,6 +222,11 @@ func TestPinNoticeText(t *testing.T) {
 	if got := PinNoticeText(model.Message{}, false, "  "); got != "Someone pinned a message" {
 		t.Fatalf("%q", got)
 	}
+	// A name made only of bidi controls isolates to empty -> generic label,
+	// never a leading-space " pinned a message".
+	if got := PinNoticeText(model.Message{}, false, "\u202e\u2066\u2069"); got != "Someone pinned a message" {
+		t.Fatalf("bidi-only name: %q", got)
+	}
 	got := PinNoticeText(model.Message{}, false, strings.Repeat("é", 500)+"\xff")
 	if !strings.HasSuffix(got, "… pinned a message") || len(got) > maxNoticeName+40 {
 		t.Fatalf("long: %d", len(got))

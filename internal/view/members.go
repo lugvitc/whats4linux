@@ -182,5 +182,9 @@ func GroupCreatedLabel(owner string, at time.Time) string {
 	if owner = strings.TrimSpace(owner); owner == "" {
 		return i18n.Tf("Group created on %s at %s", day, clock)
 	}
+	owner = isolateName(owner)
+	if owner == "" {
+		return i18n.Tf("Group created on %s at %s", day, clock)
+	}
 	return i18n.Tf("Group created by %s, on %s at %s", owner, day, clock)
 }

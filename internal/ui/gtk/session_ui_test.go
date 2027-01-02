@@ -17,6 +17,16 @@ func TestLogoutFailureToast(t *testing.T) {
 	if got := logoutFailureToast(errors.New("backend: not ready")); got != toastLogoutFailed {
 		t.Fatalf("plain failure: %q", got)
 	}
+	// A failed server unlink after the local wipe is a specific warning,
+	// not the generic "couldn't log out" (issue #148).
+	if got := logoutFailureToast(fmt.Errorf("unlink: %w", model.ErrDeviceUnlinkFailed)); got != toastDeviceUnlinkFailed {
+		t.Fatalf("unlink warning: %q", got)
+	}
+	// Restart-needed stays the higher-priority message when both occur.
+	both := errors.Join(model.ErrRestartNeeded, model.ErrDeviceUnlinkFailed)
+	if got := logoutFailureToast(both); got != toastRestartNeeded {
+		t.Fatalf("restart priority: %q", got)
+	}
 }
 
 // I4: the list counts the open chat's messages only while the window is

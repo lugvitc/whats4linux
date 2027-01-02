@@ -22,7 +22,7 @@ func TestSaveMediaAs(t *testing.T) {
 	seedMedia(t, b, "doc", model.KindDocument, store.Media{Mimetype: "application/pdf", FileName: "r.pdf", FileSHA256: sha32(1)})
 	dir := t.TempDir()
 
-	// Download needed first, then a 0644 copy.
+	// Download needed first, then a 0600 copy.
 	dest := filepath.Join(dir, "r.pdf")
 	if err := b.SaveMediaAs(ctx, mchat, "doc", dest); err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestSaveMediaAs(t *testing.T) {
 		t.Fatal("not downloaded first")
 	}
 	info, err := os.Stat(dest)
-	if err != nil || info.Mode().Perm() != 0o644 {
+	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal(info, err)
 	}
 	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {

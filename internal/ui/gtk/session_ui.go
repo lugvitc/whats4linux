@@ -28,16 +28,22 @@ const (
 
 // Logout outcomes shown as toasts.
 const (
-	toastLogoutFailed  = "Couldn't log out"
-	toastRestartNeeded = "Logged out. Restart " + appName + " to log in again."
+	toastLogoutFailed       = "Couldn't log out"
+	toastRestartNeeded      = "Logged out. Restart " + appName + " to log in again."
+	toastDeviceUnlinkFailed = "Signed out on this device, but it could not be unlinked from the server. Remove it from Linked Devices in WhatsApp on your phone."
 )
 
 // logoutFailureToast is the toast for a failed Logout: a logout that wiped
 // the account but could not open a fresh session did log out (the login
-// page explains a restart is needed), anything else left it logged in.
+// page explains a restart is needed); a failed server unlink after the
+// local wipe is a warning to revoke the device from the phone; anything
+// else left it logged in.
 func logoutFailureToast(err error) string {
 	if errors.Is(err, model.ErrRestartNeeded) {
 		return toastRestartNeeded
+	}
+	if errors.Is(err, model.ErrDeviceUnlinkFailed) {
+		return toastDeviceUnlinkFailed
 	}
 	return toastLogoutFailed
 }

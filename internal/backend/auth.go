@@ -160,12 +160,24 @@ func (b *Backend) Logout(ctx context.Context) error {
 		_ = leaveCall(v) // while the other side can still be told, and before waiting for anybody
 	}
 	uctx, cancel := context.WithTimeout(ctx, unlinkTimeout)
-	err = client.Logout(uctx)
+	unlinkErr := client.Logout(uctx)
 	cancel()
-	if err != nil {
-		b.log.Warnf("logout: unlink failed, wiping local data anyway: %v", err)
+	if unlinkErr != nil {
+		b.log.Warnf("logout: unlink failed, wiping local data anyway: %v", unlinkErr)
+		// Local logout still proceeds; tag the failure so the UI shows the
+		// "remove this device from Linked Devices" warning, not a generic
+		// logout failure (issue #148).
+		unlinkErr = errors.Join(model.ErrDeviceUnlinkFailed, unlinkErr)
 	}
-	return b.resetSession()
+	resetErr := b.resetSession()
+	switch {
+	case unlinkErr != nil && resetErr != nil:
+		return errors.Join(unlinkErr, resetErr)
+	case unlinkErr != nil:
+		return unlinkErr
+	default:
+		return resetErr
+	}
 }
 
 // remoteLogout resets the session after whatsmeow reported it logged out

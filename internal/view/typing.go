@@ -174,7 +174,9 @@ func (s *TypingState) allRecording(now time.Time) bool {
 
 func typerName(names func(string) string, jid string) string {
 	if names != nil {
-		if n := strings.TrimSpace(names(jid)); n != "" {
+		// Isolate after trimming; a name consisting only of bidi controls
+		// isolates to "" and must fall through to the phone/generic label.
+		if n := isolateName(strings.TrimSpace(names(jid))); n != "" {
 			return n
 		}
 	}

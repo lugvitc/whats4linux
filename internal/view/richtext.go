@@ -336,9 +336,11 @@ func previewRich(c model.Chat, name NameFunc, formatLabel func(string) string) (
 		spans = shiftSpans(spans, len(prefix))
 	}
 	if c.Kind == model.ChatGroup && !c.LastFromMe && c.LastSender != "" {
-		prefix := c.LastSender + ": "
-		text = prefix + text
-		spans = shiftSpans(spans, len(prefix))
+		if n := isolateName(c.LastSender); n != "" {
+			prefix := n + ": "
+			text = prefix + text
+			spans = shiftSpans(spans, len(prefix))
+		}
 	}
 	return text, textStyleOnly(spans)
 }
