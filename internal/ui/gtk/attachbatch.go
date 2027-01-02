@@ -298,6 +298,7 @@ func (b *attachmentBatch) render() {
 			button.AddCSSClass("selected")
 		}
 		button.SetTooltipText(file.item.Name)
+		setAccessibleLabel(button, file.item.Name)
 		button.ConnectClicked(func() { b.selectFile(index) })
 		if pictureKind(file.item.Att.Kind) {
 			pic := gtk.NewPicture()

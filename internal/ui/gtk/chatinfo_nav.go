@@ -131,6 +131,7 @@ func (n *infoNavStack) Push(title string, body gtk.Widgetter, onPop func()) {
 	back := gtk.NewButton()
 	back.AddCSSClass("info-nav-back")
 	back.SetTooltipText(i18n.T("Back"))
+	setAccessibleLabel(back, i18n.T("Back"))
 	back.SetChild(newIcon(iconGoBack, backIconSize, ""))
 	back.ConnectClicked(n.Pop)
 

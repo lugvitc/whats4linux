@@ -164,15 +164,16 @@ window.main-window.dark {
   color: @dark_text;
 }
 
-/* Each new toast rises 8px into place (ui.toast replays it). */
+/* Each new toast rises into place with a snappy fast-arrive curve
+ * (ui.toast replays it). */
 @keyframes toast-rise {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
 @keyframes toast-rise-again {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
 
-.toast.motion-in { animation: toast-rise 160ms ease-out; }
-.toast.motion-again { animation: toast-rise-again 160ms ease-out; }
+.toast.motion-in { animation: toast-rise 120ms ease-out; }
+.toast.motion-again { animation: toast-rise-again 120ms ease-out; }

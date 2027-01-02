@@ -10,17 +10,17 @@ popover.message-menu > contents {
 }
 
 popover.chat-menu.motion-in > contents,
-popover.message-menu.motion-in > contents { animation: menu-open 160ms ease-out; }
+popover.message-menu.motion-in > contents { animation: menu-open 90ms ease-out; }
 popover.chat-menu.motion-again > contents,
-popover.message-menu.motion-again > contents { animation: menu-open-again 160ms ease-out; }
+popover.message-menu.motion-again > contents { animation: menu-open-again 90ms ease-out; }
 
 @keyframes menu-open {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 @keyframes menu-open-again {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 popover.message-menu > contents { min-width: 224px; }
