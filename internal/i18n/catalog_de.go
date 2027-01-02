@@ -143,6 +143,7 @@ func init() {
 		"April":               "April",
 		"Archived":            "Archiviert",
 		"Ask a question":      "Frage stellen",
+		"Ask where to save single files":     "Speicherort für einzelne Downloads erfragen",
 		"Attach":              "Anhängen",
 		"Attachments":         "Anhänge",
 		"Attendees will be notified of your event update.": "Die Teilnehmer werden über die Aktualisierung der Veranstaltung benachrichtigt.",

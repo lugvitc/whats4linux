@@ -608,6 +608,28 @@ func TestSaveDialogEndsAtLogout(t *testing.T) {
 	}
 }
 
+func TestAskDownloadLocation(t *testing.T) {
+	e := newSaveEnv(t)
+	prefs := e.h.Prefs()
+	prefs.AskDownloadLocation = true
+	e.h.ApplyPrefs(prefs)
+	m := readyDoc("d1", "report.pdf")
+	e.dialogErr = context.Canceled
+	saveToDownloads(e.h, model.Chat{}, m)
+	saveToDownloads(e.h, model.Chat{}, m)
+	e.until(t, func() bool { return len(e.dialogs) > 0 })
+	if len(e.toasts) != 0 || e.svc.fetches != 0 || len(e.svc.savedTo()) != 0 || len(mediaSavesFor(e.h).busy) != 0 {
+		t.Fatal("dismissed download fetched, saved, notified or remained busy")
+	}
+	e.dialogErr = nil
+	e.dialogPath = filepath.Join(e.dir, "renamed.pdf")
+	saveToDownloads(e.h, model.Chat{}, m)
+	e.until(t, func() bool { return len(e.toasts) > 0 })
+	if len(e.dialogs) != 2 || !slices.Equal(e.svc.savedTo(), []string{e.dialogPath}) {
+		t.Fatalf("dialogs %v, saved %v", e.dialogs, e.svc.savedTo())
+	}
+}
+
 func TestSaveAsFlows(t *testing.T) {
 	e := newSaveEnv(t)
 	m := readyDoc("d1", "report.pdf")

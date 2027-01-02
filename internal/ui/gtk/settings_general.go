@@ -41,6 +41,10 @@ func settingsGeneralRows(*Host) []settingsRow {
 			func(s *model.Settings, i int) { s.TrayIcon = model.TrayIcons[i] }))
 	}
 
+	rows = append(rows, settingsToggleRow("ask-download-location", i18n.T("Ask where to save single files"), "",
+		func(s model.Settings) bool { return s.AskDownloadLocation },
+		func(s *model.Settings, on bool) { s.AskDownloadLocation = on }, settingsToggleOpts{}))
+
 	langs := languageOptions()
 	names := make([]string, len(langs))
 	for i, l := range langs {

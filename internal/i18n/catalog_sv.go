@@ -200,6 +200,7 @@ func init() {
 		"April":               "april",
 		"Archived":            "Arkiverad",
 		"Ask a question":      "Ställ en fråga",
+		"Ask where to save single files":     "Fråga var enskilda hämtningar ska sparas",
 		"Attach":              "Bifoga",
 		"Attachments":         "Bilagor",
 		"Attendees will be notified of your event update.": "Deltagarna får en avisering om din uppdatering av händelsen.",

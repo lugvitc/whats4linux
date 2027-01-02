@@ -30,6 +30,7 @@ const (
 	keyIncomingMessageSound      = "incomingMessageSound"
 	keyIncomingMessageSoundFile  = "incomingMessageSoundFile"
 	keyOutgoingSounds            = "outgoingSounds"
+	keyAskDownloadLocation       = "askDownloadLocation"
 	keyStartAtLogin              = "startAtLogin"
 	keyMinimizeToTray            = "minimizeToTray"
 	keyTrayIcon                  = "trayIcon"
@@ -56,6 +57,7 @@ func settingsSvcBools(s *model.Settings) map[string]*bool {
 		keyIncomingCallSounds:        &s.IncomingCallSounds,
 		keyIncomingSounds:            &s.IncomingSounds,
 		keyOutgoingSounds:            &s.OutgoingSounds,
+		keyAskDownloadLocation:       &s.AskDownloadLocation,
 		keyStartAtLogin:              &s.StartAtLogin,
 		keyMinimizeToTray:            &s.MinimizeToTray,
 		keySpellCheck:                &s.SpellCheck,
