@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,6 +80,57 @@ func TestLoadSettingsReadError(t *testing.T) {
 	}
 	if GetSettings()["theme"] != "dark" {
 		t.Fatal("read error changed the current settings")
+	}
+}
+
+func TestLoadSettingsHardening(t *testing.T) {
+	dir := withConfigDir(t)
+	if err := LoadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	settingsInstance.data["theme"] = "dark"
+	path := filepath.Join(dir, "app_settings.json")
+
+	// Symlink refused; current settings untouched.
+	target := filepath.Join(t.TempDir(), "secret.json")
+	if err := os.WriteFile(target, []byte(`{"theme":"leaked"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("symlink app_settings.json: %v, want ErrSymlink", err)
+	}
+	if GetSettings()["theme"] != "dark" {
+		t.Fatal("symlink error changed current settings")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	// Oversized file refused; current settings untouched.
+	big := append([]byte(`{"theme":"big","pad":"`), bytes.Repeat([]byte("x"), maxAppSettingsFile)...)
+	big = append(big, '"', '}')
+	if err := os.WriteFile(path, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversized app_settings.json: %v, want ErrTooLarge", err)
+	}
+	if GetSettings()["theme"] != "dark" {
+		t.Fatal("oversized error changed current settings")
+	}
+
+	// Malformed JSON falls back to defaults without error/panic.
+	if err := os.WriteFile(path, []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(); err != nil {
+		t.Fatalf("malformed app_settings.json returned error: %v", err)
+	}
+	if len(GetSettings()) != 0 {
+		t.Fatalf("expected defaults for malformed JSON, got %+v", GetSettings())
 	}
 }
 

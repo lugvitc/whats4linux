@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -35,14 +36,18 @@ var settingsInstance = &settings{
 	data: make(map[string]any),
 }
 
+// maxAppSettingsFile bounds app_settings.json (matches cmd.bootPrefsMax).
+const maxAppSettingsFile = 1 << 20
+
 // LoadSettings reads app_settings.json from the config dir (a missing or
-// unparsable file means defaults). A read error leaves the current settings intact.
+// unparsable file means defaults). A read error (including a symlink,
+// non-regular, or oversized file) leaves the current settings intact.
 func LoadSettings() error {
 	settingsInstance.mu.Lock()
 	defer settingsInstance.mu.Unlock()
 	path := filepath.Join(misc.ConfigDir, "app_settings.json")
-	raw, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	raw, err := readRegularFileNoFollow(path, maxAppSettingsFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	data := map[string]any{}

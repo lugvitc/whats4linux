@@ -31,8 +31,10 @@ const MaxCustomCSSFile = 4 << 20 // bytes
 // symbolic link: the stylesheet is never read or written through one.
 var ErrSymlink = errors.New("settings: refusing to follow a symlink")
 
-// ErrTooLarge is returned for a custom stylesheet over MaxCustomCSSFile.
-var ErrTooLarge = errors.New("settings: custom CSS file too large")
+// ErrTooLarge is returned when a settings or custom.css file exceeds the
+// limit for its kind (MaxCustomCSSFile for custom.css, maxAppSettingsFile
+// and maxSettingsFile for the JSON configs).
+var ErrTooLarge = errors.New("settings: file too large")
 
 // showPreviews caches the preview switch for the notify path (atomic, like
 // notificationsEnabled).
@@ -116,6 +118,53 @@ func customCSSPath() (string, error) {
 	return filepath.Join(misc.ConfigDir, customCSSFile), nil
 }
 
+// readRegularFileNoFollow reads path without following a final symlink,
+// refusing non-regular files and files larger than maxBytes. Missing files
+// return fs.ErrNotExist; symlinks return ErrSymlink; oversized files return
+// ErrTooLarge.
+func readRegularFileNoFollow(path string, maxBytes int64) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	case err != nil:
+		return nil, err
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return nil, fmt.Errorf("%w: %s", ErrSymlink, path)
+	case !fi.Mode().IsRegular():
+		return nil, fmt.Errorf("settings: %s is not a regular file", path)
+	case fi.Size() > maxBytes:
+		return nil, fmt.Errorf("%w: %s", ErrTooLarge, path)
+	}
+	// O_NOFOLLOW refuses a symlink at open (no Lstat/Open race);
+	// O_NONBLOCK keeps a FIFO planted there from blocking the open.
+	f, err := fileopen.NoFollow(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	case errors.Is(err, syscall.ELOOP):
+		return nil, fmt.Errorf("%w: %s", ErrSymlink, path)
+	case err != nil:
+		return nil, err
+	}
+	defer f.Close()
+	fi, err = f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("settings: %s is not a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, fmt.Errorf("%w: %s", ErrTooLarge, path)
+	}
+	return raw, nil
+}
+
 // ReadCustomCSS returns the custom stylesheet: "" when there is none. A
 // symlink is refused (ErrSymlink), as is anything but a regular file or a
 // file over MaxCustomCSSFile (ErrTooLarge).
@@ -126,31 +175,12 @@ func ReadCustomCSS() (string, error) {
 	}
 	cssMu.Lock()
 	defer cssMu.Unlock()
-	// O_NOFOLLOW refuses a symlink at open (no Lstat/Open race);
-	// O_NONBLOCK keeps a FIFO planted there from blocking the open.
-	f, err := fileopen.NoFollow(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	raw, err := readRegularFileNoFollow(path, MaxCustomCSSFile)
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
-	case errors.Is(err, syscall.ELOOP):
-		return "", fmt.Errorf("%w: %s", ErrSymlink, path)
-	case err != nil:
-		return "", err
 	}
-	defer f.Close()
-	fi, err := f.Stat()
 	if err != nil {
 		return "", err
-	}
-	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("settings: %s is not a regular file", path)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, MaxCustomCSSFile+1))
-	if err != nil {
-		return "", err
-	}
-	if len(raw) > MaxCustomCSSFile {
-		return "", ErrTooLarge
 	}
 	return string(raw), nil
 }
