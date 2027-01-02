@@ -209,6 +209,32 @@ func TestRowAtOffset(t *testing.T) {
 	}
 }
 
+// TestRowAtOffsetPrefixEquivalence ensures the cached prefix binary search
+// returns the same row as the linear scan for every offset and pad.
+func TestRowAtOffsetPrefixEquivalence(t *testing.T) {
+	rows := []emoji.LayoutRow{
+		{Kind: emoji.RowLabel}, {Kind: emoji.RowEmojis}, {Kind: emoji.RowEmojis},
+		{Kind: emoji.RowLabel}, {Kind: emoji.RowEmojis}, {Kind: emoji.RowEmojis},
+		{Kind: emoji.RowLabel}, {Kind: emoji.RowEmojis},
+	}
+	base := make([]int, len(rows)+1)
+	for i, r := range rows {
+		base[i+1] = base[i] + rowHeight(r.Kind)
+	}
+	for _, pad := range []int{0, 2, 4, 12} {
+		for y := -1.0; y <= 400; y += 0.5 {
+			want := rowAtOffset(rows, pad, y)
+			got := rowAtOffsetPrefix(base, pad, y)
+			if got != want {
+				t.Fatalf("pad=%d y=%.1f prefix=%d linear=%d", pad, y, got, want)
+			}
+		}
+	}
+	if rowAtOffsetPrefix(nil, 0, 0) != -1 {
+		t.Fatal("empty prefix must return -1")
+	}
+}
+
 func TestGridKeyStep(t *testing.T) {
 	for _, c := range []struct {
 		key    uint

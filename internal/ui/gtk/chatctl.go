@@ -432,11 +432,13 @@ func (k *chatController) apply(ev model.Event) {
 		if ev.ChatID != k.chat.ID || len(ev.MessageIDs) == 0 {
 			return
 		}
+		changed := false
 		if ev.Retry && ev.NewStatus == model.StatusPending {
 			k.msgs = slices.Clone(k.msgs)
 			for i, m := range k.msgs {
 				if m.FromMe && (m.Status == model.StatusFailed || m.Status == model.StatusUnconfirmed) && slices.Contains(ev.MessageIDs, m.ID) {
 					k.msgs[i].Status = model.StatusPending
+					changed = true
 				}
 			}
 			for _, id := range ev.MessageIDs {
@@ -451,8 +453,11 @@ func (k *chatController) apply(ev model.Event) {
 		if k.tryPublishStatus(ev.MessageIDs, ev.NewStatus) {
 			return
 		}
-		k.msgs = view.UpdateStatus(k.msgs, ev.MessageIDs, ev.NewStatus)
-		k.publishIfLoaded(updInPlace)
+		prev := k.msgs
+		k.msgs = view.UpdateStatus(prev, ev.MessageIDs, ev.NewStatus)
+		if changed || len(k.msgs) != len(prev) || (len(k.msgs) > 0 && &k.msgs[0] != &prev[0]) {
+			k.publishIfLoaded(updInPlace)
+		}
 	case model.EventMessageUpdate:
 		// Edits and a send's server time carry the stored message; poll
 		// tallies (no Message) are not shown before polls are.

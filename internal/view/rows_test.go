@@ -259,6 +259,38 @@ func TestConsecutiveInvites(t *testing.T) {
 	}
 }
 
+func TestUpdateStatusNoopReusesSlice(t *testing.T) {
+	cur := []model.Message{
+		{ID: "read", Status: model.StatusRead},
+		{ID: "delivered", Status: model.StatusDelivered},
+	}
+	// A receipt that does not advance either message must return the same
+	// slice so callers can skip the model refresh (issue #179).
+	if got := UpdateStatus(cur, []string{"read", "delivered"}, model.StatusDelivered); &got[0] != &cur[0] {
+		t.Fatal("noop UpdateStatus copied the slice")
+	}
+	// Empty inputs are also no-ops.
+	if got := UpdateStatus(cur, nil, model.StatusRead); &got[0] != &cur[0] {
+		t.Fatal("empty ids copied the slice")
+	}
+	if got := UpdateStatus(nil, []string{"x"}, model.StatusRead); got != nil {
+		t.Fatalf("nil cur = %v, want nil", got)
+	}
+
+	// A real advance copies and mutates only the copy.
+	before := cur[0].Status
+	got := UpdateStatus(cur, []string{"delivered"}, model.StatusRead)
+	if &got[0] == &cur[0] {
+		t.Fatal("advancing UpdateStatus reused the input slice")
+	}
+	if got[1].Status != model.StatusRead {
+		t.Fatalf("status = %v, want Read", got[1].Status)
+	}
+	if cur[1].Status != model.StatusDelivered || cur[0].Status != before {
+		t.Fatal("UpdateStatus mutated the input slice")
+	}
+}
+
 func TestDaySeparator(t *testing.T) {
 	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {

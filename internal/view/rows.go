@@ -268,14 +268,30 @@ func StatusAdvances(cur, next model.MessageStatus) bool {
 }
 
 // UpdateStatus advances the status of the listed messages (see StatusAdvances).
+// The input slice is never mutated. The same slice is returned when no message
+// actually advances, so callers can skip a model refresh on no-op receipts.
 func UpdateStatus(cur []model.Message, ids []string, st model.MessageStatus) []model.Message {
+	if len(cur) == 0 || len(ids) == 0 {
+		return cur
+	}
 	set := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		set[id] = struct{}{}
 	}
-	out := make([]model.Message, len(cur))
-	copy(out, cur)
-	for i := range out {
+	// Find the first message that would advance before copying anything:
+	// receipt bursts often reference messages already at/after the new status.
+	first := -1
+	for i := range cur {
+		if _, ok := set[cur[i].ID]; ok && StatusAdvances(cur[i].Status, st) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return cur
+	}
+	out := slices.Clone(cur)
+	for i := first; i < len(out); i++ {
 		if _, ok := set[out[i].ID]; ok && StatusAdvances(out[i].Status, st) {
 			out[i].Status = st
 		}

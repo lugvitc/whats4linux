@@ -35,6 +35,7 @@ func (v *ChatView) mapped() {
 func (v *ChatView) unmapped() {
 	v.remapped = true
 	v.stopMapReport()
+	v.stopVisibleReport()
 }
 
 // window is the window holding the view (nil when it has none).

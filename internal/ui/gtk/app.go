@@ -108,6 +108,11 @@ type Options struct {
 
 	// prefs are the saved settings loaded by RunOpen (nil = defaults).
 	prefs *model.Settings
+
+	// assetsDir is the pre-extracted embedded-asset cache dir, prepared
+	// before app.Run so first-window construction does not block on disk
+	// I/O. Empty in tests, where newUI extracts assets on demand.
+	assetsDir string
 }
 
 // settingsLoadTimeout bounds loading the saved settings at startup.
@@ -278,6 +283,17 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 	}
 	opts.prefs = loadSavedSettings(b)
 
+	// Extract embedded assets before the GTK main loop starts so the
+	// activate handler / first window is not blocked on cache-dir disk I/O
+	// (issue #174). newUI falls back to doing this itself when empty
+	// (unit/screenshot tests construct the UI without Run).
+	if dir, err := prepareAssets(); err != nil {
+		log.Printf("gtkui: prepare assets: %v", err)
+		return 1
+	} else {
+		opts.assetsDir = dir
+	}
+
 	exit := 0
 	var u *ui
 	app.ConnectActivate(func() {
@@ -392,10 +408,14 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.c.prefsState().cur = prefs
 	u.closeToTray = prefs.MinimizeToTray
 
-	assets, err := prepareAssets()
-	if err != nil {
-		cancel()
-		return nil, err
+	assets := opts.assetsDir
+	if assets == "" {
+		var err error
+		assets, err = prepareAssets()
+		if err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 
 	u.opts.applyAutoRenderer(displayMonitors, os.Setenv) // before the first window is realized
@@ -922,7 +942,21 @@ func (u *ui) startEvents() {
 				if !ok {
 					return
 				}
-				u.poster.post(func() { u.handle(ev) })
+				// Coalesce the events already queued behind this one into a
+				// single idle so a burst schedules one refresh pass, not one
+				// idle per event (issue #167).
+				batch, open := coalesceEvents(events, []model.Event{ev})
+				u.poster.post(func() {
+					for _, e := range batch {
+						if u.poster.isDown() {
+							return
+						}
+						u.handle(e)
+					}
+				})
+				if !open {
+					return
+				}
 			}
 		}
 	}()
