@@ -341,6 +341,16 @@ func previewLabel(class string, lines int) *gtk.Label {
 
 func (p *linkPreviewPart) Root() gtk.Widgetter { return p.root }
 
+func (p *linkPreviewPart) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Msg.ID == next.Msg.ID &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.LinkPreview != nil && prev.Msg.LinkPreview == next.Msg.LinkPreview
+}
+
 // Bind shows b.Msg's preview card; false (hidden) without one.
 func (p *linkPreviewPart) Bind(b BubbleBinding) bool {
 	p.Unbind()

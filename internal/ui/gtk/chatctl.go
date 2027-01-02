@@ -1261,7 +1261,6 @@ func (k *chatController) updateMessage(chatID, id string, f func(model.Message) 
 	msgs[i] = m
 	k.msgs = msgs
 	k.publishIfLoaded(updInPlace)
-	k.s.rebind(k.rowKey(id))
 	return true
 }
 

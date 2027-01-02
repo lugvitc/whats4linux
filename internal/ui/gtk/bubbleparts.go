@@ -57,6 +57,14 @@ type BubblePart interface {
 	Unbind()                   // row recycled or message changed; drop references
 }
 
+// sameBindingPart is an optional interface for parts that only depend on a
+// subset of BubbleBinding fields. When a row rebinds (e.g. an edit, reaction,
+// receipt, or star change), bound parts reporting true skip Unbind/Bind so
+// their widgets, Pango attributes, and media tickets stay intact.
+type sameBindingPart interface {
+	sameBinding(prev, next BubbleBinding) bool
+}
+
 // BubblePartSpec registers a bubble part (registerBubblePart).
 type BubblePartSpec struct {
 	ID          string
@@ -214,12 +222,24 @@ func (rp *rowParts) bind(bubble *gtk.Box, b BubbleBinding) (content *BubblePartS
 		}
 		for i, spec := range ps.specs {
 			if ps.bound[spec.ID] {
-				if a, ok := ps.parts[spec.ID].(*albumPart); ok && rp.last != nil && a.update(*rp.last, b) {
-					content, any = &ps.specs[i], true
-					if spec.BubbleClass != "" {
-						classes = append(classes, spec.BubbleClass)
+				if rp.last != nil {
+					if sp, ok := ps.parts[spec.ID].(sameBindingPart); ok && sp.sameBinding(*rp.last, b) {
+						any = true
+						if spec.BubbleClass != "" {
+							classes = append(classes, spec.BubbleClass)
+						}
+						if BubbleSlot(slot) == SlotContent {
+							content = &ps.specs[i]
+						}
+						continue
 					}
-					continue
+					if a, ok := ps.parts[spec.ID].(*albumPart); ok && a.update(*rp.last, b) {
+						content, any = &ps.specs[i], true
+						if spec.BubbleClass != "" {
+							classes = append(classes, spec.BubbleClass)
+						}
+						continue
+					}
 				}
 				safeCall("bubble part "+spec.ID+" Unbind", ps.parts[spec.ID].Unbind) // message changed or row recycled
 				delete(ps.bound, spec.ID)
@@ -265,6 +285,9 @@ type namesPart interface{ namesChanged() }
 // after the names generation changed; images, posters and the rest keep
 // their binding.
 func (rp *rowParts) rebindNames(b BubbleBinding) {
+	if rp == nil {
+		return
+	}
 	for _, ps := range rp.slots {
 		if ps == nil {
 			continue

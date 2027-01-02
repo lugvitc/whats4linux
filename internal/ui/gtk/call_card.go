@@ -68,6 +68,16 @@ func init() {
 }
 
 func (p *callCard) Root() gtk.Widgetter { return p.root }
+
+func (p *callCard) sameBinding(prev, next BubbleBinding) bool {
+	return prev.Host == next.Host &&
+		prev.Chat.ID == next.Chat.ID &&
+		prev.Chat.Kind == next.Chat.Kind &&
+		prev.Msg.ChatID == next.Msg.ChatID &&
+		prev.Msg.Kind == next.Msg.Kind &&
+		prev.Msg.Deleted == next.Msg.Deleted &&
+		prev.Msg.Text == next.Msg.Text
+}
 func (p *callCard) Bind(b BubbleBinding) bool {
 	title, detail, _ := strings.Cut(b.Msg.Text, "\n")
 	p.title.SetText(title)

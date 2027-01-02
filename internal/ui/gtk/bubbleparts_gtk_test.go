@@ -254,6 +254,66 @@ func TestNoPartsKeepsM2Row(t *testing.T) {
 	}
 }
 
+// samePart is a probePart that skips Unbind/Bind when same returns true.
+type samePart struct {
+	probePart
+	same func(prev, next BubbleBinding) bool
+}
+
+func (p *samePart) sameBinding(prev, next BubbleBinding) bool { return p.same(prev, next) }
+
+// An edit or reaction rebinds only the part whose fields changed; other
+// parts keep their binding (no Unbind/Bind churn).
+func TestBubblePartsSameBindingSkipsUnchanged(t *testing.T) {
+	testUI(t)
+	isolateExtensions(t)
+	var quote, reactions *samePart
+	registerBubblePart(BubblePartSpec{ID: "quote", Slot: SlotQuote, New: func(*Host) BubblePart {
+		quote = &samePart{same: func(prev, next BubbleBinding) bool {
+			return prev.Msg.Quote != nil && prev.Msg.Quote == next.Msg.Quote
+		}}
+		return quote
+	}})
+	registerBubblePart(BubblePartSpec{ID: "reactions", Slot: SlotOverhang, New: func(*Host) BubblePart {
+		reactions = &samePart{same: func(prev, next BubbleBinding) bool {
+			return prev.Msg.Reactions != nil && prev.Msg.Reactions == next.Msg.Reactions
+		}}
+		return reactions
+	}})
+
+	w := newTimelineRow(testRowContext())
+	q := &model.Quote{Text: "q1"}
+	r1 := &model.ReactionSet{}
+	r2 := &model.ReactionSet{}
+	msg := model.Message{ID: "1", ChatID: "c", Kind: model.KindText, Text: "hi", Quote: q, Reactions: r1}
+	w.bind(msgRow(msg), false)
+	if quote.binds != 1 || quote.unbinds != 0 || reactions.binds != 1 || reactions.unbinds != 0 {
+		t.Fatalf("initial: quote %d/%d reactions %d/%d", quote.binds, quote.unbinds, reactions.binds, reactions.unbinds)
+	}
+
+	// Reaction changes: only reactions rebinds; quote stays bound.
+	msg.Reactions = r2
+	w.bind(msgRow(msg), false)
+	if quote.binds != 1 || quote.unbinds != 0 || reactions.binds != 2 || reactions.unbinds != 1 {
+		t.Fatalf("reaction: quote %d/%d reactions %d/%d", quote.binds, quote.unbinds, reactions.binds, reactions.unbinds)
+	}
+
+	// Text edit: neither quote nor reactions rebinds.
+	msg.Text = "edited"
+	msg.Edited = true
+	w.bind(msgRow(msg), false)
+	if quote.binds != 1 || quote.unbinds != 0 || reactions.binds != 2 || reactions.unbinds != 1 {
+		t.Fatalf("edit: quote %d/%d reactions %d/%d", quote.binds, quote.unbinds, reactions.binds, reactions.unbinds)
+	}
+
+	// Quote changes: only quote rebinds; reactions stays bound.
+	msg.Quote = &model.Quote{Text: "q2"}
+	w.bind(msgRow(msg), false)
+	if quote.binds != 2 || quote.unbinds != 1 || reactions.binds != 2 || reactions.unbinds != 1 {
+		t.Fatalf("quote: quote %d/%d reactions %d/%d", quote.binds, quote.unbinds, reactions.binds, reactions.unbinds)
+	}
+}
+
 // sameWidget compares the GObjects behind two widget wrappers.
 func sameWidget(a, b gtk.Widgetter) bool {
 	if a == nil || b == nil {
