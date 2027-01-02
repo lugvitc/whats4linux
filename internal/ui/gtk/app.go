@@ -700,11 +700,11 @@ func (u *ui) build() {
 	mainPage.Append(u.banner.Root)
 	mainPage.Append(paned)
 	u.pages.AddNamed(mainPage, PageMain)
-	start := u.opts.Page
-	if start == "" {
-		start = PageLogin
+	start := model.LoginLoggedOut
+	if u.b.Linked() {
+		start = model.LoginLoggedIn
 	}
-	u.pages.SetVisibleChildName(start)
+	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, "", start))
 
 	u.toastLabel = gtk.NewLabel("")
 	u.toastLabel.AddCSSClass("toast")
@@ -930,13 +930,13 @@ func (u *ui) startEvents() {
 }
 
 // startLogin calls Backend.Login off the main thread. A failure the backend
-// did not report as an event (ErrNotReady) still ends in the error state
-// with a retry, never in a dead "Logged out" screen.
+// did not report as an event (ErrNotReady) still ends on the login page with
+// a retry, never in a dead "Logged out" screen or an empty chat list.
 func (u *ui) startLogin() {
 	go func() {
 		if err := u.b.Login(u.ctx); err != nil && u.ctx.Err() == nil {
 			log.Printf("login: %v", err)
-			u.poster.post(func() { u.login.SetStatus(model.LoginError) })
+			u.poster.post(func() { u.route(model.Event{Type: model.EventStatus, Status: model.LoginError}) })
 		}
 	}()
 }
@@ -1142,6 +1142,7 @@ func (u *ui) loadChats() {
 			u.chatsLoaded = true
 			if err != nil {
 				log.Printf("list chats: %v", err)
+				u.sidebar.ChatsUnreadable()
 				return
 			}
 			u.sidebar.SetChats(chats)

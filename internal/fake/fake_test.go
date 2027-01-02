@@ -619,6 +619,30 @@ func TestLoginImmediateAndErrors(t *testing.T) {
 	}
 }
 
+func TestLinked(t *testing.T) {
+	for scenario, want := range map[string]bool{"": true, "offline": true, "login": false, "login-timeout": false} {
+		if got := newTB(t, Options{Scenario: scenario}).Linked(); got != want {
+			t.Errorf("scenario %q: linked = %v", scenario, got)
+		}
+	}
+	ctx := context.Background()
+	b := newTB(t, Options{LoginDelay: time.Millisecond})
+	if err := b.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if b.Linked() {
+		t.Error("linked after Logout")
+	}
+	if err := b.Login(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for ev := waitEvent(t, b, time.Second); ev.Status != model.LoginLoggedIn; ev = waitEvent(t, b, time.Second) {
+	}
+	if !b.Linked() {
+		t.Error("not linked after the QR code was scanned")
+	}
+}
+
 func TestLoginStopsOnClose(t *testing.T) {
 	b := newTB(t, Options{Scenario: "login", LoginDelay: time.Hour})
 	b.qrEvery = time.Millisecond

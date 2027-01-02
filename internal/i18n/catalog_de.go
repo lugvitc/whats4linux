@@ -412,6 +412,7 @@ func init() {
 		"Couldn’t create this channel. Check your connection and channel eligibility.": "Dieser Kanal konnte nicht erstellt werden. Überprüfe deine Verbindung und die Kanalberechtigung.",
 		"Couldn’t load blocked contacts":                                               "Blockierte Kontakte konnten nicht geladen werden",
 		"Couldn’t load calls":                                                          "Anrufe konnten nicht geladen werden",
+		"Couldn’t load chats":                                                          "Chats konnten nicht geladen werden",
 		"Couldn’t load events":                                                         "Veranstaltungen konnten nicht geladen werden",
 		"Couldn’t load favourites":                                                     "Favoriten konnten nicht geladen werden",
 		"Couldn’t load guests":                                                         "Gäste konnten nicht geladen werden",

@@ -33,6 +33,7 @@ type stubBackend struct {
 	send    func(chatID, text string) (model.Message, error)
 }
 
+func (b *stubBackend) Linked() bool                                { return true }
 func (b *stubBackend) Login(context.Context) error                 { return nil }
 func (b *stubBackend) Logout(context.Context) error                { return nil }
 func (b *stubBackend) Self(context.Context) (model.Profile, error) { return model.Profile{}, nil }

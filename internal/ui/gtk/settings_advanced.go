@@ -267,8 +267,8 @@ func customCSSStartup(h *Host) {
 }
 
 // customCSSToastOnMain shows a startup toast once the chats page is up:
-// toasts are dropped while the login page shows (chatToast), and the
-// stylesheet is often read before the login completes.
+// toasts are dropped while the login page shows (chatToast), and that is the
+// first page until the device is linked.
 func customCSSToastOnMain(h *Host, text string) {
 	if h == nil || h.u == nil || h.u.pages == nil || h.u.pages.VisibleChildName() == PageMain {
 		h.Toast(text)

@@ -44,6 +44,7 @@ func newSidebarBackend() *sidebarBackend {
 	return &sidebarBackend{markedCh: make(chan string, 16)}
 }
 
+func (b *sidebarBackend) Linked() bool                 { return true }
 func (b *sidebarBackend) Login(context.Context) error  { return nil }
 func (b *sidebarBackend) Logout(context.Context) error { return nil }
 func (b *sidebarBackend) Self(context.Context) (model.Profile, error) {
@@ -138,9 +139,12 @@ func TestSidebarWidget(t *testing.T) {
 		t.Fatalf("self avatar = %q/%q visible=%v", s.self.id, s.self.name, self.IsVisible())
 	}
 
-	// Empty until chats arrive.
-	if got := s.body.VisibleChildName(); got != sidebarEmpty || s.empty.Text() != emptyNoChats {
-		t.Fatalf("initial body = %q %q", got, s.empty.Text())
+	// Blank until the chats arrive: nobody knows yet whether there are any.
+	for _, when := range []string{"new", "redrawn"} {
+		if got := s.body.VisibleChildName(); got != sidebarEmpty || s.empty.Text() != "" {
+			t.Fatalf("%s: initial body = %q %q", when, got, s.empty.Text())
+		}
+		s.refresh()
 	}
 
 	s.SetChats(testChats())
@@ -221,6 +225,10 @@ func TestSidebarWidget(t *testing.T) {
 	s.SetChats(nil)
 	if s.ids.NItems() != 0 || s.body.VisibleChildName() != sidebarEmpty || s.empty.Text() != emptyNoChats {
 		t.Fatal("empty list not shown")
+	}
+	s.Reset() // the next account's chats are not known either
+	if s.body.VisibleChildName() != sidebarEmpty || s.empty.Text() != "" {
+		t.Fatalf("after a logout: %q", s.empty.Text())
 	}
 }
 

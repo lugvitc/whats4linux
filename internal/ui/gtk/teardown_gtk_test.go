@@ -6,7 +6,6 @@
 package gtkui
 
 import (
-	"context"
 	"math"
 	"testing"
 
@@ -120,31 +119,16 @@ func TestUIShutdownReleasesDisplay(t *testing.T) {
 	}
 }
 
-// gatedLoginBackend logs in only once release is closed.
-type gatedLoginBackend struct {
-	*extBackend
-	release chan struct{}
-}
-
-func (b gatedLoginBackend) Login(ctx context.Context) error {
-	select {
-	case <-b.release:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return b.extBackend.Login(ctx)
-}
-
 // TestChatsLoadWhileHidden: the chat list loads while the window is
 // hidden (closed to the tray): nothing on the way from login to the list
 // waits for a frame, and a hidden window gets none.
 func TestChatsLoadWhileHidden(t *testing.T) {
 	isolateExtensions(t)
-	b := gatedLoginBackend{newExtBackend(), make(chan struct{})}
+	b := newStartBackend(false)
 	runUISteps(t, b, Options{}, steps(
 		uiStep{"hide", func(u *ui) bool {
 			u.window.SetVisible(false)
-			close(b.release)
+			b.login <- nil
 			return true
 		}},
 		uiStep{"chats loaded while hidden", func(u *ui) bool {

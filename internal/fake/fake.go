@@ -243,6 +243,13 @@ func (b *Backend) Close() error {
 	return nil
 }
 
+// Linked reports whether Login needs no QR code.
+func (b *Backend) Linked() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.needQR
+}
+
 // Login starts the (simulated) login flow.
 func (b *Backend) Login(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {

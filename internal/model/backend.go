@@ -4,6 +4,9 @@ import "context"
 
 // Auth is the account half of the backend contract.
 type Auth interface {
+	// Linked reports whether the device is linked to an account, which
+	// tells what to show before Login has answered. It does no I/O.
+	Linked() bool
 	// Login starts the login flow; progress arrives as EventQR/EventStatus.
 	Login(ctx context.Context) error
 	// Logout unlinks the device; EventLoggedOut follows.

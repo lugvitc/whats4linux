@@ -709,6 +709,7 @@ func TestCustomCSSStartupSafe(t *testing.T) {
 	layers := advTestIsolate(t, "1")
 	b := newAdvTestBackend(".bubble-text { font-weight: 700; }")
 	b.cur.ThemeColors = model.ThemeColors{"Button": {"toggle bg": "#123456"}}
+	b.unlinked = true // opens on the login page: the toast waits for the chats
 	runUISteps(t, b, Options{}, steps(
 		advTestOpen,
 		uiStep{"safe mode toast", func(u *ui) bool { return u.toastLabel.Text() == customCSSToastSafe }},
@@ -738,7 +739,7 @@ func TestCustomCSSStartupErrors(t *testing.T) {
 		uiStep{"refused at startup", func(u *ui) bool {
 			st := customCSSStateOf(u.c.host())
 			if st.err == nil || u.toastLabel.Text() != customCSSToastStartErr {
-				return false // the toast waits for the chats page
+				return false // not read yet
 			}
 			if _, ok := layers[customCSSLayer]; ok {
 				failf("layer %v", layers)
