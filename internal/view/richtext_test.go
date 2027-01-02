@@ -87,8 +87,9 @@ func TestPangoAttrs(t *testing.T) {
 		{name: "quote with bold", text: "ab",
 			ents: []model.Entity{ent(textfmt.Quote, 0, 2), ent(textfmt.Bold, 1, 1)},
 			want: []AttrSpan{{Start: 0, End: 1, Quote: true}, {Start: 1, End: 2, Bold: true, Quote: true}}},
-		{name: "list items carry no style", text: "- a\n1. b",
-			ents: []model.Entity{ent(textfmt.BulletItem, 0, 3), ent(textfmt.NumberedItem, 4, 4)}},
+		{name: "list items styled", text: "- a\n1. b",
+			ents: []model.Entity{ent(textfmt.BulletItem, 0, 3), ent(textfmt.NumberedItem, 4, 4)},
+			want: []AttrSpan{{Start: 0, End: 3, Bullet: true}, {Start: 4, End: 8, Numbered: true}}},
 		{name: "multi-byte", text: "héllo 😀 wörld",
 			ents: []model.Entity{ent(textfmt.Bold, 0, 6), ent(textfmt.Italic, 7, 4), ent(textfmt.Strike, 12, 6)},
 			want: []AttrSpan{{Start: 0, End: 6, Bold: true}, {Start: 7, End: 11, Italic: true}, {Start: 12, End: 18, Strike: true}}},
@@ -218,6 +219,12 @@ func TestRichText(t *testing.T) {
 			want: []AttrSpan{{Start: 4, End: 9, Mono: true}}},
 		{name: "block before a newline drops both", in: "a ```x``` b\n```\ny\n```\nz", text: "a x b\ny\nz",
 			want: []AttrSpan{{Start: 2, End: 3, Mono: true}, {Start: 6, End: 7, Mono: true}}},
+		{name: "bullet list renders bullet dot", in: "- one\n* two", text: "• one\n• two",
+			want: []AttrSpan{{Start: 0, End: len("• one"), Bullet: true}, {Start: len("• one\n"), End: len("• one\n• two"), Bullet: true}}},
+		{name: "bullet list shifts nested bold span", in: "- *bold*", text: "• bold",
+			want: []AttrSpan{{Start: 0, End: len("• "), Bullet: true}, {Start: len("• "), End: len("• bold"), Bold: true, Bullet: true}}},
+		{name: "numbered list preserved", in: "1. first\n2. second", text: "1. first\n2. second",
+			want: []AttrSpan{{Start: 0, End: 8, Numbered: true}, {Start: 9, End: 18, Numbered: true}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
