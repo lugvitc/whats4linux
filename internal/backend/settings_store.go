@@ -35,6 +35,7 @@ const (
 	keyTrayIcon                  = "trayIcon"
 	keyLanguage                  = "language"
 	keyFontScale                 = "fontScale"
+	keyAskDownloadLocation       = "askDownloadLocation"
 	keySpellCheck                = "spellCheck"
 	keyReplaceTextWithEmojis     = "replaceTextWithEmojis"
 	keyEnterIsSend               = "enterIsSend"
@@ -58,6 +59,7 @@ func settingsSvcBools(s *model.Settings) map[string]*bool {
 		keyOutgoingSounds:            &s.OutgoingSounds,
 		keyStartAtLogin:              &s.StartAtLogin,
 		keyMinimizeToTray:            &s.MinimizeToTray,
+		keyAskDownloadLocation:       &s.AskDownloadLocation,
 		keySpellCheck:                &s.SpellCheck,
 		keyReplaceTextWithEmojis:     &s.ReplaceTextWithEmojis,
 		keyEnterIsSend:               &s.EnterIsSend,

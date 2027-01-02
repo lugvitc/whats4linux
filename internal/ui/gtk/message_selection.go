@@ -90,9 +90,15 @@ func (v *ChatView) selectMessages(on bool) {
 			}
 		})
 		s.download = callsButton(iconMediaDownload, i18n.T("Download"), "header-button", func() {
-			for _, m := range v.selectedMessages() {
+			items := v.selectedMessages()
+			for _, m := range items {
 				if m.Media != nil && !m.ViewOnce {
-					saveMediaToDownloads(h, c, m)
+					// A batch must not open a stack of modal file choosers.
+					if len(items) > 1 {
+						runMediaHook(saveDirectly, "media saver", h, c, m)
+					} else {
+						saveMediaToDownloads(h, c, m)
+					}
 				}
 			}
 			v.selectMessages(false)

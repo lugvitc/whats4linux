@@ -22,9 +22,9 @@ import (
 )
 
 // Saving and opening media (M4 Task 5, R-M4-3 and R-M4-7). The bubble's
-// download buttons save into the XDG Downloads folder under the suggested
-// name and ask with a save dialog only on a name clash (React
-// DownloadImageToFile); "Save as…" in the message menu always asks.
+// download buttons use the XDG Downloads folder unless the user opts
+// into choosing a destination for single files. Name clashes still
+// prompt, and "Save as…" in the message menu always asks.
 // Documents open with the desktop's handler (GtkFileLauncher, which uses
 // the OpenURI portal when sandboxed) only when the open guard
 // (openguard.go) finds them inert; anything else is saved instead. Every backend call and file access runs off the main
@@ -268,7 +268,7 @@ func newSaveRequest(h *Host, chat model.Chat, msg model.Message, success func(st
 	return &saveRequest{h: h, chat: chat, msg: msg, svc: svc, s: mediaSavesFor(h), success: success}, true
 }
 
-// saveToDownloads (the media saver hook) saves msg's media into the
+// saveToDownloads prompts when requested. Otherwise it saves into the
 // Downloads folder: off the main thread MediaFileName → target; an
 // existing target opens the save dialog ("File already exists. Save as…",
 // React) without writing; else FetchMedia (through the download
@@ -276,6 +276,14 @@ func newSaveRequest(h *Host, chat model.Chat, msg model.Message, success func(st
 // SaveMediaAs; toast "Downloaded: <name>" or "Couldn't save <name>".
 // Main thread entry.
 func saveToDownloads(h *Host, chat model.Chat, msg model.Message) {
+	if h.Prefs().AskDownloadLocation {
+		saveAsMedia(h, chat, msg)
+		return
+	}
+	saveDirectly(h, chat, msg)
+}
+
+func saveDirectly(h *Host, chat model.Chat, msg model.Message) {
 	if r, ok := newSaveRequest(h, chat, msg, downloadedToast); ok {
 		r.toDownloads()
 	}
@@ -423,6 +431,7 @@ func (r *saveRequest) dialog(title, folder, name string) {
 	saveDialogFn(r.s.ctx, r.h.Window(), title, folder, name, func(path string, err error) {
 		switch {
 		case dialogDismissed(err):
+			delete(r.s.busy, r.key())
 			log.Printf("save dialog %s/%s: dismissed (%v)", r.chat.ID, r.msg.ID, err)
 			r.done(context.Canceled)
 		case err == nil && path == "":
@@ -458,6 +467,10 @@ func saveAsMedia(h *Host, chat model.Chat, msg model.Message) {
 
 func (r *saveRequest) asDialog() {
 	k := r.key()
+	if r.s.busy[k] {
+		return
+	}
+	r.s.busy[k] = true
 	ctx, dirOverride, post := r.s.ctx, r.s.dir, hostPost(r.h)
 	go func() {
 		name, err := r.svc.MediaFileName(ctx, k.chat, k.msg)

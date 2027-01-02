@@ -36,6 +36,7 @@ type Settings struct {
 	TrayIcon                     string // one of TrayIcons
 	Language                     string // BCP 47 tag or LanguageSystem
 	FontScale                    int    // percent: one of FontScales (80 … 150)
+	AskDownloadLocation          bool
 	// Chats
 	SpellCheck, ReplaceTextWithEmojis, EnterIsSend bool
 	ReplyToSelection                               bool // Experimental: offer partial quotes for selected text and captions.
