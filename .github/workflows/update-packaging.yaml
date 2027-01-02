@@ -34,7 +34,6 @@ jobs:
         with:
           primary-key: nix-packaging-${{ runner.arch }}-${{ hashFiles('flake.lock', 'package.nix', 'go.sum', 'systray/go.sum') }}
           restore-prefixes-first-match: nix-packaging-${{ runner.arch }}-
-          paths: ~/go/pkg/mod/cache/download
 
       - name: Refresh Go dependency hashes
         run: |
