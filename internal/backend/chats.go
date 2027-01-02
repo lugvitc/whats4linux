@@ -371,11 +371,18 @@ func (b *Backend) ToggleChatArchive(ctx context.Context, chatID string, archived
 	}
 	jid = b.canon(jid)
 	id := jid.String()
-	apply := func() error { return b.applyArchive(id, archived) }
+	// The server's time is an estimate; what the chat shows is covered.
+	at := b.serverNow()
+	if c, err := b.st().Chat(id); err == nil && c.LastAt.After(at) {
+		at = c.LastAt
+	}
+	apply := func() error { return b.applyArchive(id, archived, at) }
 	if err := apply(); err != nil {
 		return err
 	}
-	b.syncChatState(ctx, "archive", id, appstate.BuildArchive(jid, archived, time.Time{}, nil), apply)
+	patch := appstate.BuildArchive(jid, archived, at, nil)
+	patch.Timestamp = at // when it was done, not when it is sent
+	b.syncChatState(ctx, "archive", id, patch, apply)
 	return nil
 }
 

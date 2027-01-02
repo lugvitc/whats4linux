@@ -2,7 +2,7 @@ package store
 
 // schemaVersion is stored in PRAGMA user_version. Open refuses databases
 // written by a newer schema and upgrades older ones with migrations.
-const schemaVersion = 18
+const schemaVersion = 19
 
 // schemaSQL is the version 1 data.db schema. Message-scoped auxiliary tables
 // keep the columns of their predecessors in internal/query, re-keyed on
@@ -285,6 +285,15 @@ BEGIN
 END;
 CREATE INDEX IF NOT EXISTS messages_reply_sender ON messages(reply_to_sender) WHERE reply_to_sender IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_lid_sender ON messages(sender_jid) WHERE ` + lidSenderWhere + `;`,
+	// 19: what puts chats in the archive and takes them out (archive.go).
+	// Chats archived before keep their place whatever messages they hold,
+	// until the next full sync tells when they were archived.
+	`ALTER TABLE chats ADD COLUMN archive_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN unarchived_at INTEGER NOT NULL DEFAULT 0;
+UPDATE chats SET archive_at = MAX(1, last_activity) WHERE archived = 1;
+CREATE TABLE IF NOT EXISTS unarchive_period (
+  id INTEGER PRIMARY KEY CHECK (id = 1), since INTEGER NOT NULL, until INTEGER NOT NULL
+);`,
 }
 
 // Keep these predicates identical in partial indexes and their lookups.

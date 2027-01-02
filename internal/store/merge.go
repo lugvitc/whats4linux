@@ -8,7 +8,9 @@ import (
 type chatRow struct {
 	name         sql.NullString
 	pinnedAt     sql.NullInt64
-	archived     int64
+	archived     bool
+	archiveAt    int64
+	unarchivedAt int64
 	mutedUntil   int64
 	unread       int64
 	lastID       sql.NullString
@@ -20,10 +22,10 @@ type chatRow struct {
 
 // readChat loads the mergeable fields of a chat row; ok is false if missing.
 func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
-	err = tx.QueryRow(`SELECT name, pinned_at, archived, muted_until, unread_count,
+	err = tx.QueryRow(`SELECT name, pinned_at, archived, archive_at, unarchived_at, muted_until, unread_count,
 		last_message_id, last_activity, COALESCE(marked_unread, 0), ephemeral_timer, ephemeral_since
 		FROM chats WHERE jid = ?`, jid).
-		Scan(&r.name, &r.pinnedAt, &r.archived, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity, &r.markedUnread,
+		Scan(&r.name, &r.pinnedAt, &r.archived, &r.archiveAt, &r.unarchivedAt, &r.mutedUntil, &r.unread, &r.lastID, &r.lastActivity, &r.markedUnread,
 			&r.ephTimer, &r.ephSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
@@ -33,7 +35,8 @@ func readChat(tx *sql.Tx, jid string) (r chatRow, ok bool, err error) {
 
 // mergeRows combines a LID chat row into its PN row (spec rules): sum
 // unread, newest activity (and its preview), keep pin/mute/archive if either
-// has it (latest pin, longest mute, forever wins; marked unread if either
+// has it (latest pin, longest mute, forever wins; the latest archiving,
+// unless a message after it took either out; marked unread if either
 // is), prefer the PN name when non-empty, and keep the newer
 // disappearing-timer setting (the PN row's on a tie). Kind and community fields stay those of the PN row.
 func mergeRows(from, to chatRow) chatRow {
@@ -44,7 +47,12 @@ func mergeRows(from, to chatRow) chatRow {
 	if from.pinnedAt.Valid && (!to.pinnedAt.Valid || from.pinnedAt.Int64 > to.pinnedAt.Int64) {
 		out.pinnedAt = from.pinnedAt
 	}
-	out.archived = max(from.archived, to.archived)
+	out.archiveAt = max(from.archiveAt, to.archiveAt)
+	out.unarchivedAt = max(from.unarchivedAt, to.unarchivedAt)
+	if out.unarchivedAt <= out.archiveAt {
+		out.unarchivedAt = 0
+	}
+	out.archived = out.archiveAt > 0 && out.unarchivedAt == 0
 	out.markedUnread = max(from.markedUnread, to.markedUnread)
 	switch {
 	case from.mutedUntil == mutedForever || to.mutedUntil == mutedForever:
@@ -109,7 +117,11 @@ func (s *Store) MergeChat(fromJID, toJID string) error {
 				return err
 			}
 		}
-		return mergeChatRows(tx, fromJID, toJID)
+		if err := mergeChatRows(tx, fromJID, toJID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(unarchiveChatSQL, toJID) // now with the messages of both
+		return err
 	})
 }
 
@@ -127,10 +139,10 @@ func mergeChatRows(tx *sql.Tx, fromJID, toJID string) error {
 		return err
 	}
 	m := mergeRows(from, to)
-	if _, err := tx.Exec(`UPDATE chats SET name = ?, pinned_at = ?, archived = ?, muted_until = ?,
+	if _, err := tx.Exec(`UPDATE chats SET name = ?, pinned_at = ?, archived = ?, archive_at = ?, unarchived_at = ?, muted_until = ?,
 		unread_count = ?, last_message_id = ?, last_activity = ?, marked_unread = ?, ephemeral_timer = ?,
 		ephemeral_since = ? WHERE jid = ?`,
-		m.name, m.pinnedAt, m.archived, m.mutedUntil, m.unread, m.lastID, m.lastActivity, m.markedUnread,
+		m.name, m.pinnedAt, m.archived, m.archiveAt, m.unarchivedAt, m.mutedUntil, m.unread, m.lastID, m.lastActivity, m.markedUnread,
 		m.ephTimer, m.ephSince, toJID); err != nil {
 		return err
 	}

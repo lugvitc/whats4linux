@@ -318,8 +318,7 @@ func TestNotifications(t *testing.T) {
 	if err := b.st().UpsertChat(store.ChatPatch{JID: group, MutedUntil: &store.MuteForever}); err != nil {
 		t.Fatal(err)
 	}
-	archived := true
-	if err := b.st().UpsertChat(store.ChatPatch{JID: "556@s.whatsapp.net", Archived: &archived}); err != nil {
+	if err := b.st().SetArchive("556@s.whatsapp.net", true, t0); err != nil {
 		t.Fatal(err)
 	}
 	b.handleEvent(msgEvent(group, dm, "n2", false, t0, text("muted")))

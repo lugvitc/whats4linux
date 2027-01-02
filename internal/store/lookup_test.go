@@ -21,9 +21,10 @@ func TestChatByJID(t *testing.T) {
 	if err := s.TouchChat(m.ChatID, m.ID, m.At, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertChat(ChatPatch{JID: m.ChatID, Archived: ptr(true), MutedUntil: ptr(MuteForever)}); err != nil {
+	if err := s.UpsertChat(ChatPatch{JID: m.ChatID, MutedUntil: ptr(MuteForever)}); err != nil {
 		t.Fatal(err)
 	}
+	mustArchive(t, s, m.ChatID, true, time.Time{})
 	if err := s.UpsertChat(ChatPatch{JID: "b@s.whatsapp.net"}); err != nil {
 		t.Fatal(err)
 	}

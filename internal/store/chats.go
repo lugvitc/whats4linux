@@ -22,13 +22,13 @@ var MuteForever = time.Unix(mutedForever, 0)
 // are created (Kind defaults to model.ChatDirect). A zero PinnedAt unpins,
 // a zero MutedUntil unmutes, MuteForever mutes with no end.
 type ChatPatch struct {
-	JID                              string
-	Kind                             *model.ChatKind
-	Name                             *string
-	ParentJID                        *string
-	IsParent, IsDefaultSub, Archived *bool
-	PinnedAt, MutedUntil             *time.Time
-	MarkedUnread                     *bool // chats.marked_unread (model.Chat.MarkedUnread)
+	JID                    string
+	Kind                   *model.ChatKind
+	Name                   *string
+	ParentJID              *string
+	IsParent, IsDefaultSub *bool
+	PinnedAt, MutedUntil   *time.Time
+	MarkedUnread           *bool // chats.marked_unread (model.Chat.MarkedUnread)
 }
 
 func pinnedValue(t time.Time) any {
@@ -81,9 +81,6 @@ func (s *Store) UpsertChat(p ChatPatch) error {
 	}
 	if p.IsDefaultSub != nil {
 		sets = append(sets, set{"is_default_sub", boolInt(*p.IsDefaultSub)})
-	}
-	if p.Archived != nil {
-		sets = append(sets, set{"archived", boolInt(*p.Archived)})
 	}
 	if p.PinnedAt != nil {
 		sets = append(sets, set{"pinned_at", pinnedValue(*p.PinnedAt)})
