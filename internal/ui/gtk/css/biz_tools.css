@@ -1,0 +1,754 @@
+/* Business tools rail tab drawer and shared right-pane sub-pages. */
+
+/* ---------- left drawer ---------- */
+
+.biz-tools-tab {
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-tools-tab {
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-tools-header {
+  min-height: 64px;
+  padding: 0 20px;
+}
+
+.biz-tools-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: @primary;
+}
+
+.dark .biz-tools-title {
+  color: @dark_text;
+}
+
+.biz-tools-drawer {
+  padding: 4px 0 16px;
+}
+
+.biz-tools-section {
+  padding: 6px 10px;
+}
+
+.biz-tools-section-heading {
+  padding: 8px 12px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: @secondary;
+}
+
+.dark .biz-tools-section-heading {
+  color: @secondary_dark;
+}
+
+.biz-tools-divider {
+  min-height: 1px;
+  margin: 4px 16px;
+  background-color: @divider;
+}
+
+.dark .biz-tools-divider {
+  background-color: @divider_dark;
+}
+
+button.biz-tools-row {
+  padding: 10px 12px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: inherit;
+}
+
+button.biz-tools-row:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-tools-row:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-tools-row.selected {
+  background-color: @light_secondary;
+}
+
+.dark button.biz-tools-row.selected {
+  background-color: @dark_tertiary;
+}
+
+button.biz-tools-row:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: -2px;
+}
+
+.dark button.biz-tools-row:focus-visible {
+  outline-color: @accent;
+}
+
+.biz-tools-row-icon {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  color: @secondary;
+}
+
+.dark .biz-tools-row-icon {
+  color: @secondary_dark;
+}
+
+button.biz-tools-row.selected .biz-tools-row-icon {
+  color: @action;
+}
+
+.dark button.biz-tools-row.selected .biz-tools-row-icon {
+  color: var(--accent);
+}
+
+.biz-tools-row-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.dark .biz-tools-row-title {
+  color: @dark_text;
+}
+
+.biz-tools-row-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-tools-row-subtitle {
+  color: @secondary_dark;
+}
+
+/* ---------- shared right-pane pages ---------- */
+
+.biz-page {
+  background-color: @light_secondary;
+  color: @primary;
+}
+
+.dark .biz-page {
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-welcome-icon {
+  color: @secondary;
+  margin-bottom: 8px;
+}
+
+.dark .biz-welcome-icon {
+  color: @secondary_dark;
+}
+
+.biz-welcome-title {
+  font-size: 28px;
+  font-weight: 300;
+  color: @primary;
+}
+
+.dark .biz-welcome-title {
+  color: @dark_text;
+}
+
+.biz-welcome-text {
+  font-size: 14px;
+  color: @secondary;
+}
+
+.dark .biz-welcome-text {
+  color: @secondary_dark;
+}
+
+.biz-page-header {
+  min-height: 60px;
+  padding: 12px 28px;
+  background-color: @panel;
+  border-bottom: 1px solid @divider;
+}
+
+.dark .biz-page-header {
+  background-color: @sheet_dark;
+  border-bottom-color: @divider_dark;
+}
+
+.biz-page-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-page-title {
+  color: @dark_text;
+}
+
+.biz-page-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-page-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-page-body {
+  padding: 24px 28px;
+}
+
+.biz-page-content {
+  padding: 24px 28px 32px;
+}
+
+.biz-agent-wrap {
+  padding: 32px 28px;
+}
+
+.biz-columns {
+  padding: 24px 28px;
+}
+
+.biz-card {
+  padding: 22px 24px;
+  border-radius: 16px;
+  background-color: @panel;
+  border: 1px solid @divider;
+}
+
+.dark .biz-card {
+  background-color: @sheet_dark;
+  border-color: @divider_dark;
+}
+
+.biz-empty-card {
+  padding: 32px 28px;
+}
+
+.biz-agent-card {
+  padding: 32px 28px;
+}
+
+.biz-qr-frame {
+  padding: 16px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  border: 1px solid @divider;
+}
+
+.biz-qr-url {
+  font-size: 13px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.biz-empty-icon {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 999px;
+  background-color: alpha(@action, 0.14);
+  color: @action;
+}
+
+.dark .biz-empty-icon {
+  background-color: alpha(@accent, 0.18);
+  color: @accent;
+}
+
+.biz-card-icon {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+
+.dark .biz-card-icon {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+
+.biz-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-card-title {
+  color: @dark_text;
+}
+
+.biz-card-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-card-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-muted {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-muted {
+  color: @secondary_dark;
+}
+
+.biz-divider {
+  min-height: 1px;
+  background-color: @divider;
+}
+
+.dark .biz-divider {
+  background-color: @divider_dark;
+}
+
+.biz-preview-card {
+  padding: 16px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-preview-card {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: @light_secondary;
+  color: @secondary;
+}
+
+.dark .biz-badge {
+  background-color: @dark_tertiary;
+  color: @secondary_dark;
+}
+
+.biz-footer {
+  padding: 12px 24px;
+  background-color: @panel;
+  border-top: 1px solid @divider;
+}
+
+.dark .biz-footer {
+  background-color: @sheet_dark;
+  border-top-color: @divider_dark;
+}
+
+/* ---------- buttons ---------- */
+
+button.biz-btn-primary {
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: none;
+  background-color: @action;
+  background-image: none;
+  box-shadow: none;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.dark button.biz-btn-primary {
+  background-color: @accent;
+  color: @on_accent;
+}
+
+button.biz-btn-primary:hover {
+  opacity: 0.92;
+}
+
+button.biz-btn-primary:disabled {
+  opacity: 0.45;
+}
+
+button.biz-btn-primary:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: 2px;
+}
+
+button.biz-btn-secondary {
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  background-image: none;
+  box-shadow: none;
+  color: @primary;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.dark button.biz-btn-secondary {
+  border-color: @divider_dark;
+  background-color: @dark_tertiary;
+  color: @dark_text;
+}
+
+button.biz-btn-secondary:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-btn-secondary:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-btn-link {
+  padding: 0;
+  border: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  color: @action;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+button.biz-btn-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- inputs & QR frame ---------- */
+
+.biz-entry {
+  border-radius: 10px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-entry {
+  border-color: @divider_dark;
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-qr-frame {
+  padding: 16px;
+  border-radius: 16px;
+  background-color: #ffffff;
+  border: 1px solid @divider;
+}
+
+.dark .biz-qr-frame {
+  border-color: @divider_dark;
+}
+
+.biz-empty-icon {
+  color: @secondary;
+}
+
+.dark .biz-empty-icon {
+  color: @secondary_dark;
+}
+
+/* ---------- composer / preview / menus (used by biz_broadcasts.go and biz_advertise.go) ---------- */
+
+.biz-list-row {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-list-row {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-text-input {
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid @divider;
+  background-color: @panel;
+  color: @primary;
+}
+
+.dark .biz-text-input {
+  border-color: @divider_dark;
+  background-color: @panel_dark;
+  color: @dark_text;
+}
+
+.biz-text-scroll {
+  border-radius: 10px;
+}
+
+.biz-col-left {
+  min-width: 0;
+}
+
+.biz-col-right {
+  min-width: 240px;
+}
+
+.biz-scale {
+  margin: 8px 4px;
+}
+
+.biz-radio,
+.biz-check {
+  font-size: 14px;
+  color: @primary;
+}
+
+.dark .biz-radio,
+.dark .biz-check {
+  color: @dark_text;
+}
+
+.biz-field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-field-label {
+  color: @dark_text;
+}
+
+.biz-preview-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-preview-title {
+  color: @dark_text;
+}
+
+.biz-preview-body {
+  font-size: 13px;
+  color: @primary;
+}
+
+.dark .biz-preview-body {
+  color: @dark_text;
+}
+
+.biz-preview-cta {
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background-color: @action;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dark .biz-preview-cta {
+  background-color: @accent;
+  color: @on_accent;
+}
+
+.biz-preview-media-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: @panel;
+  border: 1px solid @divider;
+  color: @secondary;
+  font-size: 12px;
+}
+
+.dark .biz-preview-media-pill {
+  background-color: @panel_dark;
+  border-color: @divider_dark;
+  color: @secondary_dark;
+}
+
+.biz-summary-row {
+  padding: 4px 0;
+}
+
+.biz-summary-key {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-summary-key {
+  color: @secondary_dark;
+}
+
+.biz-summary-val {
+  font-size: 13px;
+  font-weight: 500;
+  color: @primary;
+}
+
+.dark .biz-summary-val {
+  color: @dark_text;
+}
+
+.biz-summary-total .biz-summary-val {
+  font-weight: 700;
+}
+
+.biz-audience-result {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: @light_secondary;
+  border: 1px solid @divider;
+}
+
+.dark .biz-audience-result {
+  background-color: @dark_tertiary;
+  border-color: @divider_dark;
+}
+
+.biz-menu-list {
+  padding: 6px;
+}
+
+button.biz-menu-item {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: @primary;
+  font-size: 14px;
+}
+
+.dark button.biz-menu-item {
+  color: @dark_text;
+}
+
+button.biz-menu-item:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-menu-item:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-menu-item:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: -2px;
+}
+
+.dark button.biz-menu-item:focus-visible {
+  outline-color: @accent;
+}
+
+button.biz-icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: none;
+  color: @primary;
+}
+
+.dark button.biz-icon-btn {
+  color: @dark_text;
+}
+
+button.biz-icon-btn:hover {
+  background-color: @hover;
+}
+
+.dark button.biz-icon-btn:hover {
+  background-color: @hover_dark;
+}
+
+button.biz-icon-btn:focus-visible {
+  outline: 2px solid @action;
+  outline-offset: 2px;
+}
+
+.dark button.biz-icon-btn:focus-visible {
+  outline-color: @accent;
+}
+
+/* .biz-qr-url-row: spacing comes from the parent Box's 8px argument. */
+
+.biz-hero-svg {
+  color: @action;
+}
+
+.dark .biz-hero-svg {
+  color: @accent;
+}
+
+.biz-qr-image {
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+
+.biz-ad-preview {
+  padding: 14px;
+}
+
+.biz-ad-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-ad-name {
+  color: @dark_text;
+}
+
+.biz-ad-wa-badge {
+  background-color: #25d366;
+  color: #ffffff;
+}
+
+.biz-ad-cta-row {
+  padding-top: 8px;
+  border-top: 1px solid @divider;
+}
+
+.dark .biz-ad-cta-row {
+  border-top-color: @divider_dark;
+}
+
+.biz-empty-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-empty-title {
+  color: @dark_text;
+}
+
+.biz-empty-subtitle {
+  font-size: 13px;
+  color: @secondary;
+}
+
+.dark .biz-empty-subtitle {
+  color: @secondary_dark;
+}
+
+.biz-budget-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: @primary;
+}
+
+.dark .biz-budget-value {
+  color: @dark_text;
+}
+
+.biz-page-body {
+  padding: 24px 28px;
+}

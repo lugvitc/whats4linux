@@ -2,6 +2,8 @@ package backend
 
 import (
 	"cmp"
+	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -14,6 +16,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
+
+var _ model.ChatFolderEditor = (*Backend)(nil)
 
 type folderKey struct{}
 type chatLabel struct {
@@ -32,6 +36,31 @@ type chatFolders struct {
 
 func (b *Backend) folders() *chatFolders {
 	return sessionValue(b.cur(), folderKey{}, func() *chatFolders { return &chatFolders{labels: map[string]*chatLabel{}} })
+}
+
+// hasFolderName reports whether a custom list with name already exists,
+// comparing case-insensitively.
+func (s *chatFolders) hasFolderName(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.labels {
+		if l.kind == waSyncAction.LabelEditAction_CUSTOM && strings.EqualFold(l.name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFolderNameExcept is hasFolderName, ignoring the list with id.
+func (s *chatFolders) hasFolderNameExcept(id, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, l := range s.labels {
+		if k != id && l.kind == waSyncAction.LabelEditAction_CUSTOM && strings.EqualFold(l.name, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Regular contains list definitions and associations. The existing regular_high
@@ -162,7 +191,10 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 		if n, ok := s.order[id]; ok {
 			return n
 		}
-		return s.labels[id].order
+		if l := s.labels[id]; l != nil {
+			return l.order
+		}
+		return 0
 	}
 	for id, l := range s.labels {
 		switch l.kind {
@@ -192,4 +224,190 @@ func (b *Backend) ChatFolders() model.ChatFolders {
 		return cmp.Or(cmp.Compare(order(a.ID), order(b.ID)), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// CreateChatFolder creates a new WhatsApp custom list (label) and syncs it
+// over app state (WAPatchRegular). A duplicate name (trimmed, case-folded)
+// is rejected so two lists cannot look identical in the UI.
+func (b *Backend) CreateChatFolder(ctx context.Context, name string) (model.ChatFolder, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return model.ChatFolder{}, fmt.Errorf("%w: list name is required", model.ErrInvalid)
+	}
+	if b.folders().hasFolderName(name) {
+		return model.ChatFolder{}, fmt.Errorf("%w: a list named %q already exists", model.ErrInvalid, name)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return model.ChatFolder{}, opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return model.ChatFolder{}, err
+	}
+
+	s := b.folders()
+	s.mu.Lock()
+	nextID := 1
+	for id := range s.labels {
+		if n, err := strconv.Atoi(id); err == nil && n >= nextID {
+			nextID = n + 1
+		}
+	}
+	// nextID is already max+1, but skip any id already present so a
+	// non-numeric id can never cause a collision with a live label.
+	for {
+		if _, taken := s.labels[strconv.Itoa(nextID)]; !taken {
+			break
+		}
+		nextID++
+	}
+	id := strconv.Itoa(nextID)
+	s.mu.Unlock()
+
+	patch := appstate.BuildLabelEdit(id, name, 0, false)
+	if err := client.SendAppState(ctx, patch); err != nil {
+		return model.ChatFolder{}, markOffline(err)
+	}
+	s.mu.Lock()
+	s.labels[id] = &chatLabel{
+		name:  name,
+		kind:  waSyncAction.LabelEditAction_CUSTOM,
+		order: int32(nextID),
+		chats: map[string]bool{},
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return model.ChatFolder{ID: id, Name: name, Chats: map[string]bool{}}, nil
+}
+
+// RenameChatFolder updates the name of an existing custom list (label).
+func (b *Backend) RenameChatFolder(ctx context.Context, id, name string) error {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" || name == "" {
+		return fmt.Errorf("%w: list id and name are required", model.ErrInvalid)
+	}
+	s := b.folders()
+	s.mu.Lock()
+	l := s.labels[id]
+	if l == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: no list with id %q", model.ErrNotFound, id)
+	}
+	if l.kind != waSyncAction.LabelEditAction_CUSTOM {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: list %q is not a custom list", model.ErrInvalid, id)
+	}
+	if strings.EqualFold(l.name, name) {
+		s.mu.Unlock()
+		return nil // no-op rename
+	}
+	s.mu.Unlock()
+	if b.folders().hasFolderNameExcept(id, name) {
+		return fmt.Errorf("%w: a list named %q already exists", model.ErrInvalid, name)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, name, 0, false)); err != nil {
+		return markOffline(err)
+	}
+	s = b.folders()
+	s.mu.Lock()
+	if l := s.labels[id]; l != nil {
+		l.name = name
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
+}
+
+// DeleteChatFolder removes a custom list (label) and syncs the deletion.
+func (b *Backend) DeleteChatFolder(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("%w: list id is required", model.ErrInvalid)
+	}
+	s := b.folders()
+	s.mu.Lock()
+	l := s.labels[id]
+	if l == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: no list with id %q", model.ErrNotFound, id)
+	}
+	if l.kind != waSyncAction.LabelEditAction_CUSTOM {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: list %q is not a custom list", model.ErrInvalid, id)
+	}
+	oldName := l.name
+	s.mu.Unlock()
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	if err := client.SendAppState(ctx, appstate.BuildLabelEdit(id, oldName, 0, true)); err != nil {
+		return markOffline(err)
+	}
+	s.mu.Lock()
+	delete(s.labels, id)
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
+}
+
+// SetChatFolderMember adds or removes chatID from list folderID and syncs it.
+func (b *Backend) SetChatFolderMember(ctx context.Context, folderID, chatID string, member bool) error {
+	folderID = strings.TrimSpace(folderID)
+	chatID = strings.TrimSpace(chatID)
+	if folderID == "" || chatID == "" {
+		return model.ErrInvalid
+	}
+	jid, err := types.ParseJID(chatID)
+	if err != nil {
+		return fmt.Errorf("%w: invalid chat JID", model.ErrInvalid)
+	}
+	ctx, done, opErr := b.op(ctx)
+	if opErr != nil {
+		return opErr
+	}
+	defer done()
+	client, err := b.loggedIn()
+	if err != nil {
+		return err
+	}
+
+	if err := client.SendAppState(ctx, appstate.BuildLabelChat(jid, folderID, member)); err != nil {
+		return markOffline(err)
+	}
+	canon := b.canon(jid).String()
+	s := b.folders()
+	s.mu.Lock()
+	if l := s.labels[folderID]; l != nil {
+		if l.chats == nil {
+			l.chats = map[string]bool{}
+		}
+		if member {
+			l.chats[canon] = true
+		} else {
+			delete(l.chats, canon)
+		}
+	}
+	s.mu.Unlock()
+	b.publish(model.Event{Type: model.EventChatFolders})
+	return nil
 }
