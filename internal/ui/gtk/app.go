@@ -65,6 +65,7 @@ const (
 
 // Options configures Run.
 type Options struct {
+	StartInTray   bool   // Linux login launch; show the window if the tray fails
 	Version       string // version stamped into the binary at build time
 	Theme         string // "system" | "light" | "dark"
 	CSSDevDir     string // "" = embedded CSS; else load dir/*.css and live-reload
@@ -261,6 +262,9 @@ func RunOpen(open func() (model.Backend, error), opts Options) int {
 			return 1
 		}
 		if app.IsRemote() {
+			if linuxDesktop && opts.StartInTray {
+				return 0
+			}
 			// Another instance owns the window: Run forwards "activate"
 			// (which presents it there) and returns.
 			log.Printf("gtkui: already running; presenting the existing window")
@@ -460,16 +464,19 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	}
 
 	u.startEvents()
+	startHidden := false
 	if opts.Screenshot == "" {
 		if linuxDesktop {
-			u.startTray()
+			startHidden = u.startTray() && opts.StartInTray
 		} else if startNativeTray != nil {
 			u.nativeTray = startNativeTray(u)
 		}
 		u.showTrayIcon()
 	}
 	runStartup(extensions, u.c.host())
-	u.window.Present()
+	if !startHidden {
+		u.window.Present()
+	}
 	u.scrubEnv()
 	return u, nil
 }
@@ -528,10 +535,12 @@ func trayMenu() socket.MenuTexts {
 // the texts of its menu, and none of the variables set only for this
 // process's GTK (TransientEnv, InitEnv), which it would otherwise inherit
 // whenever it starts before scrubEnv/scrubInitEnv unset them.
-func (u *ui) startTray() {
+// It reports whether startup was scheduled. If the helper fails, a
+// background launch must present the window on the main thread.
+func (u *ui) startTray() bool {
 	h, ok := u.b.(windowHost)
 	if !ok {
-		return
+		return false
 	}
 	h.SetWindowHandler(func(cmd model.WindowCommand) {
 		u.poster.post(func() { u.windowCommand(cmd) })
@@ -543,12 +552,20 @@ func (u *ui) startTray() {
 		if err != nil {
 			if u.ctx.Err() == nil {
 				log.Printf("tray: %v", err)
+				if u.opts.StartInTray {
+					u.poster.post(func() {
+						if u.ctx.Err() == nil {
+							u.window.Present()
+						}
+					})
+				}
 			}
 			return
 		}
 		// Close-to-tray only hides the window once a tray can bring it back.
 		u.poster.post(func() { u.trayRunning = true })
 	}()
+	return true
 }
 
 // helperEnv is env without the variables named in keys (a new, non-nil

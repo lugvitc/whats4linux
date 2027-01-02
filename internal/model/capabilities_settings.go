@@ -33,6 +33,7 @@ type Settings struct {
 	IncomingCallSoundFile, IncomingMessageSoundFile string
 	// General
 	StartAtLogin, MinimizeToTray bool
+	StartInTray                  bool
 	TrayIcon                     string // one of TrayIcons
 	Language                     string // BCP 47 tag or LanguageSystem
 	FontScale                    int    // percent: one of FontScales (80 … 150)

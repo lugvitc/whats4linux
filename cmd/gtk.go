@@ -29,16 +29,17 @@ const exitUsage = 2
 
 // Flag names.
 const (
-	flagFake       = "fake"
-	flagTheme      = "theme"
-	flagCSSDev     = "css-dev"
-	flagScreenshot = "screenshot"
-	flagSize       = "size"
-	flagSelect     = "select"
-	flagPage       = "page"
-	flagIncoming   = "incoming"
-	flagSeed       = "seed"
-	flagShow       = "show"
+	flagStartInTray = "start-in-tray"
+	flagFake        = "fake"
+	flagTheme       = "theme"
+	flagCSSDev      = "css-dev"
+	flagScreenshot  = "screenshot"
+	flagSize        = "size"
+	flagSelect      = "select"
+	flagPage        = "page"
+	flagIncoming    = "incoming"
+	flagSeed        = "seed"
+	flagShow        = "show"
 )
 
 // gtkConfig is the parsed GTK UI configuration.
@@ -52,6 +53,7 @@ type gtkConfig struct {
 // gtkFlags are the root command's flags.
 func gtkFlags() []cli.Flag {
 	return []cli.Flag{
+		cli.BoolFlag{Name: flagStartInTray, Usage: "start in the system tray on Linux"},
 		cli.StringFlag{Name: flagFake, Usage: "run against the fake backend with this `scenario` (" + strings.Join(fake.Scenarios(), ", ") + ")"},
 		cli.StringFlag{Name: flagTheme, Value: "system", Usage: "system | light | dark"},
 		cli.StringFlag{Name: flagCSSDev, Usage: "load CSS from this `dir` and live-reload it"},
@@ -97,12 +99,13 @@ func gtkConfigFrom(ctx *cli.Context) (gtkConfig, error) {
 		seed:     ctx.Int64(flagSeed),
 		incoming: ctx.Duration(flagIncoming),
 		opts: gtkui.Options{
-			Theme:      ctx.String(flagTheme),
-			CSSDevDir:  ctx.String(flagCSSDev),
-			Screenshot: ctx.String(flagScreenshot),
-			SelectChat: ctx.String(flagSelect),
-			Page:       ctx.String(flagPage),
-			Show:       ctx.String(flagShow),
+			StartInTray: ctx.Bool(flagStartInTray),
+			Theme:       ctx.String(flagTheme),
+			CSSDevDir:   ctx.String(flagCSSDev),
+			Screenshot:  ctx.String(flagScreenshot),
+			SelectChat:  ctx.String(flagSelect),
+			Page:        ctx.String(flagPage),
+			Show:        ctx.String(flagShow),
 		},
 	}
 	if ctx.NArg() > 0 {

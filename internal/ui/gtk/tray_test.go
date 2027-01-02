@@ -41,7 +41,9 @@ func TestTrayRunningAfterStart(t *testing.T) {
 		p, drain := queuePoster()
 		ctx, cancel := context.WithCancel(context.Background())
 		u := &ui{b: b, ctx: ctx, poster: p}
-		u.startTray()
+		if !u.startTray() {
+			t.Fatal("tray startup not attempted with a capable backend")
+		}
 		if u.trayRunning {
 			t.Fatal("tray marked running before StartTray returned")
 		}
@@ -59,7 +61,9 @@ func TestTrayRunningAfterStart(t *testing.T) {
 	}
 	// No tray capability: nothing starts.
 	u := &ui{b: &stubBackend{}}
-	u.startTray()
+	if u.startTray() {
+		t.Fatal("window could be hidden without a tray backend")
+	}
 	if u.trayRunning {
 		t.Fatal("running without a tray")
 	}

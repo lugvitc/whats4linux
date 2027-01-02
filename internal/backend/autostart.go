@@ -162,6 +162,11 @@ func autostartOurs(text string) bool {
 // The check and the rename are not atomic: a foreign file created in
 // between is replaced (only a process of the same user can do that).
 func (a autostart) Set(on bool) error {
+	return a.setLoginMode(on, false)
+}
+
+// setLoginMode keeps the flag outside the quoted executable path.
+func (a autostart) setLoginMode(on, inTray bool) error {
 	p := a.Path()
 	if p == "" {
 		return errors.New("autostart: no home directory")
@@ -190,6 +195,9 @@ func (a autostart) Set(on bool) error {
 	}
 	if _, err := a.entryWritable(); err != nil {
 		return err
+	}
+	if inTray {
+		exec += " --start-in-tray"
 	}
 	return autostartWrite(a.dir, p, desktopEntry(exec))
 }

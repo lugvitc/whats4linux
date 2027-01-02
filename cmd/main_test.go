@@ -73,6 +73,17 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
+func TestStartInTrayFlag(t *testing.T) {
+	cfg, err := parseFlags([]string{"--start-in-tray"})
+	if err != nil || !cfg.opts.StartInTray {
+		t.Fatalf("start in tray: %v, %v", cfg.opts.StartInTray, err)
+	}
+	cfg, err = parseFlags(nil)
+	if err != nil || cfg.opts.StartInTray {
+		t.Fatalf("normal launch: %v, %v", cfg.opts.StartInTray, err)
+	}
+}
+
 func TestParseFlags(t *testing.T) {
 	cfg, err := parseFlags([]string{"--theme", "dark", "--size", "900x600", "--screenshot", "o.png", "--select", "c1", "--page", "main", "--incoming", "3s", "--seed", "7", "--fake", "empty", "--css-dev", "dir"})
 	if err != nil {
