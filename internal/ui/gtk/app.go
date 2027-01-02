@@ -700,11 +700,11 @@ func (u *ui) build() {
 	mainPage.Append(u.banner.Root)
 	mainPage.Append(paned)
 	u.pages.AddNamed(mainPage, PageMain)
-	start := u.opts.Page
-	if start == "" {
-		start = PageLogin
+	start := model.LoginLoggedOut
+	if u.b.Linked() {
+		start = model.LoginLoggedIn
 	}
-	u.pages.SetVisibleChildName(start)
+	u.pages.SetVisibleChildName(pageAfterStatus(u.opts.Page, "", start))
 
 	u.toastLabel = gtk.NewLabel("")
 	u.toastLabel.AddCSSClass("toast")
@@ -732,64 +732,40 @@ func (u *ui) build() {
 // the two panes fit. GTK still enforces both minimums in a narrow window.
 // The returned func re-applies the split outside a resize (UI scale changes).
 func sizeChatList(paned *gtk.Paned, initialWidth int) func() {
-	paned.SetPosition(clampSidebarWidth(initialWidth))
-	// width is the paned width of the last pass (0: none yet) and manual the
-	// position the user dragged the divider to (0: none). settled is where
-	// this code or GTK's allocation last left the divider.
-	var width, manual, settled int
-	pending := false
+	// width is the paned width of the last split (0: none yet), settled where
+	// that split put the divider and manual where the user dragged it to (0:
+	// nowhere).
+	var width, settled, manual int
 	paned.NotifyProperty("position", func() {
-		// A resize can also move the divider when GTK clamps either pane.
-		if !pending && width > 0 && width == paned.Width() {
-			manual = paned.Position()
+		// An allocation also moves the divider, to keep a pane's minimum
+		// when a tiling compositor makes the window narrow. That is not a
+		// drag: it ends where the split for the same allocation put it
+		// (GObject reports the limits, notified last, before the position).
+		if pos := paned.Position(); width > 0 && width == paned.Width() && pos != settled {
+			manual, settled = pos, pos
 		}
 	})
-	apply := func() {
+	split := func() {
 		width = paned.Width()
 		span := width
 		if span == 0 {
 			span = initialWidth // not allocated yet: the width the window asks for
 		}
-		target := manual
-		if target == 0 {
-			target = clampSidebarWidth(span)
+		settled = manual
+		if settled == 0 {
+			settled = clampSidebarWidth(span)
 		}
-		if limit, ok := paned.ObjectProperty("max-position").(int); ok {
-			target = min(target, limit)
-		}
-		paned.SetPosition(target)
-		settled = paned.Position()
+		least, _ := paned.ObjectProperty("min-position").(int)
+		most, _ := paned.ObjectProperty("max-position").(int)
+		settled = min(max(settled, least), most)
+		paned.SetPosition(settled)
 	}
-	// GtkPaned's maximum position changes during allocation. Apply the new
-	// split on the following frame, outside GTK's layout pass.
-	paned.NotifyProperty("max-position", func() {
-		// The same allocation may have clamped the divider to keep a pane's
-		// minimum (a tiling compositor made the window narrow). That move
-		// is GTK's, never a drag: the split comes back with the room.
-		settled = paned.Position()
-		if pending {
-			return
-		}
-		pending = true
-		paned.AddTickCallback(func(gtk.Widgetter, gdk.FrameClocker) bool {
-			// A drag can land between the allocation and this pass: the
-			// user's position wins over the split about to be restored.
-			if pos := paned.Position(); pos != settled {
-				manual = pos
-			}
-			apply()
-			pending = false
-			return false
-		})
-	})
-	return func() {
-		// Guard the position handler: this move is ours, not the user's. A
-		// pass that is still to run stays pending.
-		was := pending
-		pending = true
-		apply()
-		pending = was
-	}
+	split()
+	// GtkPaned works out its limits before it places the panes, so a split
+	// made here is the one the next frame is painted with.
+	paned.NotifyProperty("min-position", split)
+	paned.NotifyProperty("max-position", split)
+	return split
 }
 
 // clampSidebarWidth is the chat-list width for a window width: a third of it,
@@ -954,13 +930,13 @@ func (u *ui) startEvents() {
 }
 
 // startLogin calls Backend.Login off the main thread. A failure the backend
-// did not report as an event (ErrNotReady) still ends in the error state
-// with a retry, never in a dead "Logged out" screen.
+// did not report as an event (ErrNotReady) still ends on the login page with
+// a retry, never in a dead "Logged out" screen or an empty chat list.
 func (u *ui) startLogin() {
 	go func() {
 		if err := u.b.Login(u.ctx); err != nil && u.ctx.Err() == nil {
 			log.Printf("login: %v", err)
-			u.poster.post(func() { u.login.SetStatus(model.LoginError) })
+			u.poster.post(func() { u.route(model.Event{Type: model.EventStatus, Status: model.LoginError}) })
 		}
 	}()
 }
@@ -1166,6 +1142,7 @@ func (u *ui) loadChats() {
 			u.chatsLoaded = true
 			if err != nil {
 				log.Printf("list chats: %v", err)
+				u.sidebar.ChatsUnreadable()
 				return
 			}
 			u.sidebar.SetChats(chats)

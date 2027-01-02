@@ -330,6 +330,28 @@ func TestLoginSingleQRFlow(t *testing.T) {
 	}
 }
 
+// The window asks before it opens, so the answer needs no Login.
+func TestLinked(t *testing.T) {
+	b, _ := newTestBackend(t)
+	if b.Linked() {
+		t.Fatal("linked without a paired device")
+	}
+	b = newPairedOffline(t)
+	if !b.Linked() {
+		t.Fatal("a paired device is not linked")
+	}
+	if evs := drain(b); len(evs) != 0 {
+		t.Fatalf("asking sent events: %+v", evs)
+	}
+	_ = b.Close()
+	if b.Linked() {
+		t.Fatal("linked after Close")
+	}
+	if new(Backend).Linked() {
+		t.Fatal("linked without a session")
+	}
+}
+
 func TestLoginPairedUsesConnect(t *testing.T) {
 	b := newPairedOffline(t)
 	fl := &fakeLogin{waClient: b.client()}

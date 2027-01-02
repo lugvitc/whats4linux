@@ -11,6 +11,12 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+// Linked reports whether this device is paired.
+func (b *Backend) Linked() bool {
+	_, err := b.loggedIn()
+	return err == nil
+}
+
 // Login starts the session. Without a paired device it starts the QR
 // flow and returns: codes arrive as EventQR, the outcome as EventStatus
 // (logged_in / timeout / error; after timeout or error a new Login starts

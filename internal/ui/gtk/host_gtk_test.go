@@ -34,6 +34,7 @@ type extBackend struct {
 	events   chan model.Event
 	fetches  int
 	settings *model.Settings
+	unlinked bool
 }
 
 var extT0 = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
@@ -54,6 +55,7 @@ func newExtBackend() *extBackend {
 	return b
 }
 
+func (b *extBackend) Linked() bool { return !b.unlinked }
 func (b *extBackend) Login(context.Context) error {
 	b.events <- model.Event{Type: model.EventStatus, Status: model.LoginLoggedIn}
 	return nil

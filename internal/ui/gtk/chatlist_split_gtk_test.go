@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
@@ -129,25 +130,51 @@ func TestChatListSplitAcrossResizes(t *testing.T) {
 	s.resize(1896, 450)
 }
 
-// TestChatListSplitDragDuringLayoutPass: the split is re-applied on the
-// frame after an allocation. A drag that lands in between is the user's
-// choice, not a position to restore the third over.
-func TestChatListSplitDragDuringLayoutPass(t *testing.T) {
+// TestChatListSplitInEveryFrame: no frame is painted with the split of
+// another width, neither the first one, in a window that got another size
+// than it asked for, nor the first one after a resize.
+func TestChatListSplitInEveryFrame(t *testing.T) {
 	testUI(t)
 	s := newChatListSplit(t, 1280)
-	drag := 0
-	// Runs after sizeChatList's own handler, in the allocation that
-	// scheduled the pass: where a pointer motion would move the divider.
-	s.paned.NotifyProperty("max-position", func() {
-		if drag != 0 {
-			s.paned.SetPosition(drag)
-			drag = 0
-		}
+	var bad []string
+	frames := 0
+	s.paned.ConnectRealize(func() {
+		s.paned.FrameClock().(*gdk.FrameClock).ConnectAfterPaint(func() {
+			width, got := s.paned.Width(), s.list.Width()
+			if width == 0 {
+				return
+			}
+			frames++
+			if want := min(clampSidebarWidth(width), s.limit()); got != want {
+				bad = append(bad, fmt.Sprintf("%d px in %d px, want %d", got, width, want))
+			}
+		})
 	})
+	s.show(1800)
+	s.settle(1800, 600)
+	for _, width := range []int{900, 1500, 750, 1890, 1350} {
+		s.paned.SetSizeRequest(width, 120)
+		if !iterate(func() bool { return s.paned.Width() == width }) {
+			t.Fatalf("still %d px wide, want %d", s.paned.Width(), width)
+		}
+		pumpFrames(t, s.win, 2)
+	}
+	if len(bad) > 0 || frames < 10 {
+		t.Fatalf("painted with the wrong chat list in %d of %d frames: %v", len(bad), frames, bad)
+	}
+}
+
+// TestChatListSplitDragBeforeAllocation: a drag between a resize and the
+// frame that lays it out is the user's choice, not a position to restore the
+// third over.
+func TestChatListSplitDragBeforeAllocation(t *testing.T) {
+	testUI(t)
+	s := newChatListSplit(t, 1280)
 	s.show(1350)
 	s.settle(1350, 450)
-	drag = 520
-	s.resize(1600, 520)
+	s.paned.SetSizeRequest(1600, 120)
+	s.paned.SetPosition(520)
+	s.settle(1600, 520)
 	s.resize(1896, 520)
 	s.resize(1350, 520)
 }
@@ -187,7 +214,7 @@ func TestChatListSplitRelayout(t *testing.T) {
 	s.settle(1500, 500)
 	s.resize(1896, 632)
 
-	// A relayout in the allocation that scheduled a pass (the scale
+	// A relayout in the allocation that splits the panes (the scale
 	// changing while the window resizes) is not a drag either.
 	rescale := false
 	s.paned.NotifyProperty("max-position", func() {
@@ -211,6 +238,13 @@ func TestChatListSplitRelayout(t *testing.T) {
 	s.relayout()
 	s.settle(1890, 506)
 	uiScalePercent = 100
+	s.relayout()
+	s.resize(1500, 506)
+	s.list.SetSizeRequest(540, -1) // the list's minimum grows past it ...
+	s.relayout()
+	s.settle(1500, 540)
+	s.resize(1890, 540)
+	s.list.SetSizeRequest(sidebarMinWidth, -1) // ... and shrinks again
 	s.relayout()
 	s.resize(1500, 506)
 }

@@ -12,12 +12,15 @@ import (
 // Both sidebar pages read and update the same chats, folder state and
 // pending operations. Only their GTK models and last rendered rows differ.
 type chatListData struct {
-	chats    []model.Chat // sorted (view.SortChats)
-	byID     map[string]model.Chat
-	query    string
-	filter   string
-	folders  model.ChatFolders
-	selected string
+	loaded bool // the backend's list arrived: an empty one means no chats
+	// unreadable: loading the list failed, and none arrived before or since.
+	unreadable bool
+	chats      []model.Chat // sorted (view.SortChats)
+	byID       map[string]model.Chat
+	query      string
+	filter     string
+	folders    model.ChatFolders
+	selected   string
 	// unfocused: the window lost focus, so the open chat's new messages
 	// are not seen and count as unread (view.SeenChat).
 	unfocused bool
@@ -64,6 +67,7 @@ func (l *chatList) set(chats []model.Chat) {
 	if seen := l.seenChat(); seen != "" {
 		sorted = view.ZeroUnread(sorted, seen)
 	}
+	l.loaded, l.unreadable = true, false
 	l.replace(sorted)
 	l.keepTransient()
 	l.reapplyPending()
@@ -73,6 +77,7 @@ func (l *chatList) set(chats []model.Chat) {
 // and pending changes (logout). The shown rows stay recorded, so the next
 // diff removes them.
 func (l *chatList) reset() {
+	l.loaded, l.unreadable = false, false
 	l.replace(nil)
 	l.filter = ""
 	l.folders = model.ChatFolders{}

@@ -40,6 +40,7 @@ var (
 const (
 	searchPlaceholder = "Search or start a new chat" // ChatScreen.tsx SearchBar
 	emptyNoChats      = "No chats available. Start a conversation!"
+	emptyUnreadable   = "Couldn’t load chats"
 	emptyNoMatches    = "No chats match your search."
 	archivedTitle     = "Archived"
 	archivedBack      = "Back to chats"
@@ -197,6 +198,7 @@ func NewSidebar(c *Context) *Sidebar {
 	s.Root = root
 	s.menu = newChatMenu(s, root)
 	s.updateArchived()
+	s.updateFilters()
 	return s
 }
 
@@ -249,7 +251,7 @@ func (s *Sidebar) newPage(name string, list *chatList) *sidebarPage {
 	scroll.SetVExpand(true)
 	scroll.SetChild(p.view)
 
-	p.empty = gtk.NewLabel(i18n.T(emptyNoChats))
+	p.empty = gtk.NewLabel("") // refresh says what is missing
 	p.empty.AddCSSClass("chat-list-empty")
 	p.empty.SetWrap(true)
 	p.empty.SetJustify(gtk.JustifyCenter)
@@ -729,6 +731,10 @@ func (s *Sidebar) refresh() {
 	name := sidebarEmpty
 	if len(s.list.shown) > 0 {
 		name = s.name
+	} else if s.list.unreadable {
+		s.empty.SetText(i18n.T(emptyUnreadable))
+	} else if !s.list.loaded {
+		s.empty.SetText("")
 	} else if s.list.filter != folderAll && !s.list.archived && s.list.query == "" {
 		s.empty.SetText(i18n.T("No chats in this list"))
 	} else if s.list.query != "" && (len(s.list.chats) > 0 || s.list.archived) {
@@ -848,6 +854,13 @@ func muteWaitMillis(d time.Duration) uint {
 func (s *Sidebar) SetChats(chats []model.Chat) {
 	s.list.set(chats)
 	s.loadFolders()
+	s.refresh()
+}
+
+// ChatsUnreadable reports that the chat list could not be loaded. Chats that
+// are shown already stay.
+func (s *Sidebar) ChatsUnreadable() {
+	s.list.unreadable = !s.list.loaded
 	s.refresh()
 }
 

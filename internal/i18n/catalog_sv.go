@@ -450,6 +450,7 @@ func init() {
 		"Couldn’t create this channel. Check your connection and channel eligibility.": "Det gick inte att skapa kanalen. Kontrollera anslutningen och om du har behörighet att skapa en kanal.",
 		"Couldn’t load blocked contacts":                                               "Det gick inte att läsa in blockerade kontakter",
 		"Couldn’t load calls":                                                          "Det gick inte att läsa in samtal",
+		"Couldn’t load chats":                                                          "Det gick inte att läsa in chattar",
 		"Couldn’t load events":                                                         "Det gick inte att läsa in händelser",
 		"Couldn’t load favourites":                                                     "Det gick inte att läsa in favoriter",
 		"Couldn’t load guests":                                                         "Det gick inte att ladda gäster",
