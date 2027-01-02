@@ -53,7 +53,7 @@ func LoadSettings() error {
 }
 
 func GetSettings() map[string]any {
-	return settingsInstance.data
+	return Snapshot()
 }
 
 // SaveSettings replaces the UI settings snapshot and persists it. Nothing

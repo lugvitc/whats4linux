@@ -169,16 +169,40 @@ func (s *Store) RestoreEvent(ev model.CalendarEvent) (bool, error) {
 		if _, err = tx.Exec("UPDATE messages SET kind=?,text=? WHERE chat_jid=? AND id=?", model.KindEvent, ev.Title, ev.ChatID, ev.ID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM calendar_items WHERE chat_jid=? AND id=?", ev.ChatID, ev.ID); err != nil {
-			return err
-		}
 		if err = replaceEntities(tx, ev.ChatID, ev.ID, ev.Title, nil); err != nil {
 			return err
 		}
 		changed = true
-		return saveEventTx(tx, ev)
+		return upsertEventTx(tx, ev)
 	})
 	return changed && err == nil, err
+}
+
+// upsertEventTx inserts or updates calendar_items (and calendar_invites) in
+// place so calendar_responses rows are not wiped by ON DELETE CASCADE.
+func upsertEventTx(tx *sql.Tx, ev model.CalendarEvent) error {
+	_, err := tx.Exec(`INSERT INTO calendar_items
+ (chat_jid,id,host_name,title,description,location,join_link,is_call,canceled,start_at,end_at,
+ invited,going,maybe,self_rsvp,extra_guests,reminder,reminder_offset)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_jid,id) DO UPDATE SET
+ host_name=excluded.host_name, title=excluded.title, description=excluded.description,
+ location=excluded.location, join_link=excluded.join_link, is_call=excluded.is_call,
+ canceled=excluded.canceled, start_at=excluded.start_at, end_at=excluded.end_at,
+ invited=excluded.invited, going=excluded.going, maybe=excluded.maybe,
+ self_rsvp=excluded.self_rsvp, extra_guests=excluded.extra_guests,
+ reminder=excluded.reminder, reminder_offset=excluded.reminder_offset`,
+		ev.ChatID, ev.ID, ev.HostName, ev.Title, ev.Description, ev.Location, ev.JoinLink, ev.IsCall, ev.Canceled,
+		eventUnix(ev.StartAt), eventUnix(ev.EndAt), ev.Invited, ev.Going, ev.Maybe, ev.SelfRSVP,
+		ev.ExtraGuestsAllowed, ev.HasReminder, ev.ReminderOffsetSec)
+	if err == nil && ev.Invite {
+		_, err = tx.Exec(`INSERT INTO calendar_invites
+ (chat_jid,id,event_id,unavailable,updated_us,invitee_us) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(chat_jid,id) DO UPDATE SET
+ event_id=excluded.event_id, unavailable=excluded.unavailable,
+ updated_us=excluded.updated_us, invitee_us=excluded.invitee_us`,
+			ev.ChatID, ev.ID, ev.InviteID, ev.Unavailable, ev.InviteUpdatedUS, ev.InviteeUpdatedUS)
+	}
+	return err
 }
 
 const eventSelect = `SELECT e.chat_jid,e.id,m.sender_jid,e.host_name,e.title,e.description,e.location,e.join_link,

@@ -111,6 +111,10 @@ func (s *Store) MergeChat(fromJID, toJID string) error {
 				AND EXISTS (SELECT 1 FROM message_receipts p WHERE p.chat_jid = ?2
 				AND p.message_id = message_receipts.message_id AND p.recipient_jid = ?2)`, []any{fromJID, toJID}},
 			{`UPDATE message_receipts SET recipient_jid = ?2 WHERE chat_jid = ?2 AND recipient_jid = ?1`, []any{fromJID, toJID}},
+			{`DELETE FROM pending_delete_for_me WHERE chat_jid = ?1
+				AND message_id IN (SELECT message_id FROM pending_delete_for_me WHERE chat_jid = ?2)`, []any{fromJID, toJID}},
+			{`UPDATE pending_delete_for_me SET chat_jid = ?2 WHERE chat_jid = ?1`, []any{fromJID, toJID}},
+			{`UPDATE pending_delete_for_me SET sender_jid = ?2 WHERE chat_jid = ?2 AND sender_jid = ?1`, []any{fromJID, toJID}},
 		}
 		for _, st := range stmts {
 			if _, err := tx.Exec(st.q, st.args...); err != nil {

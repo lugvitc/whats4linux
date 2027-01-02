@@ -148,7 +148,7 @@ func (b *Backend) stopSupervisor() {
 func (b *Backend) connectionLost() {
 	b.conn.mu.Lock()
 	defer b.conn.mu.Unlock()
-	if b.conn.drops == nil {
+	if b.conn.drops == nil || b.conn.halted {
 		return
 	}
 	b.conn.watch.Stop()

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/getlantern/systray"
 	"github.com/lugvitc/whats4linux/packaging"
@@ -35,15 +36,37 @@ func connectSocket() error {
 		return err
 	}
 	mu.Lock()
+	old := conn
 	conn = c
 	mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	return nil
 }
 
 func readCommands() error {
+	const (
+		minBackoff = 100 * time.Millisecond
+		maxBackoff = 2 * time.Second
+		maxRetries = 10
+	)
+	backoff := minBackoff
+	retries := 0
 	for {
-		scanner := bufio.NewScanner(conn)
+		mu.Lock()
+		c := conn
+		mu.Unlock()
+		if c == nil {
+			if err := connectSocket(); err != nil {
+				return err
+			}
+			continue
+		}
+		scanner := bufio.NewScanner(c)
+		readAny := false
 		for scanner.Scan() {
+			readAny = true
 			switch msg := scanner.Text(); msg {
 			case "shutdown":
 				fmt.Println("Received shutdown command from Whats4Linux, exiting systray.")
@@ -61,6 +84,20 @@ func readCommands() error {
 			fmt.Println("Error reading from Whats4Linux socket:", err)
 			systray.Quit()
 			os.Exit(0)
+		}
+		if readAny {
+			backoff = minBackoff
+			retries = 0
+		} else {
+			retries++
+			if retries > maxRetries {
+				return fmt.Errorf("socket EOF loop after %d retries", maxRetries)
+			}
+			time.Sleep(backoff)
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 		}
 		// EOF: the app closed the connection, try to reconnect.
 		if err := connectSocket(); err != nil {
@@ -119,8 +156,14 @@ func pushLatest[T any](ch chan T, state T) {
 
 func sendCommand(cmd string) {
 	mu.Lock()
-	defer mu.Unlock()
-	_, err := conn.Write([]byte(cmd + "\n"))
+	c := conn
+	if c == nil {
+		mu.Unlock()
+		fmt.Println("Systray socket not connected yet, ignoring command:", cmd)
+		return
+	}
+	_, err := c.Write([]byte(cmd + "\n"))
+	mu.Unlock()
 	if err != nil {
 		fmt.Println("Error sending command to Whats4Linux:", err)
 		systray.Quit()

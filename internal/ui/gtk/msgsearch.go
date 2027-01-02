@@ -348,6 +348,7 @@ func (p *msgSearchPanel) search() {
 	cn, _ := p.h.Backend().(model.ContactNamer)
 	now := p.now()
 	go func() {
+		defer cancel()
 		msgs, err := ms.SearchMessages(ctx, q)
 		var hits []msgSearchHit
 		if err == nil {

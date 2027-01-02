@@ -42,9 +42,11 @@ func (b *Backend) setChatOption(ctx context.Context, id, option string, value an
 		return err
 	}
 	defer done()
-	if _, err := b.actionChat(id); err != nil {
+	j, err := b.actionChat(id)
+	if err != nil {
 		return err
 	}
+	id = j.String()
 	key := b.chatOptionKey(option)
 	if key == "" {
 		return model.ErrOffline
@@ -65,6 +67,30 @@ func (b *Backend) setChatOption(ctx context.Context, id, option string, value an
 		}
 		m[key] = out
 	})
+}
+
+// forgetAccountChatOptions removes per-account chat.<hash>.theme and
+// chat.<hash>.favourite entries from app_settings.json on logout so contact
+// and group JIDs do not survive account wipe on disk.
+func (b *Backend) forgetAccountChatOptions(own string) {
+	if own == "" {
+		return
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(own)))
+	themeKey := "chat." + sum + ".theme"
+	favKey := "chat." + sum + ".favourite"
+	snap := settings.Snapshot()
+	_, hasTheme := snap[themeKey]
+	_, hasFav := snap[favKey]
+	if !hasTheme && !hasFav {
+		return
+	}
+	if err := settings.Update(func(m map[string]any) {
+		delete(m, themeKey)
+		delete(m, favKey)
+	}); err != nil {
+		b.log.Warnf("settings: forget chat options: %v", err)
+	}
 }
 
 func (b *Backend) SetChatTheme(ctx context.Context, id, theme string) error {
@@ -94,6 +120,7 @@ func (b *Backend) SetChatList(ctx context.Context, id, listID string, on bool) e
 	if err != nil {
 		return err
 	}
+	id = j.String()
 	c, err := b.loggedIn()
 	if err != nil {
 		return err
@@ -138,9 +165,11 @@ func (b *Backend) ClearLocalChat(ctx context.Context, id string, keepStars bool)
 		return err
 	}
 	defer done()
-	if _, err := b.actionChat(id); err != nil {
+	j, err := b.actionChat(id)
+	if err != nil {
 		return err
 	}
+	id = j.String()
 	var ids []string
 	err = b.st().WalkChat(ctx, id, func(m model.Message) error {
 		if (!keepStars || !m.Starred) && (!m.FromMe || m.Status != model.StatusPending) {

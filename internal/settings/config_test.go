@@ -61,11 +61,11 @@ func TestEnvOverrides(t *testing.T) {
 	if typed.RetryCount != 42 || typed.Name != "w4l" || !typed.Enabled || typed.Ratio != 0 || typed.Missing != "" {
 		t.Fatalf("typed %+v", typed)
 	}
-	// Unparsable numbers and booleans become zero values.
+	// Unparsable numbers and booleans are ignored, preserving existing values.
 	t.Setenv("RETRY_COUNT", "many")
 	t.Setenv("ENABLED", "maybe")
 	applyEnv(&typed)
-	if typed.RetryCount != 0 || typed.Enabled {
+	if typed.RetryCount != 42 || !typed.Enabled {
 		t.Fatalf("unparsable %+v", typed)
 	}
 	for in, want := range map[string]string{"LogLevel": "LOG_LEVEL", "Debug": "DEBUG", "HTTPServer": "HTTP_SERVER", "retryCount": "RETRY_COUNT"} {

@@ -79,6 +79,7 @@ func (t *eventsTab) showDetail(ev model.CalendarEvent) {
 	}
 	pop.SetChild(menu)
 	options.SetPopover(pop)
+	guardMenuButton(options)
 	header.Append(options)
 	box.Append(header)
 	box.Append(vScrollable(d.body))

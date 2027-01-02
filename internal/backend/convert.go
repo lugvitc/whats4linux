@@ -633,8 +633,8 @@ func specialText(c *converted, msg *waE2E.Message) bool {
 	case msg.GetGroupInviteMessage() != nil:
 		inv := msg.GetGroupInviteMessage()
 		t.line("👥 Group invite: " + inv.GetGroupName())
-		if inv.GetInviteCode() != "" {
-			t.url("https://chat.whatsapp.com/" + inv.GetInviteCode())
+		if code := inv.GetInviteCode(); isSafeInviteCode(code) {
+			t.url("https://chat.whatsapp.com/" + code)
 		}
 		if inv.GetCaption() != "" {
 			t.line(inv.GetCaption())
@@ -643,6 +643,21 @@ func specialText(c *converted, msg *waE2E.Message) bool {
 		return false
 	}
 	m.Text, m.Entities = t.b.String(), t.ents
+	return true
+}
+
+// isSafeInviteCode reports whether code is non-empty and consists only of
+// ASCII URL-safe invite-code characters (letters, digits, '-' and '_').
+func isSafeInviteCode(code string) bool {
+	if code == "" {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
 	return true
 }
 

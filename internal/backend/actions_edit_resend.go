@@ -103,10 +103,15 @@ func (b *Backend) loadPendingEdits() {
 			b.warnIf(b.st().ClearPendingEdit(p.ChatID, p.ID, p.Payload), "clear invalid edit", m)
 			continue
 		}
+		r.mu.Lock()
 		r.queued[editKey(p.ChatID, p.ID)] = queuedEdit{chat: chat, id: p.ID, text: p.NewText, msg: msg,
 			payload: p.Payload, oldText: p.OriginalText, entities: p.NewEntities, restored: true}
+		r.mu.Unlock()
 	}
-	if connected(b.client()) && len(r.queued) > 0 {
+	r.mu.Lock()
+	hasQueued := len(r.queued) > 0
+	r.mu.Unlock()
+	if connected(b.client()) && hasQueued {
 		b.startBackground(b.resendEdits)
 	}
 }
@@ -209,6 +214,10 @@ func (b *Backend) resendEdit(r *editResends, e queuedEdit) {
 	}
 	if _, err := b.sendMutated(ctx, e.chat, e.msg, whatsmeow.SendRequestExtra{}); err != nil {
 		b.log.Warnf("edit %s/%s: re-send failed: %v", chat, e.id, err)
+		if !sendMayHaveLeft(err) && connected(b.client()) && ctx.Err() == nil {
+			b.restorePendingEdit(e)
+			return
+		}
 		b.requeueEditResend(ctx, r, k, run, e, err)
 		return
 	}

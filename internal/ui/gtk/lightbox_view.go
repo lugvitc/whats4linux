@@ -381,6 +381,9 @@ func (lb *lightbox) togglePlay() {
 // startVideo downloads the video if needed, then plays it inline (or
 // opens it in the desktop's player when no inline player is set).
 func (lb *lightbox) startVideo() {
+	if lb.fetching || lb.video != nil {
+		return
+	}
 	lb.setShown(&lb.play.Widget, false)
 	lb.status.SetVisible(false)
 	gif := lb.msg.Media.GIF

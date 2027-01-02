@@ -13,12 +13,19 @@ type sessionValues struct {
 	cleared bool // the session's stores are closed: values are no longer kept
 }
 
-// clear drops every value; later sessionValue calls get fresh, unstored
-// values. Called when the session's databases close (Logout, Close).
+// clear drops every value (closing any that implement Close()); later
+// sessionValue calls get fresh, unstored values. Called when the session's
+// databases close (Logout, Close).
 func (v *sessionValues) clear() {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	old := v.m
 	v.m, v.cleared = nil, true
+	v.mu.Unlock()
+	for _, val := range old {
+		if c, ok := val.(interface{ Close() }); ok {
+			c.Close()
+		}
+	}
 }
 
 // sessionValue returns the value stored under key on session s, creating

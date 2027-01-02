@@ -41,6 +41,16 @@ func (s *Store) RewriteSender(lidJID, pnJID string) error {
 		`UPDATE OR REPLACE call_favorites SET jid = ?2 WHERE jid = ?1`,
 		`UPDATE call_history SET peer_jid = ?2 WHERE peer_jid = ?1`,
 		`UPDATE call_history SET chat_jid = ?2 WHERE chat_jid = ?1`,
+		`DELETE FROM calendar_responses WHERE sender_jid = ?2 AND EXISTS (SELECT 1 FROM calendar_responses l
+			WHERE l.chat_jid = calendar_responses.chat_jid AND l.event_id = calendar_responses.event_id
+			AND l.sender_jid = ?1 AND l.updated_ms > calendar_responses.updated_ms)`,
+		`DELETE FROM calendar_responses WHERE sender_jid = ?1 AND EXISTS (SELECT 1 FROM calendar_responses p
+			WHERE p.chat_jid = calendar_responses.chat_jid AND p.event_id = calendar_responses.event_id
+			AND p.sender_jid = ?2)`,
+		`UPDATE calendar_responses SET sender_jid = ?2 WHERE sender_jid = ?1`,
+		`UPDATE pending_delete_for_me SET sender_jid = ?2 WHERE sender_jid = ?1`,
+		`INSERT OR IGNORE INTO status_hidden (jid) SELECT ?2 WHERE EXISTS (SELECT 1 FROM status_hidden WHERE jid = ?1)`,
+		`DELETE FROM status_hidden WHERE jid = ?1`,
 	}
 	return s.write(func(tx *sql.Tx) error {
 		for _, q := range stmts {
@@ -61,6 +71,9 @@ const lidParticipantsSQL = `SELECT sender_jid FROM messages WHERE ` + lidSenderW
 	UNION SELECT jid FROM call_favorites WHERE jid LIKE '%@lid'
 	UNION SELECT peer_jid FROM call_history WHERE peer_jid LIKE '%@lid'
 	UNION SELECT chat_jid FROM call_history WHERE chat_jid LIKE '%@lid'
+	UNION SELECT sender_jid FROM calendar_responses WHERE sender_jid LIKE '%@lid'
+	UNION SELECT sender_jid FROM pending_delete_for_me WHERE sender_jid LIKE '%@lid'
+	UNION SELECT jid FROM status_hidden WHERE jid LIKE '%@lid'
 	ORDER BY 1`
 
 // LIDParticipants returns distinct LIDs in the participant columns that
