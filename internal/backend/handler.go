@@ -71,12 +71,12 @@ func (b *Backend) handleBuiltin(evt any) {
 		_ = b.applyMute(b.canon(v.JID).String(), v.Action.GetMuted(), v.Action.GetMuteEndTimestamp())
 	case *events.UnarchiveChatsSetting:
 		if v.Action != nil && v.Action.UnarchiveChats != nil {
-			if err := b.st().SetAutoUnarchive(v.Action.GetUnarchiveChats(), v.Timestamp); err != nil {
-				b.log.Warnf("persist auto-unarchive: %v", err)
-			}
+			b.applyAutoUnarchive(v.Action.GetUnarchiveChats(), v.Timestamp)
 		}
 	case *events.Archive:
-		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived(), v.Timestamp)
+		// A device with a slow clock still says which messages it saw.
+		at := time.Unix(max(v.Timestamp.Unix(), v.Action.GetMessageRange().GetLastMessageTimestamp()), 0)
+		_ = b.applyArchive(b.canon(v.JID).String(), v.Action.GetArchived(), at)
 	case *events.Pin:
 		_ = b.applyChatPin(b.canon(v.JID).String(), v.Action.GetPinned(), v.Timestamp)
 	case *events.MarkChatAsRead:
@@ -326,17 +326,17 @@ func (b *Backend) saveNewMsg(c converted, live bool) (model.Message, bool) {
 	if !c.noBump || !b.chatHasActivity(m.ChatID) {
 		b.warnIf(b.touchChat(m, unread), "touch chat", m)
 	}
-	if live && !hidden && !m.FromMe && !m.Kind.IsNotice() && !c.noBump {
-		changed, err := b.st().UnarchiveOnMessage(m.ChatID, m.At)
-		b.warnIf(err, "auto-unarchive", m)
-		if changed {
-			b.publishChatUpdate(m.ChatID)
-		}
-	}
 	if live && !hidden {
 		pub := []model.Message{m} // enriched copy; m stays as stored
 		b.enrich(m.ChatID, pub)
 		b.publish(model.Event{Type: model.EventNewMessage, ChatID: m.ChatID, Message: &pub[0]})
+	}
+	if !m.FromMe {
+		moved, err := b.st().UnarchiveOnMessage(m.ChatID)
+		b.warnIf(err, "auto-unarchive", m)
+		if moved && live {
+			b.publishChatUpdate(m.ChatID) // after the message: the row already counts it
+		}
 	}
 	b.maybeNotify(m, live)
 	return m, true
@@ -492,6 +492,20 @@ func mutedUntil(muted bool, end int64) time.Time {
 	}
 }
 
+// applyAutoUnarchive persists whether new messages unarchive chats, set at
+// at, and refreshes the chat list when chats moved.
+func (b *Backend) applyAutoUnarchive(on bool, at time.Time) {
+	moved, err := b.st().SetAutoUnarchive(on, at)
+	if err != nil {
+		b.log.Warnf("persist auto-unarchive: %v", err)
+	}
+	if moved {
+		b.publish(model.Event{Type: model.EventChatListRefresh})
+	}
+}
+
+// applyArchive persists that the user archived a chat, which covers its
+// messages up to at, or unarchived it.
 func (b *Backend) applyArchive(chatID string, archived bool, at time.Time) error {
 	if err := b.st().SetArchive(chatID, archived, at); err != nil {
 		b.log.Warnf("persist archive %s: %v", chatID, err)

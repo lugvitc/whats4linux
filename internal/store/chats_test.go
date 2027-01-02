@@ -59,9 +59,10 @@ func TestChatsDerived(t *testing.T) {
 	}
 
 	// Archived chat, muted forever, expired mute elsewhere.
-	if err := s.UpsertChat(ChatPatch{JID: "a@s.whatsapp.net", Archived: ptr(true), MutedUntil: ptr(MuteForever)}); err != nil {
+	if err := s.UpsertChat(ChatPatch{JID: "a@s.whatsapp.net", MutedUntil: ptr(MuteForever)}); err != nil {
 		t.Fatal(err)
 	}
+	mustArchive(t, s, "a@s.whatsapp.net", true, time.Time{})
 	if err := s.TouchChat("a@s.whatsapp.net", "missing", time.Unix(900, 0), false); err != nil {
 		t.Fatal(err)
 	}
@@ -133,14 +134,14 @@ func TestUpsertChatPatch(t *testing.T) {
 	mute := time.Now().Add(24 * time.Hour).Truncate(time.Second)
 	full := ChatPatch{
 		JID: "x", Kind: ptr(model.ChatCommunity), Name: ptr("Comm"), ParentJID: ptr("p@g.us"),
-		IsParent: ptr(true), IsDefaultSub: ptr(true), Archived: ptr(true), PinnedAt: &pin, MutedUntil: &mute,
+		IsParent: ptr(true), IsDefaultSub: ptr(true), PinnedAt: &pin, MutedUntil: &mute,
 	}
 	if err := s.UpsertChat(full); err != nil {
 		t.Fatal(err)
 	}
 	c = chatByID(t, s, "x")
 	if c.Kind != model.ChatCommunity || c.Name != "Comm" || c.ParentJID != "p@g.us" || !c.IsParent ||
-		!c.IsDefaultSub || !c.Archived || !c.Pinned || !c.PinnedAt.Equal(pin) || !c.Muted || !c.MutedUntil.Equal(mute) {
+		!c.IsDefaultSub || !c.Pinned || !c.PinnedAt.Equal(pin) || !c.Muted || !c.MutedUntil.Equal(mute) {
 		t.Fatalf("full patch: %+v", c)
 	}
 	// Partial patch leaves other fields alone.
@@ -148,16 +149,16 @@ func TestUpsertChatPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = chatByID(t, s, "x")
-	if c.Name != "Renamed" || c.Kind != model.ChatCommunity || !c.Pinned || !c.Archived || !c.Muted {
+	if c.Name != "Renamed" || c.Kind != model.ChatCommunity || !c.Pinned || !c.Muted {
 		t.Fatalf("partial patch: %+v", c)
 	}
 	// Zero times clear pin and mute; false flags clear.
 	zero := time.Time{}
-	if err := s.UpsertChat(ChatPatch{JID: "x", PinnedAt: &zero, MutedUntil: &zero, Archived: ptr(false), IsParent: ptr(false), ParentJID: ptr("")}); err != nil {
+	if err := s.UpsertChat(ChatPatch{JID: "x", PinnedAt: &zero, MutedUntil: &zero, IsParent: ptr(false), ParentJID: ptr("")}); err != nil {
 		t.Fatal(err)
 	}
 	c = chatByID(t, s, "x")
-	if c.Pinned || !c.PinnedAt.IsZero() || c.Muted || !c.MutedUntil.IsZero() || c.Archived || c.IsParent || c.ParentJID != "" {
+	if c.Pinned || !c.PinnedAt.IsZero() || c.Muted || !c.MutedUntil.IsZero() || c.IsParent || c.ParentJID != "" {
 		t.Fatalf("cleared: %+v", c)
 	}
 	var pinned any

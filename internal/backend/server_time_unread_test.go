@@ -233,7 +233,7 @@ func TestHistorySeedsUnread(t *testing.T) {
 		huge     = "605@s.whatsapp.net"
 		readNow  = "606@s.whatsapp.net"
 	)
-	if err := b.st().UpsertChat(store.ChatPatch{JID: archived, Archived: ptrTo(true)}); err != nil {
+	if err := b.st().SetArchive(archived, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.st().UpsertChat(store.ChatPatch{JID: group, MutedUntil: ptrTo(store.MuteForever)}); err != nil {

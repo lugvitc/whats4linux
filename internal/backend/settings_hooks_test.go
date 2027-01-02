@@ -155,8 +155,7 @@ func TestSettingsHookReaction(t *testing.T) {
 			}
 		}, m6hTestReaction(dm, dm, "r1", "", "o1", "👍", false)},
 		{"archived chat", func(t *testing.T, b *Backend) {
-			archived := true
-			if err := b.st().UpsertChat(store.ChatPatch{JID: dm, Archived: &archived}); err != nil {
+			if err := b.st().SetArchive(dm, true, t0); err != nil {
 				t.Fatal(err)
 			}
 		}, m6hTestReaction(dm, dm, "r1", "", "o1", "👍", false)},
@@ -359,8 +358,7 @@ func TestSettingsHookIdentity(t *testing.T) {
 			}
 		}, types.NewJID("555", types.DefaultUserServer)},
 		{"archived chat", func(t *testing.T, b *Backend) {
-			archived := true
-			if err := b.st().UpsertChat(store.ChatPatch{JID: dm, Archived: &archived}); err != nil {
+			if err := b.st().SetArchive(dm, true, t0); err != nil {
 				t.Fatal(err)
 			}
 		}, types.NewJID("555", types.DefaultUserServer)},

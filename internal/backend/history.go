@@ -36,8 +36,10 @@ func (b *Backend) handleHistorySync(v *events.HistorySync) {
 	// Only the pairing snapshot carries the phone's unread counts; later
 	// chunks (FULL, PUSH_NAME …) would overwrite counts changed since.
 	seed := syncType == waHistorySync.HistorySync_INITIAL_BOOTSTRAP || syncType == waHistorySync.HistorySync_RECENT
-	if settings := data.GetGlobalSettings(); seed && settings != nil && settings.AutoUnarchiveChats != nil {
-		if err := b.st().SetAutoUnarchive(settings.GetAutoUnarchiveChats(), time.Time{}); err != nil {
+	if data.GetGlobalSettings().GetAutoUnarchiveChats() {
+		// The phone does not say since when; app state does if the setting
+		// was ever changed.
+		if err := b.st().SeedAutoUnarchive(b.serverNow()); err != nil {
 			b.log.Warnf("seed auto-unarchive: %v", err)
 		}
 	}
@@ -291,6 +293,8 @@ const maxSeededUnread = 1 << 20
 // chat's real messages: the chat then has nothing yet, so the orphan
 // becomes its preview at the edit's time, and a later chunk's real messages
 // replace it only if they are at least as new (TouchChat moves forward).
+// For the archive (store.UnarchiveOnMessage) the edit's time stands for the
+// message's too; the two are at most minutes apart.
 func (b *Backend) saveOrphanEdit(c converted) bool {
 	exists, err := b.st().HasMessage(c.msg.ChatID, c.target)
 	if err != nil || exists {

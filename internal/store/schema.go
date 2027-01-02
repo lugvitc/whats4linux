@@ -285,9 +285,14 @@ BEGIN
 END;
 CREATE INDEX IF NOT EXISTS messages_reply_sender ON messages(reply_to_sender) WHERE reply_to_sender IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_lid_sender ON messages(sender_jid) WHERE ` + lidSenderWhere + `;`,
-	// v19: the phone's auto-unarchive preference and the last archive decision.
-	`CREATE TABLE IF NOT EXISTS archive_settings (
-  id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL, changed_at INTEGER NOT NULL
+	// 19: what puts chats in the archive and takes them out (archive.go).
+	// Chats archived before keep their place whatever messages they hold,
+	// until the next full sync tells when they were archived.
+	`ALTER TABLE chats ADD COLUMN archive_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN unarchived_at INTEGER NOT NULL DEFAULT 0;
+UPDATE chats SET archive_at = MAX(1, last_activity) WHERE archived = 1;
+CREATE TABLE IF NOT EXISTS unarchive_period (
+  id INTEGER PRIMARY KEY CHECK (id = 1), since INTEGER NOT NULL, until INTEGER NOT NULL
 );`,
 }
 

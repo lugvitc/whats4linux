@@ -49,7 +49,7 @@ func TestUpgradeEarlierPendingDeleteV8(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(`ALTER TABLE messages DROP COLUMN reply_selection; ALTER TABLE message_media DROP COLUMN album_id; ALTER TABLE call_history DROP COLUMN video`); err != nil {
+	if _, err := raw.Exec(`ALTER TABLE messages DROP COLUMN reply_selection; ALTER TABLE message_media DROP COLUMN album_id; ALTER TABLE call_history DROP COLUMN video; ALTER TABLE chats DROP COLUMN archive_at; ALTER TABLE chats DROP COLUMN unarchived_at`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.Exec(`INSERT INTO call_history (call_id, peer_jid, chat_jid, direction, state, started_at, ended_at)

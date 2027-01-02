@@ -44,9 +44,10 @@ func TestMergeChatDuplicateIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinLID := time.Unix(777, 0)
-	if err := s.UpsertChat(ChatPatch{JID: lid, Name: ptr("LID name"), PinnedAt: &pinLID, Archived: ptr(true)}); err != nil {
+	if err := s.UpsertChat(ChatPatch{JID: lid, Name: ptr("LID name"), PinnedAt: &pinLID}); err != nil {
 		t.Fatal(err)
 	}
+	mustArchive(t, s, lid, true, time.Time{})
 	for range 2 {
 		if err := s.TouchChat(lid, "Y", time.Unix(200, 0), true); err != nil {
 			t.Fatal(err)

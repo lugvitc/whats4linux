@@ -92,7 +92,7 @@ func TestUpgradePollColumnsAlreadyPresent(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := openRaw(t, path)
-		if _, err := raw.Exec("ALTER TABLE messages DROP COLUMN reply_selection; ALTER TABLE call_history DROP COLUMN video; " + setup); err != nil {
+		if _, err := raw.Exec("ALTER TABLE messages DROP COLUMN reply_selection; ALTER TABLE call_history DROP COLUMN video; ALTER TABLE chats DROP COLUMN archive_at; ALTER TABLE chats DROP COLUMN unarchived_at; " + setup); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := raw.Exec(`INSERT INTO call_history (call_id, peer_jid, chat_jid, direction, state, started_at, ended_at)
