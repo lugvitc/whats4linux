@@ -49,7 +49,9 @@ const decodebin3RaceRef = "gstreamer#1760"
 // those that fail the test and those tolerated as decodebin3RaceRef:
 // GStreamer-domain criticals, and g_object_ref criticals only alongside
 // them. g_object_unref criticals (GTK's media file closing too early),
-// g_mutex_clear and aborts always fail.
+// g_mutex_clear and aborts always fail. What GStreamer's plugin scanner says
+// is not the child's: it is a program of its own, which loads every plugin of
+// the system once the cache has no list of them.
 func childTrouble(log string) (bad, tolerated []string) {
 	lines := strings.Split(log, "\n")
 	gstRace := false
@@ -59,7 +61,7 @@ func childTrouble(log string) (bad, tolerated []string) {
 		}
 	}
 	for _, l := range lines {
-		if !glibTrouble.MatchString(l) {
+		if !glibTrouble.MatchString(l) || strings.Contains(l, "(gst-plugin-scanner:") {
 			continue
 		}
 		switch {
@@ -191,6 +193,7 @@ func TestChildTrouble(t *testing.T) {
 		gstRef   = "ERROR g_object_ref: assertion 'G_IS_OBJECT (object)' failed glib_domain=GLib-GObject"
 		gtkUnref = "ERROR g_object_unref: assertion 'G_IS_OBJECT (object)' failed glib_domain=GLib-GObject"
 		mutex    = "g_mutex_clear() called on uninitialised or locked mutex"
+		scanner  = "(gst-plugin-scanner:4037): GLib-GObject-CRITICAL **: 18:16:00.981: cannot register existing type 'GstY4mEncode'"
 	)
 	for _, c := range []struct {
 		name          string
@@ -203,6 +206,8 @@ func TestChildTrouble(t *testing.T) {
 		{"unref with burst", []string{gstPad, gtkUnref}, 1, 1},
 		{"abort", []string{gstPad, mutex, "signal: aborted (core dumped)"}, 2, 1},
 		{"critical", []string{"CRITICAL **: boom"}, 1, 0},
+		{"plugin scanner", []string{scanner}, 0, 0},
+		{"plugin scanner and unref", []string{scanner, gtkUnref}, 1, 0},
 	} {
 		bad, tolerated := childTrouble(strings.Join(c.log, "\n"))
 		if len(bad) != c.bad || len(tolerated) != c.tolerate {
