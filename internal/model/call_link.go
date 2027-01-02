@@ -42,6 +42,12 @@ func ParseCallLink(raw string) (CallLink, error) {
 	return CallLink{Token: m[2], Video: m[1] == "video"}, nil
 }
 
+// ValidCallLink reports whether raw is a call link, as ParseCallLink takes it.
+func ValidCallLink(raw string) bool {
+	_, err := ParseCallLink(raw)
+	return err == nil
+}
+
 // URL is the link as WhatsApp's own apps write it.
 func (l CallLink) URL() string {
 	kind := "voice/"

@@ -20,7 +20,6 @@ func eventCalendar(ev model.CalendarEvent, now time.Time) string {
 	var b strings.Builder
 	line := func(v string) {
 		v = strings.ToValidUTF8(v, "�")
-		v = strings.NewReplacer("\r", "", "\n", "").Replace(v)
 		limit := 75
 		for len(v) > limit {
 			n := limit
