@@ -173,7 +173,7 @@ func (b *Backend) trayCommandHandler(cmd string) bool {
 	case socket.CmdGetWindowState:
 		b.sendTray(b.windowStateMessage)
 	case socket.CmdGetTrayIcon:
-		b.sendTray(trayIconMessage)
+		b.sendTray(b.trayIconMessage)
 	default:
 		return false
 	}
@@ -214,13 +214,25 @@ func (b *Backend) windowStateMessage() string {
 	return socket.WindowStateMessage(b.windowVisible.Load())
 }
 
-// trayIconMessage is the saved look of the tray icon.
-func trayIconMessage() string {
-	return socket.TrayIconMessage(settingsFromMap(settings.Snapshot()).TrayIcon)
+// SetTrayIcon tells the tray which icon to show, one of trayicon.Styles.
+// Performs socket I/O; never call it on the GTK main thread.
+func (b *Backend) SetTrayIcon(style string) {
+	if b.trayIcon.Swap(style) != style {
+		b.sendTray(b.trayIconMessage)
+	}
 }
 
-// sendTray sends a state to the tray, if one runs. The state is read under
-// the lock, so the last message sent is always the latest state.
+// trayIconMessage is "" until the UI has chosen an icon, which sends it.
+func (b *Backend) trayIconMessage() string {
+	if style, ok := b.trayIcon.Load().(string); ok {
+		return socket.TrayIconMessage(style)
+	}
+	return ""
+}
+
+// sendTray sends a state to the tray, if one runs ("" = nothing to send). The
+// state is read under the lock, so the last message sent is always the latest
+// state.
 func (b *Backend) sendTray(state func() string) {
 	b.lifecycleMu.Lock()
 	tray := b.tray
@@ -230,7 +242,9 @@ func (b *Backend) sendTray(state func() string) {
 	}
 	b.trayStateMu.Lock()
 	defer b.trayStateMu.Unlock()
-	_ = tray.SendCommand(state()) // best effort: a new helper asks
+	if msg := state(); msg != "" {
+		_ = tray.SendCommand(msg) // best effort: a new helper asks
+	}
 }
 
 // NotificationsEnabled reports the global desktop notification switch.

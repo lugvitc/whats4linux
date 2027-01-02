@@ -1,11 +1,9 @@
 package backend
 
 import (
-	"context"
 	"net"
 	"testing"
 
-	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/shared/socket"
 	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
@@ -17,38 +15,25 @@ func sendTrayCommand(t *testing.T, c net.Conn, cmd string) {
 	}
 }
 
-func saveTrayIcon(t *testing.T, b *Backend, style string) {
-	t.Helper()
-	base := b.localSettings()
-	s := base
-	s.TrayIcon = style
-	if _, err := b.SaveSettingsFrom(context.Background(), base, s); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The tray shows the chosen icon at once, and a helper that (re)connects asks.
-func TestTrayIconFollowsSetting(t *testing.T) {
+// Every change of the icon is pushed, and a helper that (re)connects can ask.
+func TestTrayIcon(t *testing.T) {
 	b := startTestTray(t)
 	c, next := trayClient(t)
+	// The helper may ask before the UI has chosen: no icon is sent then, the
+	// next line is the answer to the notification query.
 	sendTrayCommand(t, c, socket.CmdGetTrayIcon)
-	if got := next(); got != socket.TrayIconMessage(trayicon.Color) {
-		t.Fatalf("icon at the start = %q", got)
+	sendTrayCommand(t, c, trayCmdGetNotifState)
+	if got := next(); got != trayNotifStateOn {
+		t.Fatalf("sent before an icon is chosen: %q", got)
 	}
-	for _, style := range []string{trayicon.White, trayicon.Black, trayicon.Color, trayicon.White} {
-		saveTrayIcon(t, b, style)
+	for _, style := range []string{trayicon.Color, trayicon.White, trayicon.Black, trayicon.White} {
+		b.SetTrayIcon(style)
 		if got := next(); got != socket.TrayIconMessage(style) {
-			t.Fatalf("saving %q sent %q", style, got)
+			t.Fatalf("SetTrayIcon(%q) sent %q", style, got)
 		}
 	}
-	// Saving something else sends no icon: the next line is the answer to
-	// the notification query.
-	base := b.localSettings()
-	s := base
-	s.FontScale = 120
-	if _, err := b.SaveSettingsFrom(context.Background(), base, s); err != nil {
-		t.Fatal(err)
-	}
+	// An unchanged icon is not sent again.
+	b.SetTrayIcon(trayicon.White)
 	sendTrayCommand(t, c, trayCmdGetNotifState)
 	if got := next(); got != trayNotifStateOn {
 		t.Fatalf("unchanged icon sent: %q", got)
@@ -62,20 +47,15 @@ func TestTrayIconFollowsSetting(t *testing.T) {
 	}
 }
 
-// Without a tray the icon is only saved, and a bad one is not.
+// Without a tray (not started, or already closed) the icon is only stored.
 func TestTrayIconWithoutTray(t *testing.T) {
-	withSettings(t)
 	b, _ := newTestBackend(t)
-	saveTrayIcon(t, b, trayicon.Black)
-	if got := b.localSettings().TrayIcon; got != trayicon.Black {
-		t.Fatalf("saved %q", got)
+	b.SetTrayIcon(trayicon.White)
+	if !b.trayCommandHandler(socket.CmdGetTrayIcon) {
+		t.Fatal("query without a tray rejected")
 	}
-	s := model.DefaultSettings()
-	s.TrayIcon = "symbolic"
-	if err := b.SaveSettings(context.Background(), s); err == nil {
-		t.Fatal("an unknown icon was saved")
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if got := b.localSettings().TrayIcon; got != trayicon.Black {
-		t.Fatalf("a refused save left %q", got)
-	}
+	b.SetTrayIcon(trayicon.Black)
 }

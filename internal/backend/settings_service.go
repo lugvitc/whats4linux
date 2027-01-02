@@ -226,9 +226,6 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 	if switchChanged {
 		b.notificationsToggled(s.MessageNotifications)
 	}
-	if s.TrayIcon != old.TrayIcon {
-		b.sendTray(trayIconMessage)
-	}
 	b.publishSettings(s)
 	return settingsSvcClone(s), nil
 }

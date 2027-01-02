@@ -119,6 +119,7 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"theme blue", map[string]any{keyTheme: "blue"}, nil},
 		{"theme number", map[string]any{keyTheme: 1}, nil},
 		{"tray icon", map[string]any{keyTrayIcon: "white"}, func(s *model.Settings) { s.TrayIcon = trayicon.White }},
+		{"tray icon automatic", map[string]any{keyTrayIcon: "auto"}, func(s *model.Settings) { s.TrayIcon = model.TrayIconAuto }},
 		{"tray icon unknown", map[string]any{keyTrayIcon: "symbolic"}, nil},
 		{"tray icon wrong type", map[string]any{keyTrayIcon: true}, nil},
 		{"call ringtone unknown", map[string]any{keyIncomingCallRingtone: "unknown"}, nil},

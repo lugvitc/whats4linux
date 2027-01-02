@@ -207,6 +207,7 @@ func init() {
 		"Audio devices":                                    "Ljudenheter",
 		"Aug":                                              "aug",
 		"August":                                           "augusti",
+		"Automatic":                                        "Automatisk",
 		"Automatic (Cairo on small screens, OpenGL on HiDPI)": "Automatisk (Cairo på små skärmar, OpenGL på HiDPI)",
 		"Back":                           "Tillbaka",
 		"Back to chats":                  "Tillbaka till chattar",

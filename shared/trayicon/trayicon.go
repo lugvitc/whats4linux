@@ -12,7 +12,7 @@ const (
 	Black = "black"
 )
 
-// Styles are all looks, the default first. Do not modify.
+// Styles are all looks, the app's own icon first. Do not modify.
 var Styles = []string{Color, White, Black}
 
 // Both pictures are icon.svg at 64 pixels, filled with #ffffff and #000000

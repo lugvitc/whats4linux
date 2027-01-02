@@ -13,7 +13,6 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/internal/view"
-	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 func newSettingsGeneral(sc *settingsCtx) gtk.Widgetter {
@@ -33,13 +32,13 @@ func settingsGeneralRows(*Host) []settingsRow {
 		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.Tf("Keep %s running when you close the window", appName),
 			func(s model.Settings) bool { return s.MinimizeToTray },
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}))
-		icons := make([]string, len(trayicon.Styles))
-		for i, style := range trayicon.Styles {
-			icons[i] = view.TrayIconLabel(style)
+		icons := make([]string, len(model.TrayIcons))
+		for i, icon := range model.TrayIcons {
+			icons[i] = view.TrayIconLabel(icon)
 		}
 		rows = append(rows, settingsDropdownRow("tray-icon", i18n.T("Tray icon"), icons,
-			func(s model.Settings) int { return slices.Index(trayicon.Styles, s.TrayIcon) },
-			func(s *model.Settings, i int) { s.TrayIcon = trayicon.Styles[i] }))
+			func(s model.Settings) int { return slices.Index(model.TrayIcons, s.TrayIcon) },
+			func(s *model.Settings, i int) { s.TrayIcon = model.TrayIcons[i] }))
 	}
 
 	langs := languageOptions()

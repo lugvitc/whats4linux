@@ -33,7 +33,7 @@ type Settings struct {
 	IncomingCallSoundFile, IncomingMessageSoundFile string
 	// General
 	StartAtLogin, MinimizeToTray bool
-	TrayIcon                     string // one of trayicon.Styles
+	TrayIcon                     string // one of TrayIcons
 	Language                     string // BCP 47 tag or LanguageSystem
 	FontScale                    int    // percent: one of FontScales (80 … 150)
 	// Chats
@@ -82,6 +82,25 @@ const MaxCustomCSS = 1 << 20 // bytes
 // Do not modify.
 var FontScales = []int{80, 90, 100, 110, 120, 130, 140, 150}
 
+// TrayIconAuto is the Settings.TrayIcon that follows the light or dark mode.
+const TrayIconAuto = "auto"
+
+// TrayIcons are the valid Settings.TrayIcon values, the default first.
+var TrayIcons = append([]string{TrayIconAuto}, trayicon.Styles...)
+
+// TrayIconStyle is the look (one of trayicon.Styles) the tray shows for a
+// Settings.TrayIcon: automatically white in the dark mode, and the app's own
+// icon in the light one.
+func TrayIconStyle(setting string, dark bool) string {
+	switch {
+	case setting != TrayIconAuto:
+		return setting
+	case dark:
+		return trayicon.White
+	}
+	return trayicon.Color
+}
+
 // Validation limits of Settings.Validate.
 const (
 	maxLanguageLen  = 35 // bytes
@@ -114,7 +133,7 @@ func DefaultSettings() Settings {
 		OutgoingSounds:            true,
 		IncomingCallRingtone:      SoundPresetClassic,
 		IncomingMessageSound:      SoundPresetClassic,
-		TrayIcon:                  trayicon.Color,
+		TrayIcon:                  TrayIconAuto,
 		Language:                  LanguageSystem,
 		FontScale:                 100,
 		SpellCheck:                true,
@@ -126,7 +145,7 @@ func DefaultSettings() Settings {
 
 // Validate checks s and wraps ErrInvalid: Theme is "system", "light" or
 // "dark"; FontScale is one of FontScales; Language is 1..35 bytes of
-// [A-Za-z0-9-]; Renderer is one of Renderers; TrayIcon is one of trayicon.Styles; ThemeColors has at most 64 groups of at most 64 labels,
+// [A-Za-z0-9-]; Renderer is one of Renderers; TrayIcon is one of TrayIcons; ThemeColors has at most 64 groups of at most 64 labels,
 // group and label names are 1..64 bytes of [A-Za-z0-9 _-], and each colour
 // is "#rgb", "#rrggbb" or "#rrggbbaa" (hex digits).
 func (s Settings) Validate() error {
@@ -144,7 +163,7 @@ func (s Settings) Validate() error {
 	if !slices.Contains(Renderers, s.Renderer) {
 		return fmt.Errorf("%w: renderer %q", ErrInvalid, s.Renderer)
 	}
-	if !slices.Contains(trayicon.Styles, s.TrayIcon) {
+	if !slices.Contains(TrayIcons, s.TrayIcon) {
 		return fmt.Errorf("%w: tray icon %q", ErrInvalid, s.TrayIcon)
 	}
 	if !slices.Contains(CallRingtones, s.IncomingCallRingtone) {

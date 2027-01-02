@@ -550,10 +550,10 @@ func TestSettingsDropdowns(t *testing.T) {
 		uiStep{"tray icon", func(u *ui) bool {
 			p := setTestPage(u)
 			dds := setTestDropdowns(p)
-			if dds[0].Selected() != 0 || p.prefs.Current().TrayIcon != trayicon.Color {
+			if dds[0].Selected() != 0 || p.prefs.Current().TrayIcon != model.TrayIconAuto {
 				failf("tray icon shows %d, is %q", dds[0].Selected(), p.prefs.Current().TrayIcon)
 			}
-			for i, style := range trayicon.Styles {
+			for i, style := range model.TrayIcons {
 				dds[0].SetSelected(uint(i))
 				if got := p.prefs.Current().TrayIcon; got != style {
 					failf("entry %d chose %q, want %q", i, got, style)

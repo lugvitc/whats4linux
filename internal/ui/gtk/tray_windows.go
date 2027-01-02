@@ -154,7 +154,7 @@ func windowsTray(u *ui) *nativeTray {
 		u.app.AddAction(action)
 	}
 	u.trayRunning = true
-	t := &nativeTray{
+	return &nativeTray{
 		// The resources hold the icons in the order of trayicon.Styles, from 1.
 		setIcon: func(style string) { C.w4l_tray_set_icon(tray, C.int(slices.Index(trayicon.Styles, style)+1)) },
 		stop: func() {
@@ -164,6 +164,4 @@ func windowsTray(u *ui) *nativeTray {
 			}
 		},
 	}
-	t.setIcon(u.c.host().Prefs().TrayIcon)
-	return t
 }

@@ -68,8 +68,9 @@ type Backend struct {
 	tray       traySocket
 	window     atomic.Pointer[func(model.WindowCommand)] // tray show/hide/quit handler (SetWindowHandler)
 
-	windowVisible atomic.Bool // the main window is shown (SetWindowVisible)
-	trayStateMu   sync.Mutex  // orders the states sent to the tray
+	windowVisible atomic.Bool  // the main window is shown (SetWindowVisible)
+	trayIcon      atomic.Value // string: the tray icon to show (SetTrayIcon); nil before the first
+	trayStateMu   sync.Mutex   // orders the states sent to the tray
 
 	notify func(model.Event) // delivers EventNotify (publish; tests record)
 

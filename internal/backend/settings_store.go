@@ -8,7 +8,6 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
-	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // app_settings.json keys of model.Settings (React's names where React had
@@ -102,7 +101,7 @@ func settingsFromMap(m map[string]any) model.Settings {
 	if v, ok := m[keyRenderer].(string); ok && slices.Contains(model.Renderers, v) {
 		s.Renderer = v
 	}
-	if v, ok := m[keyTrayIcon].(string); ok && slices.Contains(trayicon.Styles, v) {
+	if v, ok := m[keyTrayIcon].(string); ok && slices.Contains(model.TrayIcons, v) {
 		s.TrayIcon = v
 	}
 	if v, ok := m[keyIncomingCallSoundFile].(string); ok {

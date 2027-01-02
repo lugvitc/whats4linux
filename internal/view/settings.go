@@ -120,16 +120,18 @@ func ThemeModeLabel(mode string) string {
 	return i18n.T("System default")
 }
 
-// TrayIconLabel is the translated label of a look of the tray icon
-// (trayicon.Styles); an unknown one reads as the default, as it is loaded.
-func TrayIconLabel(style string) string {
-	switch style {
+// TrayIconLabel is the translated label of a Settings.TrayIcon
+// (model.TrayIcons); an unknown one reads as the default, as it is loaded.
+func TrayIconLabel(icon string) string {
+	switch icon {
+	case trayicon.Color:
+		return i18n.T("Colour")
 	case trayicon.White:
 		return i18n.T("White")
 	case trayicon.Black:
 		return i18n.T("Black")
 	}
-	return i18n.T("Colour")
+	return i18n.T("Automatic")
 }
 
 // Renderers are the choices of the Renderer dropdown (model.Renderers).
