@@ -1199,6 +1199,7 @@ func init() {
 		"Starred messages":                   "Stjärnmärkta meddelanden",
 		"Starred messages are not available": "Stjärnmärkta meddelanden är inte tillgängliga",
 		"Start %s at login":                  "Starta %s vid inloggning",
+		"Start in tray at login":             "Starta i systemfältet vid inloggning",
 		"Start call":                         "Starta samtalet",
 		"Start chat":                         "Starta chatten",
 		"Start date and time":                "Startdatum och starttid",

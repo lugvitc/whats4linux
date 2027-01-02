@@ -187,14 +187,14 @@ func (b *Backend) saveSettings(ctx context.Context, base *model.Settings, s mode
 	undo := func(autostartToo bool) {
 		b.privacyUndoKnown(newP, oldP, rrKnown)
 		if autostartToo {
-			if err := newAutostartFn().Set(old.StartAtLogin); err != nil {
+			if err := newAutostartFn().setLoginMode(old.StartAtLogin, old.StartInTray); err != nil {
 				b.log.Warnf("settings: roll back start at login: %v", err)
 			}
 		}
 	}
-	autoChanged := s.StartAtLogin != old.StartAtLogin
+	autoChanged := s.StartAtLogin != old.StartAtLogin || (s.StartAtLogin && s.StartInTray != old.StartInTray)
 	if autoChanged {
-		if err := newAutostartFn().Set(s.StartAtLogin); err != nil {
+		if err := newAutostartFn().setLoginMode(s.StartAtLogin, s.StartInTray); err != nil {
 			undo(false)
 			return model.Settings{}, err
 		}

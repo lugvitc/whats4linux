@@ -27,6 +27,9 @@ func settingsGeneralRows(*Host) []settingsRow {
 		rows = append(rows, settingsToggleRow("start-at-login", i18n.Tf("Start %s at login", appName), "",
 			func(s model.Settings) bool { return s.StartAtLogin },
 			func(s *model.Settings, on bool) { s.StartAtLogin = on }, settingsToggleOpts{errText: startAtLoginSaveError}))
+		rows = append(rows, settingsToggleRow("start-in-tray", i18n.T("Start in tray at login"), "",
+			func(s model.Settings) bool { return s.StartInTray },
+			func(s *model.Settings, on bool) { s.StartInTray = on }, settingsToggleOpts{errText: startAtLoginSaveError}))
 	}
 	if linuxDesktop || startNativeTray != nil {
 		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.Tf("Keep %s running when you close the window", appName),

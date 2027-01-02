@@ -260,6 +260,35 @@ func TestSaveSettingsPersists(t *testing.T) {
 	}
 }
 
+func TestChangeLoginMode(t *testing.T) {
+	m6sTestSettings(t)
+	a := m6sTestAutostart(t)
+	if a.Path() == "" {
+		t.Skip("XDG autostart is Linux-only")
+	}
+	b, _ := m6sTestPrivacy(t)
+	s := model.DefaultSettings()
+	s.StartInTray = true
+	if err := b.SaveSettings(context.Background(), s); err != nil || a.Enabled() {
+		t.Fatalf("tray preference enabled autostart: %v", err)
+	}
+	s.StartAtLogin = true
+	for _, inTray := range []bool{true, false, true} {
+		s.StartInTray = inTray
+		if err := b.SaveSettings(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+		want := `Exec="/opt/Whats 4 Linux/whats4linux"`
+		if inTray {
+			want += " --start-in-tray"
+		}
+		data, err := os.ReadFile(a.Path())
+		if err != nil || !strings.Contains(string(data), want+"\n") {
+			t.Fatalf("want %q in %q: %v", want, data, err)
+		}
+	}
+}
+
 func TestSaveSettingsPrivacyOfflineKeepsFile(t *testing.T) {
 	file := m6sTestSettings(t)
 	a := m6sTestAutostart(t)

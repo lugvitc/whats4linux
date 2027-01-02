@@ -1198,6 +1198,7 @@ func init() {
 		"Starred messages":                   "Mit Stern markierte Nachrichten",
 		"Starred messages are not available": "Mit Stern markierte Nachrichten sind nicht verfügbar",
 		"Start %s at login":                  "%s beim Anmelden starten",
+		"Start in tray at login":             "Bei Anmeldung im Infobereich starten",
 		"Start call":                         "Anruf starten",
 		"Start chat":                         "Chat starten",
 		"Start date and time":                "Startdatum und -zeit",

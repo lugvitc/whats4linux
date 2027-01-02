@@ -21,6 +21,7 @@ func m6sTestCustom() model.Settings {
 	s.CallNotifications, s.IncomingCallSounds, s.IncomingSounds, s.OutgoingSounds = false, false, false, false
 	s.IncomingCallRingtone, s.IncomingMessageSound = model.SoundPresetPhone, model.SoundPresetSoft
 	s.IncomingCallSoundFile, s.IncomingMessageSoundFile = "call-custom.ogg", "message-custom.wav"
+	s.StartInTray = true
 	s.StartAtLogin, s.MinimizeToTray, s.TrayIcon = true, true, trayicon.Black
 	s.SpellCheck, s.ReplaceTextWithEmojis, s.EnterIsSend = false, false, false
 	s.ReplyToSelection = true
@@ -58,13 +59,13 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 	m := settingsToMap(nil, m6sTestCustom())
 	for _, k := range []string{keyTheme, keyThemeColors, keyReadReceipts, keyBlockUnknown, keyDisableLinkPreviews,
 		keyShowPreviews, keyShowReactionNotifications, keyStatusReactions, keyCallNotifications, keyIncomingCallSounds,
-		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyTrayIcon, keyLanguage, keyFontScale,
+		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartInTray, keyStartAtLogin, keyMinimizeToTray, keyTrayIcon, keyLanguage, keyFontScale,
 		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %s not written", k)
 		}
 	}
-	if len(m) != 27 {
+	if len(m) != 28 {
 		t.Errorf("%d keys written", len(m))
 	}
 	// MessageNotifications off is not read back from the map.
