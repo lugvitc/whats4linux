@@ -2,7 +2,9 @@ package gtkui
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -13,6 +15,16 @@ import (
 
 	"github.com/lugvitc/whats4linux/internal/view"
 )
+
+// attrListCacheMax bounds retained Pango attribute lists. Each entry wraps
+// native memory; the cache only avoids rebuilding a list when the same
+// message row is rebound (scrolling/theme/receipts), so a small LRU working
+// set is enough and prevents unbounded growth over a long session.
+const attrListCacheMax = 256
+
+// attrListCache caches Pango attribute lists keyed by the full span+style.
+// It reuses the package's main-thread-only lru (entry-count bound; cost 0).
+var attrListCache = newLRU[string, *pango.AttrList](attrListCacheMax, 0)
 
 // Links have the same green in plain messages, previews and media captions.
 const (
@@ -111,8 +123,14 @@ func attrSpecs(spans []view.AttrSpan, st textStyle) []attrSpec {
 	return out
 }
 
-// newAttrList builds the Pango attribute list for spans.
+// newAttrList builds (or reuses from attrListCache) the Pango attribute list
+// for spans. The returned list is shared and must be treated as immutable and
+// used only on the GTK main thread.
 func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
+	key := spanStyleKey(spans, st)
+	if cached, ok := attrListCache.Get(key); ok {
+		return cached
+	}
 	list := pango.NewAttrList()
 	for _, a := range attrSpecs(spans, st) {
 		var attr *pango.Attribute
@@ -140,7 +158,22 @@ func newAttrList(spans []view.AttrSpan, st textStyle) *pango.AttrList {
 		}
 		list.Insert(attr)
 	}
+	attrListCache.Add(key, list, 0)
 	return list
+}
+
+// spanStyleKey returns a string key covering every field that attrSpecs
+// reads, so two spans that produce different attributes never share a cache
+// entry. In particular Link/Mention presence and Quote change
+// color/underline/alpha and must be part of the key.
+func spanStyleKey(spans []view.AttrSpan, st textStyle) string {
+	var b strings.Builder
+	for _, s := range spans {
+		fmt.Fprintf(&b, "%d,%d,%t,%t,%t,%t,%t,%t,%t;",
+			s.Start, s.End, s.Bold, s.Italic, s.Strike, s.Mono, s.Link != "", s.Mention != "", s.Quote)
+	}
+	fmt.Fprintf(&b, "|%t,%t,%d", st.dark, st.noHyphens, st.phLen)
+	return b.String()
 }
 
 // setRichText shows text with spans in label.
