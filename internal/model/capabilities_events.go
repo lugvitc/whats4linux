@@ -119,11 +119,12 @@ type EventEditor interface {
 
 // ValidCallLink restricts event actions to HTTPS WhatsApp call links.
 func ValidCallLink(raw string) bool {
-	if len(raw) > 512 || !utf8.ValidString(raw) {
+	if len(raw) > 512 || !utf8.ValidString(raw) || strings.ContainsAny(raw, "\r\n\x00") {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "call.whatsapp.com") || u.User != nil {
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "call.whatsapp.com") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
 	kind, code, ok := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
