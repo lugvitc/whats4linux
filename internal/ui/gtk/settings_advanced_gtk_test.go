@@ -466,8 +466,10 @@ func TestCustomCSSEditor(t *testing.T) {
 			return true
 		}},
 		uiStep{"empty shows the placeholder", func(u *ui) bool {
-			e.buf.SetText("")
-			return e.placeholder.Visible()
+			if err := checkHint(e.view, e.placeholder); err != nil {
+				failf("%v", err)
+			}
+			return true
 		}},
 		uiStep{"save", func(u *ui) bool {
 			e.buf.SetText(".bubble-text { font-style: italic; }")
@@ -992,7 +994,7 @@ func TestCustomCSSTooLargeToEdit(t *testing.T) {
 		advTestOpen[1], advTestOpen[2],
 		uiStep{"not shown in the editor", func(u *ui) bool {
 			e = advTestEditor(u)
-			if !e.tooLarge || e.Text() != "" || e.view.Editable() || e.save.Sensitive() || !e.reset.Visible() || !strings.Contains(e.status.Text(), "too large to edit") {
+			if !e.tooLarge || e.Text() != "" || e.placeholder.Visible() || e.view.Editable() || e.save.Sensitive() || !e.reset.Visible() || !strings.Contains(e.status.Text(), "too large to edit") {
 				failf("too large: text %d editable %v status %q", len(e.Text()), e.view.Editable(), e.status.Text())
 			}
 			e.Save()

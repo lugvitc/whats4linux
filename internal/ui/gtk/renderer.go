@@ -26,6 +26,9 @@ const (
 	autoMaxHeight  = 1200
 )
 
+// waylandDisplay is the type name of a GDK display on Wayland.
+const waylandDisplay = "GdkWaylandDisplay"
+
 // monitorInfo is what autoRenderer needs of a monitor.
 type monitorInfo struct {
 	scale         float64 // logical-to-device pixel scale (fractional on some compositors)
@@ -106,7 +109,7 @@ func (o *Options) applyAutoRenderer(monitors func() []monitorInfo, setenv func(k
 // across the app, without a timer or a switch to a GPU renderer. GTK reads
 // this flag when it creates its first renderer.
 func (o *Options) configureRedraw(displayType string, lookup func(string) (string, bool), setenv func(string, string) error) {
-	if displayType != "GdkWaylandDisplay" {
+	if displayType != waylandDisplay {
 		return
 	}
 	renderer, _ := lookup(envGSKRenderer)

@@ -294,7 +294,7 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 	hint.SetVAlign(gtk.AlignStart)
 	hint.AddCSSClass("event-hint")
 	overlay.AddOverlay(hint)
-	hint.SetVisible(init.Description == "")
+	watchEmpty(desc, hint.SetVisible)
 	descBox.Append(overlay)
 	emoji := emojiPopoverButton(h, "event-emoji", func(s string) {
 		if !closed && !busy {
@@ -426,7 +426,7 @@ func openEventDialog(h *Host, chatID string, editing *model.CalendarEvent) {
 	for _, e := range []*gtk.Entry{name, location, link} {
 		e.ConnectChanged(refresh)
 	}
-	desc.Buffer().ConnectChanged(func() { hint.SetVisible(desc.Buffer().CharCount() == 0); refresh() })
+	desc.Buffer().ConnectChanged(refresh)
 	refresh()
 	send := func(ev model.NewEvent) {
 		if closed || busy {

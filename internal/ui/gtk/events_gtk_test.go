@@ -100,6 +100,14 @@ func TestEventUI(t *testing.T) {
 				}},
 				sbStepPainted(16), click("event-action"),
 				sbStepPainted(6), checkNameFocus, stepShot(dir, "edit-"+theme),
+				uiStep{"description hint", func(u *ui) bool {
+					hint := setTestAs[*gtk.Label](setTestFind(u.surface, "event-hint")[0])
+					view := popWalk(hint.Parent(), func(w gtk.Widgetter) bool { _, ok := w.(*gtk.TextView); return ok })
+					if err := checkHint(view.(*gtk.TextView), hint); err != nil {
+						failf("%v", err)
+					}
+					return true
+				}},
 				click("event-cancel"), sbStepPainted(4), stepShot(dir, "cancel-"+theme), click("event-delete"),
 				uiStep{"cancel confirmed", func(u *ui) bool {
 					h := u.c.host()

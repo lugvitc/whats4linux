@@ -214,6 +214,7 @@ func newComposer(c *Context) *composer {
 	k.typing = newTypingNotifier(k.presenceFunc(), afterMain)
 
 	k.trackMentions()
+	watchEmpty(k.view, k.showPlaceholder)
 	k.buf.ConnectChanged(k.edited)
 	k.buf.NotifyProperty("cursor-position", k.updateMentions)
 	k.trackEmoji()
@@ -360,23 +361,13 @@ func (k *composer) setText(text string) {
 	k.dismissed, k.emojiClosed = -1, -1
 }
 
-// sync updates the placeholder and send button after an edit.
+// sync updates the buttons beside the text after an edit.
 func (k *composer) sync() {
 	k.syncControls(k.displayText())
 }
 
 func (k *composer) syncControls(t string) {
 	k.hasText = strings.TrimSpace(t) != ""
-	if k.placeholder.Visible() != (t == "") {
-		k.placeholder.SetVisible(t == "")
-		// Invalidate the whole field when swapping the overlay for text.
-		// The placeholder extends above and beyond the first typed glyph.
-		if k.batch != nil {
-			k.batch.caption.QueueDraw()
-		} else {
-			k.controls.QueueDraw()
-		}
-	}
 	if k.batch != nil {
 		return
 	}
@@ -425,11 +416,11 @@ func (k *composer) edited() {
 	if k.quiet == 0 {
 		k.restoreMentions = false
 	}
-	// Only crossing empty/whitespace boundaries changes the controls.
+	// Only text that comes or goes altogether changes the controls.
 	// Other state changes (recording, lock, attachments) call sync directly.
 	t := k.displayText()
 	k.hasAt = strings.Contains(t, "@")
-	if (t == "") != k.placeholder.Visible() || (strings.TrimSpace(t) != "") != k.hasText {
+	if (strings.TrimSpace(t) != "") != k.hasText {
 		k.syncControls(t)
 	}
 	if k.quiet > 0 {

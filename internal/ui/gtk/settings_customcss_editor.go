@@ -117,6 +117,7 @@ func newCustomCSSEditor(sc *settingsCtx) *customCSSEditor {
 	btns.Append(e.reset)
 	e.root.Append(btns)
 
+	watchEmpty(e.view, e.placeholder.SetVisible)
 	e.buf.ConnectChanged(e.changed)
 	e.buf.ConnectInsertText(func(at *gtk.TextIter, text string, _ int) { e.inserting(at, text) })
 	keys := gtk.NewEventControllerKey()
@@ -152,7 +153,7 @@ func (e *customCSSEditor) SetText(s string) {
 	e.quiet = true
 	e.buf.SetText(customCSSDisplay(shown))
 	e.quiet = false
-	e.placeholder.SetVisible(e.buf.CharCount() == 0 && !e.tooLarge)
+	e.placeholder.SetVisible(e.buf.CharCount() == 0 && !e.tooLarge) // a text too large to show is not an empty one
 	e.view.SetEditable(!e.tooLarge && !e.loading)
 	e.save.SetSensitive(!e.tooLarge && !e.saving)
 	e.reset.SetVisible(e.tooLarge)
@@ -273,7 +274,6 @@ func (e *customCSSEditor) idleStatus(css string) string {
 
 // changed debounces the live preview.
 func (e *customCSSEditor) changed() {
-	e.placeholder.SetVisible(e.buf.CharCount() == 0)
 	if e.quiet || e.closed {
 		return
 	}

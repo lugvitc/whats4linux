@@ -33,6 +33,17 @@ func (k *composer) addPlaceholder(field *gtk.Overlay) {
 	})
 }
 
+// showPlaceholder swaps the placeholder and the text. The whole field is
+// drawn again: the placeholder reaches above and beyond the first glyph.
+func (k *composer) showPlaceholder(empty bool) {
+	k.placeholder.SetVisible(empty)
+	if k.batch != nil {
+		k.batch.caption.QueueDraw()
+	} else {
+		k.controls.QueueDraw()
+	}
+}
+
 // placeholderRect is the placeholder's allocation in field: its line on
 // the first text line, starting at the caret (ok false while the text
 // view cannot be located: field's default placement then).

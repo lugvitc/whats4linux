@@ -153,6 +153,7 @@ func (e *statusEditor) build() {
 	e.send.AddCSSClass("story-send")
 	foot.Append(e.send)
 	e.root.Append(foot)
+	watchEmpty(e.input, e.hint.SetVisible)
 	e.input.Buffer().ConnectChanged(e.refresh)
 	keys := gtk.NewEventControllerKey()
 	keys.ConnectKeyPressed(func(k, _ uint, _ gdk.ModifierType) bool {
@@ -226,7 +227,6 @@ func (e *statusEditor) text() string {
 
 func (e *statusEditor) refresh() {
 	count := e.input.Buffer().CharCount()
-	e.hint.SetVisible(count == 0)
 	setClass(&e.root.Widget, "long-text", count > 100)
 	e.send.SetSensitive(!e.sending && e.ready && e.audience.Mode != "" && (e.audience.Mode != "whitelist" || len(e.audience.List) > 0) && (e.media != nil || count <= 700 && e.text() != ""))
 	if count > 700 && e.media == nil {
