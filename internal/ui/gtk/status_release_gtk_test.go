@@ -34,12 +34,13 @@ func TestStatusRowsReleased(t *testing.T) {
 			return tab != nil && len(tab.rings) > 1 && tab.rings[0].Mapped()
 		}},
 		stepSettled(5),
-		uiStep{"watch the rows, render again", func(u *ui) bool {
+		uiStep{"watch the rows, render again, then drop them", func(u *ui) bool {
 			tab := statusTabIn(u)
 			collectGarbage(func() bool { return false })
 			sweepUIScalers()
 			before = liveUIScalers()
 			rows = len(tab.rows)
+			prev := append([]*gtk.ListBoxRow(nil), tab.rows...)
 			for _, r := range tab.rows {
 				watched += watchTree(r, &freed)
 			}
@@ -49,6 +50,13 @@ func TestStatusRowsReleased(t *testing.T) {
 			if len(tab.rows) != rows {
 				failf("%d rows after rendering again, %d before", len(tab.rows), rows)
 			}
+			for i := range prev {
+				if prev[i].Object.Native() != tab.rows[i].Object.Native() {
+					failf("row %d was rebuilt instead of reused", i)
+				}
+			}
+			tab.groups = nil
+			tab.render()
 			return true
 		}},
 		stepSettled(10),

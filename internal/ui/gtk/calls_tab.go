@@ -34,10 +34,12 @@ type callsTab struct {
 	menu                  *gtk.MenuButton
 	picker                *directory
 	list                  *gtk.StringList
+	keys                  []string
 	rows                  []callListRow
 	mode                  callsMode
 	selected              map[string]bool
 	favorites             []string
+	sortedFav             []string
 	recent                []recentCall
 	names                 map[string]string
 	generation, request   int
@@ -127,6 +129,7 @@ func newCallsTab(h *Host) SidebarTab {
 		for _, c := range t.picker.all {
 			t.names[c.JID] = c.DisplayName()
 		}
+		t.sortedFav = nil
 		t.refresh()
 	}
 	return t
@@ -155,7 +158,7 @@ func (t *callsTab) Hidden() {
 	t.h.sidebar.search.SetText(t.previousSearch)
 	t.previousSearch = ""
 	t.picker.Hidden()
-	t.names, t.favorites, t.recent, t.rows, t.selected = nil, nil, nil, nil, nil
+	t.names, t.favorites, t.sortedFav, t.recent, t.rows, t.keys, t.selected = nil, nil, nil, nil, nil, nil, nil
 	t.list.Splice(0, t.list.NItems(), nil)
 	t.loadFailed = false
 	t.menu.Popdown()
@@ -288,21 +291,70 @@ func (t *callsTab) loadLog() {
 	}
 	t.request++
 	req, post := t.request, hostPost(t.h)
+	// Snapshot display names, folder favourites and self JID so sorting
+	// runs off the main thread.
+	selfJID := t.h.SelfJID()
+	knownNames := make(map[string]string, len(t.names))
+	for k, v := range t.names {
+		knownNames[k] = v
+	}
+	chatNames := make(map[string]string, len(t.h.sidebar.list.byID))
+	for k, c := range t.h.sidebar.list.byID {
+		chatNames[k] = c.Name
+	}
+	var folderFavs []string
+	for jid, on := range t.h.sidebar.list.folders.Favorites {
+		if on {
+			folderFavs = append(folderFavs, jid)
+		}
+	}
 	go func() {
 		history, err := t.log.CallHistory("", 200)
 		fav, ferr := t.log.CallFavorites()
+		var recent []recentCall
+		if err == nil {
+			recent = recentCalls(history)
+		}
+		var sortedFav []string
+		if ferr == nil {
+			sortedFav = slices.Clone(fav)
+			for _, jid := range folderFavs {
+				if (strings.HasSuffix(jid, "@s.whatsapp.net") || strings.HasSuffix(jid, "@lid")) && !callSameUser(selfJID, jid) && !slices.Contains(sortedFav, jid) {
+					sortedFav = append(sortedFav, jid)
+				}
+			}
+			nameOf := func(jid string) string {
+				return callDisplayName(model.Call{PeerJID: jid, Name: chatNames[jid]}, knownNames[jid])
+			}
+			slices.SortFunc(sortedFav, func(a, b string) int { return strings.Compare(nameOf(a), nameOf(b)) })
+		}
 		post(func() {
 			if req != t.request {
 				return
 			}
 			t.loadFailed = err != nil
 			if err == nil {
-				t.recent = recentCalls(history)
+				t.recent = recent
 			}
 			if ferr == nil {
 				t.favorites = fav
+				t.sortedFav = sortedFav
 			} else {
 				t.h.Toast(i18n.T("Couldn’t load favourites"))
+			}
+			// Folder favourites may have changed since the snapshot was
+			// taken; then the off-thread sort is stale.
+			if !slices.EqualFunc(folderFavs, func() []string {
+				out := make([]string, 0, len(t.h.sidebar.list.folders.Favorites))
+				for jid, on := range t.h.sidebar.list.folders.Favorites {
+					if on {
+						out = append(out, jid)
+					}
+				}
+				slices.Sort(out)
+				return out
+			}(), func(a, b string) bool { return a == b }) {
+				t.sortedFav = nil
 			}
 			t.refresh()
 		})
@@ -316,17 +368,37 @@ func (t *callsTab) name(jid string) string {
 	return callDisplayName(model.Call{PeerJID: jid, Name: t.h.sidebar.list.byID[jid].Name}, t.names[jid])
 }
 
+func (t *callsTab) rowKey(r callListRow) string {
+	if r.heading != "" {
+		return "h:" + r.heading
+	}
+	if r.jid == "" {
+		return "add"
+	}
+	if r.call == nil {
+		return "f:" + r.jid + ":" + t.name(r.jid)
+	}
+	sel := t.mode == callsSelect && len(r.call.ids) > 0 && t.selected[r.call.ids[0]]
+	return fmt.Sprintf("c:%s:%s:%d:%d:%v:%v", r.jid, r.call.status, len(r.call.ids), r.call.at.Unix(), r.call.video, sel)
+}
+
+func (t *callsTab) invalidateSortedFav() { t.sortedFav = nil }
+
 func (t *callsTab) refresh() {
 	var rows []callListRow
 	if t.mode != callsSelect {
 		rows = append(rows, callListRow{heading: i18n.T("Favourites")}, callListRow{})
-		fav := slices.Clone(t.favorites)
-		for jid, on := range t.h.sidebar.list.folders.Favorites {
-			if on && (strings.HasSuffix(jid, "@s.whatsapp.net") || strings.HasSuffix(jid, "@lid")) && !callSameUser(t.h.SelfJID(), jid) && !slices.Contains(fav, jid) {
-				fav = append(fav, jid)
+		fav := t.sortedFav
+		if fav == nil {
+			fav = slices.Clone(t.favorites)
+			for jid, on := range t.h.sidebar.list.folders.Favorites {
+				if on && (strings.HasSuffix(jid, "@s.whatsapp.net") || strings.HasSuffix(jid, "@lid")) && !callSameUser(t.h.SelfJID(), jid) && !slices.Contains(fav, jid) {
+					fav = append(fav, jid)
+				}
 			}
+			slices.SortFunc(fav, func(a, b string) int { return strings.Compare(t.name(a), t.name(b)) })
+			t.sortedFav = fav
 		}
-		slices.SortFunc(fav, func(a, b string) int { return strings.Compare(t.name(a), t.name(b)) })
 		for _, id := range fav {
 			rows = append(rows, callListRow{jid: id})
 		}
@@ -342,12 +414,16 @@ func (t *callsTab) refresh() {
 		}
 		rows = append(rows, callListRow{heading: text})
 	}
-	t.rows = rows
 	keys := make([]string, len(rows))
 	for i, r := range rows {
-		keys[i] = r.heading + r.jid
+		keys[i] = t.rowKey(r)
 	}
-	t.list.Splice(0, t.list.NItems(), keys)
+	splices := smallSplices(t.keys, keys)
+	t.rows = rows
+	t.keys = keys
+	for _, sp := range splices {
+		t.list.Splice(uint(sp.pos), uint(sp.removed), sp.added)
+	}
 }
 
 func (t *callsTab) row(r callListRow) gtk.Widgetter {
@@ -468,7 +544,11 @@ func (t *callsTab) activate(pos uint) {
 			}
 		}
 		t.del.SetSensitive(len(t.selected) > 0)
-		t.list.Splice(pos, 1, []string{r.jid})
+		key := t.rowKey(r)
+		if int(pos) < len(t.keys) {
+			t.keys[pos] = key
+		}
+		t.list.Splice(pos, 1, []string{key})
 	case r.jid == "":
 		if t.log != nil {
 			t.setMode(callsAdd)

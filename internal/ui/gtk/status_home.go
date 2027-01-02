@@ -27,7 +27,6 @@ type statusHome struct {
 	own             model.StatusGroup
 	self            *Avatar
 	publisher       model.StatusPublisher
-	previewStops    []func()
 	editor          *statusEditor
 }
 
@@ -299,9 +298,9 @@ func (t *statusTab) showPrivacy() {
 
 // Use the cached status itself for the list, never fetch the full update or
 // report a view just to paint a row.
-func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
+func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) (gtk.Widgetter, func()) {
 	if len(g.Updates) == 0 {
-		return
+		return nil, nil
 	}
 	m := g.Updates[len(g.Updates)-1]
 	if m.Kind == model.KindText && m.StatusStyle != nil && m.StatusStyle.Background != 0 {
@@ -316,17 +315,17 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 			paintStatusBackground(cr, m)
 		})
 		layer.AddOverlay(thumb)
-		return
+		return thumb, nil
 	}
 	if m.Media == nil {
-		return
+		return nil, nil
 	}
 	path := m.Media.ThumbPath
 	if path == "" && m.Kind == model.KindImage {
 		path = m.Media.LocalPath
 	}
 	if path == "" {
-		return
+		return nil, nil
 	}
 	pic := gtk.NewPicture()
 	pic.SetContentFit(gtk.ContentFitCover)
@@ -348,5 +347,5 @@ func (t *statusTab) preview(layer *gtk.Overlay, g model.StatusGroup) {
 			pic.SetVisible(true)
 		}
 	})
-	t.previewStops = append(t.previewStops, stop)
+	return clip, stop
 }

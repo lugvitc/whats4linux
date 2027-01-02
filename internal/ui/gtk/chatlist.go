@@ -2,6 +2,7 @@ package gtkui
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,9 +112,12 @@ func (l *chatList) nextMuteExpiry(now time.Time) (time.Time, bool) {
 // rows then rebind without the bell). It reports whether any did.
 func (l *chatList) expireMutes(now time.Time) bool {
 	changed := false
-	for _, c := range l.chats {
+	for i := range l.chats {
+		c := &l.chats[i]
 		if c.Muted && !c.MutedUntil.IsZero() && !c.MutedUntil.After(now) {
-			l.replace(view.ApplyMuted(l.chats, c.ID, false))
+			c.Muted = false
+			c.MutedUntil = time.Time{}
+			l.byID[c.ID] = *c
 			changed = true
 		}
 	}
@@ -134,12 +138,83 @@ func (l *chatList) replace(sorted []model.Chat) {
 	}
 }
 
+// chatLess matches view.SortChats: pinned first, then LastAt descending.
+func chatLess(a, b model.Chat) bool {
+	if a.Pinned != b.Pinned {
+		return a.Pinned
+	}
+	return a.LastAt.After(b.LastAt)
+}
+
+func (l *chatList) indexOf(id string) int {
+	for i := range l.chats {
+		if l.chats[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// updateInPlace mutates a chat whose sort key (Pinned, LastAt) is unchanged.
+func (l *chatList) updateInPlace(id string, fn func(*model.Chat)) bool {
+	if _, ok := l.byID[id]; !ok {
+		return false
+	}
+	idx := l.indexOf(id)
+	if idx < 0 {
+		return false
+	}
+	fn(&l.chats[idx])
+	l.byID[id] = l.chats[idx]
+	return true
+}
+
+// chatInsertPos is the stable-sort insertion point for c: the first row c
+// strictly precedes, skipping rows with the same sort key so a new chat
+// lands after existing ones with an equal (e.g. zero) LastAt, as
+// SortChats' stable sort would leave them.
+func chatInsertPos(chats []model.Chat, c model.Chat) int {
+	return sort.Search(len(chats), func(i int) bool {
+		return (c.Pinned != chats[i].Pinned || !c.LastAt.Equal(chats[i].LastAt)) && chatLess(c, chats[i])
+	})
+}
+
+// upsertSorted updates or inserts c in O(log n) binary search instead of
+// re-sorting the whole list or rebuilding byID.
+func (l *chatList) upsertSorted(c model.Chat) {
+	l.byID[c.ID] = c
+	idx := l.indexOf(c.ID)
+	if idx < 0 {
+		l.chats = slices.Insert(l.chats, chatInsertPos(l.chats, c), c)
+		return
+	}
+	old := l.chats[idx]
+	l.chats[idx] = c
+	if old.Pinned == c.Pinned && old.LastAt.Equal(c.LastAt) {
+		return
+	}
+	inOrder := (idx == 0 || !chatLess(c, l.chats[idx-1])) &&
+		(idx == len(l.chats)-1 || !chatLess(l.chats[idx+1], c))
+	if inOrder {
+		return
+	}
+	// Remove from idx, binary-search new position, shift once.
+	copy(l.chats[idx:], l.chats[idx+1:])
+	rest := l.chats[:len(l.chats)-1]
+	pos := chatInsertPos(rest, c)
+	copy(l.chats[pos+1:], rest[pos:])
+	l.chats[pos] = c
+}
+
 // drop removes chat id's row; it reports whether there was one.
 func (l *chatList) drop(id string) bool {
 	if _, ok := l.byID[id]; !ok {
 		return false
 	}
-	l.replace(slices.DeleteFunc(slices.Clone(l.chats), func(c model.Chat) bool { return c.ID == id }))
+	if idx := l.indexOf(id); idx >= 0 {
+		l.chats = slices.Delete(l.chats, idx, idx+1)
+	}
+	delete(l.byID, id)
 	return true
 }
 
@@ -166,15 +241,52 @@ func (l *chatList) apply(ev model.Event) bool {
 			return false // status updates and channel posts have their own tabs
 		}
 		delete(l.transient, m.ChatID) // a message makes it a real chat
-		l.replace(view.ApplyNewMessage(l.chats, m, l.seenChat(), newChatName(m)))
-	case model.EventMessageStatus:
-		l.replace(view.ApplyStatus(l.chats, ev.ChatID, ev.NewStatus))
-	case model.EventChatMuted:
-		if ev.Chat != nil { // carries the mute end (timed mutes)
-			l.replace(view.ApplyMuteUntil(l.chats, ev.ChatID, ev.Muted, ev.Chat.MutedUntil))
-		} else {
-			l.replace(view.ApplyMuted(l.chats, ev.ChatID, ev.Muted))
+		if m.Kind != model.KindGroupNotice {
+			c, exists := l.byID[m.ChatID]
+			if !exists {
+				c = model.Chat{ID: m.ChatID, Name: newChatName(m)}
+				if strings.HasSuffix(m.ChatID, "@g.us") {
+					c.Kind = model.ChatGroup
+				}
+			}
+			// Linked devices can replay old call records after newer messages.
+			if !(m.Kind == model.KindCall && m.At.Before(c.LastAt)) {
+				lastMsg := m
+				if m.Deleted || m.Kind == model.KindDeleted {
+					lastMsg.Kind, lastMsg.Deleted, lastMsg.Text, lastMsg.FileName, lastMsg.Entities = model.KindDeleted, true, "", "", nil
+				}
+				c.LastMessage = lastMsg.Text
+				c.LastEntities = lastMsg.Entities
+				c.LastKind = lastMsg.Kind
+				c.LastFileName, c.LastGIF, c.LastVideoNote = view.ChatMediaFields(m)
+				c.LastSender = m.SenderName
+				c.LastFromMe = m.FromMe
+				c.LastStatus = m.Status
+				c.LastAt = m.At
+				if !m.FromMe && m.ChatID != l.seenChat() && !m.Kind.IsNotice() {
+					c.Unread++
+				}
+				l.upsertSorted(c)
+			}
 		}
+	case model.EventMessageStatus:
+		l.updateInPlace(ev.ChatID, func(c *model.Chat) {
+			if c.LastFromMe && view.StatusAdvances(c.LastStatus, ev.NewStatus) {
+				c.LastStatus = ev.NewStatus
+			}
+		})
+	case model.EventChatMuted:
+		l.updateInPlace(ev.ChatID, func(c *model.Chat) {
+			c.Muted = ev.Muted
+			switch {
+			case !ev.Muted:
+				c.MutedUntil = time.Time{}
+			case ev.Chat != nil:
+				c.MutedUntil = ev.Chat.MutedUntil
+			}
+			// Muted without a stored row: keep the previous end, as
+			// ApplyMuted did (a timed mute keeps its end).
+		})
 	case model.EventChatUpdate:
 		if ev.Chat == nil {
 			return false
@@ -195,7 +307,7 @@ func (l *chatList) apply(ev model.Event) bool {
 		if c.ID == l.seenChat() {
 			c.Unread = 0 // the user is looking at it
 		}
-		l.replace(view.ApplyChatUpdate(l.chats, c))
+		l.upsertSorted(c)
 	default:
 		return false
 	}
@@ -224,7 +336,7 @@ func (l *chatList) selectChat(id string) (model.Chat, bool) {
 	}
 	l.selected = id
 	l.dropTransientExcept(id)
-	l.replace(view.ClearUnread(l.chats, id))
+	l.updateInPlace(id, func(c *model.Chat) { c.Unread, c.MarkedUnread = 0, false })
 	return l.byID[id], true
 }
 
@@ -254,15 +366,26 @@ func (l *chatList) archivedUnreadChatCount() int {
 
 // setPinned, setArchived and setMute apply an optimistic chat-menu change.
 func (l *chatList) setPinned(id string, pinned bool, at time.Time) {
-	l.replace(view.ApplyPinned(l.chats, id, pinned, at))
+	c, ok := l.byID[id]
+	if !ok {
+		return
+	}
+	if !pinned {
+		at = time.Time{}
+	}
+	c.Pinned, c.PinnedAt = pinned, at
+	l.upsertSorted(c)
 }
 
 func (l *chatList) setArchived(id string, archived bool) {
-	l.replace(view.ApplyArchived(l.chats, id, archived))
+	l.updateInPlace(id, func(c *model.Chat) { c.Archived = archived })
 }
 
 func (l *chatList) setMute(id string, muted bool, until time.Time) {
-	l.replace(view.ApplyMuteUntil(l.chats, id, muted, until))
+	if !muted {
+		until = time.Time{}
+	}
+	l.updateInPlace(id, func(c *model.Chat) { c.Muted, c.MutedUntil = muted, until })
 }
 
 // chatField names the chat field an optimistic change touches.
@@ -351,7 +474,10 @@ func (l *chatList) endOp(id string, f chatField, seq int, failed bool) bool {
 // search in the main list also finds archived chats, listed after the
 // other matches and tagged (archivedTag).
 func (l *chatList) visible() []string {
-	filtered := view.FilterChats(l.chats, l.query)
+	filtered := l.chats
+	if l.query != "" {
+		filtered = view.FilterChats(l.chats, l.query)
+	}
 	ids := make([]string, 0, len(filtered))
 	seen := make(map[string]struct{}, len(filtered))
 	add := func(archived bool) {

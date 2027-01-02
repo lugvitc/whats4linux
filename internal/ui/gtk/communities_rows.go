@@ -137,13 +137,17 @@ func (r *communityRecent) activity() time.Time {
 
 func (t *communitiesTab) orderByActivity(recent map[string]*communityRecent) {
 	slices.SortStableFunc(t.order, func(a, b *communityRow) int { return recent[b.c.JID].activity().Compare(recent[a.c.JID].activity()) })
+	moved := false
 	for i, r := range t.order {
 		if r.row.Index() != i {
 			t.list.Remove(r.row)
 			t.list.Insert(r.row, i)
+			moved = true
 		}
 	}
-	t.list.InvalidateFilter()
+	if moved {
+		t.list.InvalidateFilter()
+	}
 }
 
 func (t *communitiesTab) recent() map[string]*communityRecent {

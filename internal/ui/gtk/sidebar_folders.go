@@ -37,6 +37,10 @@ func (s *Sidebar) loadFolders() {
 		if !same {
 			s.filters.rebuild()
 		}
+		// Folder favourites feed the calls tab's cached sorted list.
+		if t := visibleCalls(s.c.host()); t != nil {
+			t.invalidateSortedFav()
+		}
 	}
 }
 

@@ -3,9 +3,11 @@ package gtkui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -62,6 +64,20 @@ func registerStatus() {
 	registerStatusShots()
 }
 
+type statusRowEntry struct {
+	row        *gtk.ListBoxRow
+	ring       *gtk.Box
+	draw       *gtk.DrawingArea
+	layer      *gtk.Overlay
+	nameLabel  *gtk.Label
+	whenLabel  *gtk.Label
+	avatar     *Avatar
+	group      *atomic.Pointer[model.StatusGroup] // read by draw func; holds no widget refs
+	previewW   gtk.Widgetter
+	previewKey string
+	stop       func()
+}
+
 // statusTab is the tab's content. Main thread only.
 type statusTab struct {
 	statusHome
@@ -72,23 +88,26 @@ type statusTab struct {
 	state      *gtk.Label
 	list       *gtk.ListBox
 
-	groups    []model.StatusGroup // loaded, newest first
-	display   []model.StatusGroup // Recent followed by Viewed
-	rows      []*gtk.ListBoxRow
-	headings  []*gtk.ListBoxRow
-	rings     []*gtk.Box // the avatar ring of each row (grey when all viewed)
-	ringDraws []*gtk.DrawingArea
-	loaded    bool // a load finished (groups are meaningful)
-	loading   bool
-	failed    bool // the last load failed
-	shown     bool
-	gen       int                // bumps per load and reset: late results are dropped
-	pending   []model.Message    // live updates that arrived during a load
-	cancel    context.CancelFunc // the load in flight
-	prune     glib.SourceHandle  // minute timer while shown; 0 = none
-	now       func() time.Time   // clock (tests)
-	scale     int                // UI scale the rows were built for
-	svc       func() model.StatusService
+	groups        []model.StatusGroup // loaded, newest first
+	display       []model.StatusGroup // Recent followed by Viewed
+	rows          []*gtk.ListBoxRow
+	rowMap        map[string]*statusRowEntry
+	headings      []*gtk.ListBoxRow
+	recentHeading *gtk.ListBoxRow
+	viewedHeading *gtk.ListBoxRow
+	rings         []*gtk.Box // the avatar ring of each row (grey when all viewed)
+	ringDraws     []*gtk.DrawingArea
+	loaded        bool // a load finished (groups are meaningful)
+	loading       bool
+	failed        bool // the last load failed
+	shown         bool
+	gen           int                // bumps per load and reset: late results are dropped
+	pending       []model.Message    // live updates that arrived during a load
+	cancel        context.CancelFunc // the load in flight
+	prune         glib.SourceHandle  // minute timer while shown; 0 = none
+	now           func() time.Time   // clock (tests)
+	scale         int                // UI scale the rows were built for
+	svc           func() model.StatusService
 }
 
 func newStatusTab(h *Host) *statusTab {
@@ -326,6 +345,28 @@ func (t *statusTab) reset() {
 	t.render()
 }
 
+func (t *statusTab) clearRows() {
+	for _, e := range t.rowMap {
+		if e.stop != nil {
+			e.stop()
+		}
+		if e.row.Parent() != nil {
+			t.list.Remove(e.row)
+		}
+		// Dropped for good: without this the Go handlers and draw funcs in
+		// the row (the avatar's initials) keep it alive (gobject_release.go).
+		releaseGoHandlers(e.row)
+	}
+	t.rowMap = nil
+	for _, h := range []*gtk.ListBoxRow{t.recentHeading, t.viewedHeading} {
+		if h != nil && h.Parent() != nil {
+			t.list.Remove(h)
+		}
+	}
+	t.recentHeading, t.viewedHeading = nil, nil
+	t.rows, t.headings, t.rings, t.ringDraws = nil, nil, nil, nil
+}
+
 // rescale builds the rows again for a UI scale of percent: their rings and
 // previews are sized, and the previews' pictures decoded, for the scale
 // they were built at.
@@ -334,25 +375,31 @@ func (t *statusTab) rescale(percent int) {
 		return
 	}
 	t.scale = percent
+	t.clearRows()
 	t.render()
 }
 
-// render rebuilds the rows (a handful) and the state line.
+func statusPreviewKey(g model.StatusGroup) string {
+	if len(g.Updates) == 0 {
+		return ""
+	}
+	m := g.Updates[len(g.Updates)-1]
+	path := ""
+	if m.Media != nil {
+		path = m.Media.ThumbPath
+		if path == "" && m.Kind == model.KindImage {
+			path = m.Media.LocalPath
+		}
+	}
+	// Include kind and resolved path: a same-ID update can switch from
+	// media to text or change thumb availability, which the ID alone
+	// would keep serving as the stale overlay.
+	return fmt.Sprintf("%s|%d|%s", m.ID, m.Kind, path)
+}
+
+// render updates existing rows in place keyed by SenderID, adding only new
+// senders and removing expired/hidden ones.
 func (t *statusTab) render() {
-	for _, stop := range t.previewStops {
-		stop()
-	}
-	t.previewStops = nil
-	for _, r := range t.rows {
-		t.list.Remove(r)
-		// Dropped for good: without this the Go handlers and draw funcs in
-		// the row (the avatar's initials) keep it alive (gobject_release.go).
-		releaseGoHandlers(r)
-	}
-	for _, r := range t.headings {
-		t.list.Remove(r)
-	}
-	t.rows, t.headings, t.rings, t.ringDraws = nil, nil, nil, nil
 	switch {
 	case t.svc() == nil:
 		t.state.SetText(i18n.T(statusNoService))
@@ -391,6 +438,13 @@ func (t *statusTab) render() {
 	if s := t.h.sidebar; s != nil && s.statusDot != nil {
 		s.statusDot.SetVisible(len(t.display) > 0 && !statusAllViewed(t.display[0], viewed))
 	}
+	if t.rowMap == nil {
+		t.rowMap = make(map[string]*statusRowEntry, len(t.display))
+	}
+	now := t.now()
+	keep := make(map[string]bool, len(t.display))
+	var desired []*gtk.ListBoxRow
+	t.rows, t.headings, t.rings, t.ringDraws = nil, nil, nil, nil
 	for _, seen := range []bool{false, true} {
 		section := false
 		for _, g := range t.display {
@@ -398,23 +452,66 @@ func (t *statusTab) render() {
 				continue
 			}
 			if !section {
-				t.addHeading(seen)
+				h := t.headingRow(seen)
+				desired = append(desired, h)
+				t.headings = append(t.headings, h)
 				section = true
 			}
-			row, ring, draw := t.newRow(g, seen)
-			t.list.Append(row)
-			t.rows = append(t.rows, row)
-			t.rings = append(t.rings, ring)
-			t.ringDraws = append(t.ringDraws, draw)
+			keep[g.SenderID] = true
+			e := t.rowMap[g.SenderID]
+			if e == nil {
+				e = t.newRowEntry(g, seen, now)
+				t.rowMap[g.SenderID] = e
+			} else {
+				t.updateRowEntry(e, g, seen, now)
+			}
+			desired = append(desired, e.row)
+			t.rows = append(t.rows, e.row)
+			t.rings = append(t.rings, e.ring)
+			t.ringDraws = append(t.ringDraws, e.draw)
+		}
+	}
+	for id, e := range t.rowMap {
+		if !keep[id] {
+			if e.stop != nil {
+				e.stop()
+			}
+			if e.row.Parent() != nil {
+				t.list.Remove(e.row)
+			}
+			releaseGoHandlers(e.row)
+			delete(t.rowMap, id)
+		}
+	}
+	for _, h := range []*gtk.ListBoxRow{t.recentHeading, t.viewedHeading} {
+		if h != nil && h.Parent() != nil && !slices.Contains(t.headings, h) {
+			t.list.Remove(h)
+		}
+	}
+	for i, want := range desired {
+		if cur := t.list.RowAtIndex(i); cur == nil || cur.Object.Native() != want.Object.Native() {
+			if want.Parent() != nil {
+				t.list.Remove(want)
+			}
+			t.list.Insert(want, i)
 		}
 	}
 }
 
-func (t *statusTab) addHeading(seen bool) {
-	label := i18n.T("Recent")
+func (t *statusTab) headingRow(seen bool) *gtk.ListBoxRow {
 	if seen {
-		label = i18n.T("Viewed")
+		if t.viewedHeading == nil {
+			t.viewedHeading = newStatusHeading(i18n.T("Viewed"))
+		}
+		return t.viewedHeading
 	}
+	if t.recentHeading == nil {
+		t.recentHeading = newStatusHeading(i18n.T("Recent"))
+	}
+	return t.recentHeading
+}
+
+func newStatusHeading(label string) *gtk.ListBoxRow {
 	text := gtk.NewLabel(label)
 	text.AddCSSClass("status-section")
 	text.SetXAlign(0)
@@ -423,8 +520,7 @@ func (t *statusTab) addHeading(seen bool) {
 	row.SetSelectable(false)
 	row.SetActivatable(false)
 	row.SetChild(text)
-	t.list.Append(row)
-	t.headings = append(t.headings, row)
+	return row
 }
 
 // refreshSeen moves a fully viewed sender to Viewed and redraws its ring.
@@ -440,8 +536,38 @@ func (t *statusTab) refreshSeen() {
 	}
 }
 
+func (t *statusTab) updateRowEntry(e *statusRowEntry, g model.StatusGroup, seen bool, now time.Time) {
+	gc := g
+	e.group.Store(&gc)
+	setClass(&e.ring.Widget, "seen", seen)
+	e.nameLabel.SetText(g.Name)
+	e.avatar.UpdateName(g.Name)
+	when := view.VoteTimeLabel(g.LastAt.In(now.Location()), now)
+	e.whenLabel.SetText(when)
+	e.row.SetTooltipText(g.Name)
+	settingsA11yLabelC(e.row, joinNonEmpty(", ", g.Name, when))
+	if key := statusPreviewKey(g); key != e.previewKey {
+		if e.stop != nil {
+			e.stop()
+			e.stop = nil
+		}
+		if e.previewW != nil {
+			e.layer.RemoveOverlay(e.previewW)
+			e.previewW = nil
+		}
+		e.previewW, e.stop = t.preview(e.layer, g)
+		e.previewKey = key
+	}
+	e.draw.QueueDraw()
+}
+
 // newRow is one sender: avatar with one ring segment per update and upload time.
 func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gtk.Box, *gtk.DrawingArea) {
+	e := t.newRowEntry(g, seen, t.now())
+	return e.row, e.ring, e.draw
+}
+
+func (t *statusTab) newRowEntry(g model.StatusGroup, seen bool, now time.Time) *statusRowEntry {
 	av := NewAvatar(t.h.Context(), g.SenderID, g.Name, statusAvatarSize)
 	ring := gtk.NewBox(gtk.OrientationHorizontal, 0)
 	ring.AddCSSClass("status-ring")
@@ -459,14 +585,19 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	// A draw func is a root of gotk4's registry until its widget is gone: it
 	// must hold neither the widget nor anything around it, or the row is
 	// never freed. The ring's colour is inherited by the drawing.
+	groupPtr := &atomic.Pointer[model.StatusGroup]{}
+	gc := g
+	groupPtr.Store(&gc)
 	host := t.h
 	canvas.SetDrawFunc(func(da *gtk.DrawingArea, cr *cairo.Context, w, h int) {
-		statusRingDraw(cr, w, h, g, statusViewedOf(host).ids, da.Color())
+		if cur := groupPtr.Load(); cur != nil {
+			statusRingDraw(cr, w, h, *cur, statusViewedOf(host).ids, da.Color())
+		}
 	})
 	layer := gtk.NewOverlay()
 	layer.SetChild(canvas)
 	layer.AddOverlay(av.Root)
-	t.preview(layer, g)
+	previewW, stop := t.preview(layer, g)
 	ring.Append(layer)
 
 	name := gtk.NewLabel(g.Name)
@@ -474,8 +605,8 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	name.AddCSSClass("chat-name") // the Chats row's name
 	name.SetXAlign(0)
 	name.SetEllipsize(pango.EllipsizeEnd)
-	now := t.now()
-	when := gtk.NewLabel(view.VoteTimeLabel(g.LastAt.In(now.Location()), now))
+	whenText := view.VoteTimeLabel(g.LastAt.In(now.Location()), now)
+	when := gtk.NewLabel(whenText)
 	when.AddCSSClass("status-time")
 	when.SetXAlign(0)
 	when.SetEllipsize(pango.EllipsizeEnd) // "Yesterday at 11:04 pm" must not widen the window
@@ -492,8 +623,20 @@ func (t *statusTab) newRow(g model.StatusGroup, seen bool) (*gtk.ListBoxRow, *gt
 	row := gtk.NewListBoxRow()
 	row.SetChild(box)
 	row.SetTooltipText(g.Name)
-	settingsA11yLabelC(row, joinNonEmpty(", ", g.Name, when.Text())) // the row is what AT sees
-	return row, ring, canvas
+	settingsA11yLabelC(row, joinNonEmpty(", ", g.Name, whenText)) // the row is what AT sees
+	return &statusRowEntry{
+		row:        row,
+		ring:       ring,
+		draw:       canvas,
+		layer:      layer,
+		nameLabel:  name,
+		whenLabel:  when,
+		avatar:     av,
+		group:      groupPtr,
+		previewW:   previewW,
+		previewKey: statusPreviewKey(g),
+		stop:       stop,
+	}
 }
 
 // statusRingSide is the side of the list avatar's ring box at a UI scale of
