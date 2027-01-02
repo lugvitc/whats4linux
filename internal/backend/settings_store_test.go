@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lugvitc/whats4linux/internal/model"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // m6sTestCustom is a non-default Settings touching every field.
@@ -20,7 +21,7 @@ func m6sTestCustom() model.Settings {
 	s.CallNotifications, s.IncomingCallSounds, s.IncomingSounds, s.OutgoingSounds = false, false, false, false
 	s.IncomingCallRingtone, s.IncomingMessageSound = model.SoundPresetPhone, model.SoundPresetSoft
 	s.IncomingCallSoundFile, s.IncomingMessageSoundFile = "call-custom.ogg", "message-custom.wav"
-	s.StartAtLogin, s.MinimizeToTray = true, true
+	s.StartAtLogin, s.MinimizeToTray, s.TrayIcon = true, true, trayicon.Black
 	s.SpellCheck, s.ReplaceTextWithEmojis, s.EnterIsSend = false, false, false
 	s.ReplyToSelection = true
 	s.SecurityNotifications = true
@@ -57,13 +58,13 @@ func TestSettingsMapRoundTrip(t *testing.T) {
 	m := settingsToMap(nil, m6sTestCustom())
 	for _, k := range []string{keyTheme, keyThemeColors, keyReadReceipts, keyBlockUnknown, keyDisableLinkPreviews,
 		keyShowPreviews, keyShowReactionNotifications, keyStatusReactions, keyCallNotifications, keyIncomingCallSounds,
-		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyLanguage, keyFontScale,
+		keyIncomingCallRingtone, keyIncomingCallSoundFile, keyIncomingSounds, keyIncomingMessageSound, keyIncomingMessageSoundFile, keyOutgoingSounds, keyStartAtLogin, keyMinimizeToTray, keyTrayIcon, keyLanguage, keyFontScale,
 		keySpellCheck, keyReplaceTextWithEmojis, keyEnterIsSend, keyReplyToSelection, keyRenderer, keySecurityNotifications} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("key %s not written", k)
 		}
 	}
-	if len(m) != 26 {
+	if len(m) != 27 {
 		t.Errorf("%d keys written", len(m))
 	}
 	// MessageNotifications off is not read back from the map.
@@ -117,6 +118,10 @@ func TestSettingsFromMapFallbacks(t *testing.T) {
 		{"fontScale negative", map[string]any{keyFontScale: -150.0}, nil},
 		{"theme blue", map[string]any{keyTheme: "blue"}, nil},
 		{"theme number", map[string]any{keyTheme: 1}, nil},
+		{"tray icon", map[string]any{keyTrayIcon: "white"}, func(s *model.Settings) { s.TrayIcon = trayicon.White }},
+		{"tray icon automatic", map[string]any{keyTrayIcon: "auto"}, func(s *model.Settings) { s.TrayIcon = model.TrayIconAuto }},
+		{"tray icon unknown", map[string]any{keyTrayIcon: "symbolic"}, nil},
+		{"tray icon wrong type", map[string]any{keyTrayIcon: true}, nil},
 		{"call ringtone unknown", map[string]any{keyIncomingCallRingtone: "unknown"}, nil},
 		{"call ringtone wrong type", map[string]any{keyIncomingCallRingtone: 1}, nil},
 		{"call ringtone", map[string]any{keyIncomingCallRingtone: model.SoundPresetPhone}, func(s *model.Settings) { s.IncomingCallRingtone = model.SoundPresetPhone }},

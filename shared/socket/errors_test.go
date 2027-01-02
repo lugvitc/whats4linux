@@ -148,7 +148,7 @@ func TestClientDisconnectClearsConnection(t *testing.T) {
 	useTestSocketPath(t)
 	s, _ := NewUnixSocket()
 	got := make(chan string, 1)
-	s.SetCommandHandler(func(cmd string) (string, bool) { got <- cmd; return "", true })
+	s.SetCommandHandler(func(cmd string) bool { got <- cmd; return true })
 	done := listening(t, s)
 	c, err := net.Dial("unix", UDSPath)
 	if err != nil {
@@ -181,15 +181,14 @@ func TestClientDisconnectClearsConnection(t *testing.T) {
 	<-done
 }
 
-func TestReplyAfterCloseIsLogged(t *testing.T) {
-	quietLog(t)
+func TestSendCommandAfterClose(t *testing.T) {
 	useTestSocketPath(t)
 	s, _ := NewUnixSocket()
-	handled := make(chan struct{})
-	s.SetCommandHandler(func(string) (string, bool) {
-		_ = s.Close() // the reply finds no connection
-		close(handled)
-		return "pong", true
+	sent := make(chan error, 1)
+	s.SetCommandHandler(func(string) bool {
+		_ = s.Close()
+		sent <- s.SendCommand("pong") // finds no connection
+		return true
 	})
 	done := listening(t, s)
 	c, err := net.Dial("unix", UDSPath)
@@ -200,13 +199,15 @@ func TestReplyAfterCloseIsLogged(t *testing.T) {
 	if _, err := c.Write([]byte("ping\n")); err != nil {
 		t.Fatal(err)
 	}
-	<-handled
+	if err := <-sent; err == nil {
+		t.Fatal("sent after close")
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(time.Second))
 	if line, err := bufio.NewReader(c).ReadString('\n'); err == nil {
-		t.Fatalf("reply %q sent after close", line)
+		t.Fatalf("%q arrived after close", line)
 	}
 }
 

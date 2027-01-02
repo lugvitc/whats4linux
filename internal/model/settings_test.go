@@ -7,9 +7,32 @@ import (
 	"testing"
 )
 
+func TestTrayIconStyle(t *testing.T) {
+	if TrayIcons[0] != TrayIconAuto {
+		t.Fatalf("the default is not first: %q", TrayIcons)
+	}
+	for _, setting := range TrayIcons {
+		light, dark := setting, setting // a chosen look stays in both modes
+		if setting == TrayIconAuto {
+			light, dark = "color", "white"
+		}
+		if got := TrayIconStyle(setting, false); got != light {
+			t.Errorf("%s in the light mode: %q, want %q", setting, got, light)
+		}
+		if got := TrayIconStyle(setting, true); got != dark {
+			t.Errorf("%s in the dark mode: %q, want %q", setting, got, dark)
+		}
+		s := DefaultSettings()
+		s.TrayIcon = setting
+		if err := s.Validate(); err != nil {
+			t.Errorf("%s: %v", setting, err)
+		}
+	}
+}
+
 func TestSettingsDefaults(t *testing.T) {
 	d := DefaultSettings()
-	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "system" || d.FontScale != 100 || d.Renderer != "auto" {
+	if d.Theme != "system" || d.ThemeColors != nil || d.Language != "system" || d.FontScale != 100 || d.Renderer != "auto" || d.TrayIcon != "auto" {
 		t.Fatalf("defaults: %+v", d)
 	}
 	if d.IncomingCallRingtone != SoundPresetClassic || d.IncomingMessageSound != SoundPresetClassic {
@@ -73,6 +96,8 @@ func TestSettingsValidate(t *testing.T) {
 		"theme empty":                 with(func(s *Settings) { s.Theme = "" }),
 		"theme unknown":               with(func(s *Settings) { s.Theme = "blue" }),
 		"theme case":                  with(func(s *Settings) { s.Theme = "Dark" }),
+		"tray icon empty":             with(func(s *Settings) { s.TrayIcon = "" }),
+		"tray icon unknown":           with(func(s *Settings) { s.TrayIcon = "symbolic" }),
 		"font 85":                     with(func(s *Settings) { s.FontScale = 85 }),
 		"font 0":                      with(func(s *Settings) { s.FontScale = 0 }),
 		"font 160":                    with(func(s *Settings) { s.FontScale = 160 }),

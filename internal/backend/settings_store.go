@@ -32,6 +32,7 @@ const (
 	keyOutgoingSounds            = "outgoingSounds"
 	keyStartAtLogin              = "startAtLogin"
 	keyMinimizeToTray            = "minimizeToTray"
+	keyTrayIcon                  = "trayIcon"
 	keyLanguage                  = "language"
 	keyFontScale                 = "fontScale"
 	keySpellCheck                = "spellCheck"
@@ -99,6 +100,9 @@ func settingsFromMap(m map[string]any) model.Settings {
 	}
 	if v, ok := m[keyRenderer].(string); ok && slices.Contains(model.Renderers, v) {
 		s.Renderer = v
+	}
+	if v, ok := m[keyTrayIcon].(string); ok && slices.Contains(model.TrayIcons, v) {
+		s.TrayIcon = v
 	}
 	if v, ok := m[keyIncomingCallSoundFile].(string); ok {
 		t := model.DefaultSettings()
@@ -231,6 +235,7 @@ func settingsToMap(base map[string]any, s model.Settings) map[string]any {
 	m[keyTheme] = s.Theme
 	m[keyLanguage] = s.Language
 	m[keyRenderer] = s.Renderer
+	m[keyTrayIcon] = s.TrayIcon
 	m[keyIncomingCallRingtone] = s.IncomingCallRingtone
 	m[keyIncomingCallSoundFile] = s.IncomingCallSoundFile
 	m[keyIncomingMessageSound] = s.IncomingMessageSound

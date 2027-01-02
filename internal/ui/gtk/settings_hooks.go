@@ -173,16 +173,18 @@ func settingsStartup(h *Host) {
 }
 
 // settingsHookThemeToggle routes Ctrl+Shift+D through the preferences, so
-// the theme is saved and the Theme dropdown follows. Not when --theme
-// forced light or dark (the saved theme does not apply then).
+// the theme is saved and the Theme dropdown follows. When --theme forced
+// light or dark, the saved theme does not apply: the keys change the forced
+// one.
 func settingsHookThemeToggle(h *Host) {
 	if h == nil || h.u == nil || h.u.theme == nil {
 		return
 	}
-	if o := h.u.opts.Theme; o == "light" || o == "dark" {
-		return
-	}
 	h.u.theme.onToggled = func(mode string) {
+		if o := h.u.opts.Theme; o == "light" || o == "dark" {
+			h.u.opts.Theme = mode
+			return
+		}
 		settingsPrefsOf(h).Update(func(s model.Settings) model.Settings {
 			s.Theme = mode
 			return s

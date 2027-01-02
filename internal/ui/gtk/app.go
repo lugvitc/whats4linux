@@ -31,8 +31,14 @@ import (
 // The separate AppIndicator process and XDG login entry are Linux integrations.
 const linuxDesktop = runtime.GOOS == "linux"
 
+// nativeTray is a tray icon drawn by the app itself. Main thread only.
+type nativeTray struct {
+	setIcon func(style string) // one of trayicon.Styles
+	stop    func()
+}
+
 // Windows registers its native desktop integrations at startup.
-var startNativeTray func(*ui) func()
+var startNativeTray func(*ui) *nativeTray
 var setNativeTitleBarTheme func(*gtk.ApplicationWindow, bool)
 
 // AppID is the GApplication identifier (single instance per session).
@@ -331,12 +337,13 @@ type ui struct {
 	chatRelayout func() // re-applies the chat-list split (UI scale changes)
 
 	// Extension surfaces (sidepanel.go, pages.go).
-	panel          *sidePanelHost
-	fullPages      *pageHost
-	contentPage    *contentHost
-	closeToTray    bool // Settings.MinimizeToTray: closing hides to the tray
-	trayRunning    bool // a tray is available to restore the window
-	stopNativeTray func()
+	panel       *sidePanelHost
+	fullPages   *pageHost
+	contentPage *contentHost
+	closeToTray bool   // Settings.MinimizeToTray: closing hides to the tray
+	trayIcon    string // Settings.TrayIcon
+	trayRunning bool   // a tray is available to restore the window
+	nativeTray  *nativeTray
 
 	// Screenshot action (Options.Show): started once the UI is ready.
 	showStarted, showDone bool
@@ -353,6 +360,7 @@ type ui struct {
 	toastBtn   *actionToast      // toast_action.go; nil until the first
 	focus      latest            // SetWindowFocused calls
 	visible    latest            // SetWindowVisible calls
+	trayLook   latest            // SetTrayIcon calls
 	notified   map[string]string // chat ID -> message ID of the notification shown
 	logouts    int               // EventLoggedOut count: notifications prepared before one are dropped
 
@@ -384,7 +392,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		prefs = *opts.prefs
 	}
 	u.c.prefsState().cur = prefs
-	u.closeToTray = prefs.MinimizeToTray
+	u.closeToTray, u.trayIcon = prefs.MinimizeToTray, prefs.TrayIcon
 
 	assets, err := prepareAssets()
 	if err != nil {
@@ -432,6 +440,7 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 	u.build()
 	u.theme.onChange = func() {
 		syncTitleBar()
+		u.showTrayIcon()
 		u.chatView.restyle() // link colors follow the theme
 	}
 	u.installShortcuts()
@@ -455,8 +464,9 @@ func newUI(app *gtk.Application, b model.Backend, opts Options, exit *int) (*ui,
 		if linuxDesktop {
 			u.startTray()
 		} else if startNativeTray != nil {
-			u.stopNativeTray = startNativeTray(u)
+			u.nativeTray = startNativeTray(u)
 		}
+		u.showTrayIcon()
 	}
 	runStartup(extensions, u.c.host())
 	u.window.Present()
@@ -476,13 +486,26 @@ func (u *ui) closeRequested() bool {
 }
 
 // applyPrefs applies the window-level effects of s (Host.ApplyPrefs):
-// the theme (unless --theme forced light/dark) and close-to-tray. Enter
-// to send is read by the composer; the language applies at the next
-// start.
+// the theme (unless --theme forced light/dark), close-to-tray and the tray
+// icon. Enter to send is read by the composer; the language applies at the
+// next start.
 func (u *ui) applyPrefs(s model.Settings) {
-	u.closeToTray = s.MinimizeToTray
+	u.closeToTray, u.trayIcon = s.MinimizeToTray, s.TrayIcon
 	if u.theme != nil {
 		u.theme.setMode(effectiveTheme(u.opts.Theme, s.Theme))
+		u.showTrayIcon()
+	}
+}
+
+// showTrayIcon gives the tray, whoever draws it, the icon for the setting and
+// the light or dark mode now shown. Main thread.
+func (u *ui) showTrayIcon() {
+	style := model.TrayIconStyle(u.trayIcon, u.theme.isDark())
+	if u.nativeTray != nil {
+		u.nativeTray.setIcon(style)
+	}
+	if h, ok := u.b.(windowHost); ok {
+		u.trayLook.run(func() { h.SetTrayIcon(style) })
 	}
 }
 
@@ -492,6 +515,7 @@ type windowHost interface {
 	SetWindowHandler(func(model.WindowCommand))
 	StartTray(env []string) error // env: the helper's environment (nil = ours)
 	SetWindowVisible(visible bool)
+	SetTrayIcon(style string) // one of trayicon.Styles
 }
 
 // trayMenu is the text of the tray menu, on every system.
@@ -837,13 +861,6 @@ func (u *ui) installShortcuts() {
 
 	ctrl := gtk.NewShortcutController()
 	ctrl.SetScope(gtk.ShortcutScopeManaged)
-	ctrl.AddShortcut(gtk.NewShortcut(
-		gtk.NewShortcutTriggerParseString("<Control><Shift>d"),
-		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool {
-			u.theme.toggle()
-			return true
-		}),
-	))
 	// Escape closes the top full page, else the side panel (a widget with
 	// focus inside them handles it first).
 	ctrl.AddShortcut(gtk.NewShortcut(
@@ -858,6 +875,22 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
 	))
 	u.window.AddController(ctrl)
+	u.takeThemeKeys(&u.window.Window)
+}
+
+// takeThemeKeys switches the theme with Ctrl+Shift+D in w. Every GTK window
+// has these keys for its inspector and looks at them before a shortcut added
+// to it, so they arrive as its enable-debugging signal (toggle = true). GTK
+// opens the inspector whatever a handler returns, unless the signal is
+// stopped. The inspector's other keys, Ctrl+Shift+I (false), stay with GTK.
+func (u *ui) takeThemeKeys(w *gtk.Window) {
+	w.ConnectEnableDebugging(func(toggle bool) bool {
+		if toggle {
+			w.StopEmission("enable-debugging")
+			u.theme.toggle()
+		}
+		return toggle
+	})
 }
 
 // Keep focus in place for Tab, Shift+Tab and Ctrl+Tab. The composer
@@ -1145,9 +1178,9 @@ func (u *ui) loadChats() {
 }
 
 func (u *ui) shutdown() {
-	if u.stopNativeTray != nil {
-		u.stopNativeTray()
-		u.stopNativeTray = nil
+	if u.nativeTray != nil {
+		u.nativeTray.stop()
+		u.nativeTray = nil
 		u.trayRunning = false
 	}
 	if h, ok := u.b.(windowHost); ok {

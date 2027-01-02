@@ -487,7 +487,10 @@ preview a new picture before saving, remove the current one or copy your
 phone number. Manage reserved usernames on your phone.
 
 - **General** includes language, font size, start at login, close to tray,
-  theme and [renderer](#rendering-and-memory). Change text size with
+  theme and [renderer](#rendering-and-memory). **Tray icon** is
+  white in the dark mode and the app's own icon in the light mode. You can also
+  always show one of them, or a black one: the icon does not follow the colour
+  of the panel, only the theme of the app. Change text size with
   `Ctrl++` and `Ctrl+-`, reset with `Ctrl+0` and switch themes with
   `Ctrl+Shift+D`. Until you choose a language, the app uses the one of your
   system if it is translated. Restart to apply language or renderer

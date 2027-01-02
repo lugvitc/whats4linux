@@ -34,6 +34,7 @@ type columnState struct {
 	bubbles []columnBubble
 	tails   [][2]float64 // left and right edge of each bubble tail
 	sides   int          // hover side slots (quick react) that take room
+	tailGap bool         // a tail does not overlap its bubble
 }
 
 // columnOf reads the message column of the open chat. Edges are relative
@@ -59,6 +60,11 @@ func columnOf(u *ui) columnState {
 				fit: float64(b.Width()) < float64(w.Width())-0.5,
 			})
 		case w.HasCSSClass("bubble-tail"):
+			// The tail and body snap independently at fractional scales.
+			body, ok := gtk.BaseWidget(gtk.BaseWidget(w.Parent()).FirstChild()).ComputeBounds(v.scroll)
+			if !ok || min(body.X()+body.Width(), b.X()+b.Width())-max(body.X(), b.X()) < 0.5 {
+				st.tailGap = true
+			}
 			st.tails = append(st.tails, [2]float64{float64(b.X()), float64(b.X() + b.Width())})
 		case w.HasCSSClass("bubble-slot-side"):
 			st.sides++
@@ -89,6 +95,9 @@ func (st columnState) problem() string {
 		if gap := width - b.right; b.out && !b.fit && math.Abs(gap-bubbleMargin) > 0.5 {
 			return fmt.Sprintf("sent bubble ends %.1f px before the edge, want %d", gap, bubbleMargin)
 		}
+	}
+	if st.tailGap {
+		return "bubble tail does not overlap the body"
 	}
 	for _, t := range st.tails {
 		if t[0] < -0.5 || t[1] > width+0.5 {

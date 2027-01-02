@@ -359,26 +359,31 @@ func TestNotifications(t *testing.T) {
 	if rec.count() != 2 {
 		t.Fatalf("switch off: %d notifications, want 2 (sound only)", rec.count())
 	}
-	if reply, ok := b.trayCommandHandler(trayCmdGetNotifState); !ok || reply != trayNotifStateOff {
-		t.Fatalf("tray state %q %v", reply, ok)
+	tray := &fakeTray{}
+	b.tray = tray
+	if !b.trayCommandHandler(trayCmdGetNotifState) {
+		t.Fatal("state query rejected")
 	}
-	if _, ok := b.trayCommandHandler(trayCmdToggleNotifications); !ok || !b.NotificationsEnabled() {
+	if !b.trayCommandHandler(trayCmdToggleNotifications) || !b.NotificationsEnabled() {
 		t.Fatal("tray toggle failed")
 	}
-	if reply, _ := b.trayCommandHandler(trayCmdGetNotifState); reply != trayNotifStateOn {
-		t.Fatalf("tray state %q", reply)
+	if !b.trayCommandHandler(trayCmdGetNotifState) {
+		t.Fatal("state query rejected")
+	}
+	if want := []string{trayNotifStateOff, trayNotifStateOn, trayNotifStateOn}; !reflect.DeepEqual(tray.sent, want) {
+		t.Fatalf("tray got %q, want %q", tray.sent, want)
 	}
 	// Without a UI handler the window commands are accepted and dropped.
 	for _, c := range []string{trayCmdShow, trayCmdHide, trayCmdQuit} {
-		if _, ok := b.trayCommandHandler(c); !ok {
+		if !b.trayCommandHandler(c) {
 			t.Errorf("%s rejected", c)
 		}
 	}
 	var got []model.WindowCommand
 	b.SetWindowHandler(func(c model.WindowCommand) { got = append(got, c) })
 	for _, c := range []string{trayCmdShow, trayCmdHide, trayCmdQuit} {
-		if reply, ok := b.trayCommandHandler(c); !ok || reply != "" {
-			t.Errorf("%s: %q %v", c, reply, ok)
+		if !b.trayCommandHandler(c) {
+			t.Errorf("%s rejected", c)
 		}
 	}
 	if want := []model.WindowCommand{model.WindowShow, model.WindowHide, model.WindowQuit}; !reflect.DeepEqual(got, want) {
@@ -389,7 +394,7 @@ func TestNotifications(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatal("removed handler still called")
 	}
-	if _, ok := b.trayCommandHandler("bogus"); ok {
+	if b.trayCommandHandler("bogus") {
 		t.Error("unknown command accepted")
 	}
 }

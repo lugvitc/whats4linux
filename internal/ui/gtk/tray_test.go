@@ -11,6 +11,7 @@ import (
 	"github.com/lugvitc/whats4linux/internal/i18n"
 	"github.com/lugvitc/whats4linux/internal/model"
 	"github.com/lugvitc/whats4linux/shared/socket"
+	"github.com/lugvitc/whats4linux/shared/trayicon"
 )
 
 // trayBackend is a stubBackend with the windowHost tray hooks.
@@ -22,6 +23,7 @@ type trayBackend struct {
 }
 
 func (b *trayBackend) SetWindowVisible(bool) {}
+func (b *trayBackend) SetTrayIcon(string)    {}
 
 func (b *trayBackend) SetWindowHandler(func(model.WindowCommand)) {}
 func (b *trayBackend) StartTray(env []string) error {
@@ -133,21 +135,23 @@ func useTestLanguage(t *testing.T, tag string, catalog map[string]string) {
 	t.Cleanup(func() { _ = i18n.SetLanguage(prev) })
 }
 
-// trayWindowBackend records the window states reported for the tray menu.
+// trayWindowBackend records the window states and icons reported for the tray.
 type trayWindowBackend struct {
 	*extBackend
 	visible chan bool
+	icon    chan string
 }
 
 func (b *trayWindowBackend) SetWindowHandler(func(model.WindowCommand)) {}
 func (b *trayWindowBackend) StartTray([]string) error                   { return nil }
 func (b *trayWindowBackend) SetWindowVisible(v bool)                    { b.visible <- v }
+func (b *trayWindowBackend) SetTrayIcon(style string)                   { b.icon <- style }
 
 // The tray menu offers Open or Hide by the window's real state, so every way
 // of showing and hiding the window is reported, once per change.
 func TestWindowVisibilityReported(t *testing.T) {
 	isolateExtensions(t)
-	b := &trayWindowBackend{newExtBackend(), make(chan bool, 16)}
+	b := &trayWindowBackend{newExtBackend(), make(chan bool, 16), make(chan string, 16)}
 	expect := func(what string, want bool) {
 		select {
 		case got := <-b.visible:
@@ -198,4 +202,52 @@ func TestHelperEnv(t *testing.T) {
 	if got := helperEnv(nil, []string{"A"}); got == nil || len(got) != 0 {
 		t.Fatalf("empty env must stay explicit (non-nil): %#v", got)
 	}
+}
+
+// A tray the app draws itself follows the setting and the light or dark mode at
+// once.
+func TestNativeTrayIcon(t *testing.T) {
+	var got string
+	u := &ui{theme: &theme{mode: "light", window: &classRecorder{}}, nativeTray: &nativeTray{setIcon: func(style string) { got = style }}}
+	s := model.DefaultSettings()
+	for _, s.Theme = range []string{"light", "dark"} {
+		for _, s.TrayIcon = range model.TrayIcons {
+			u.applyPrefs(s)
+			if want := model.TrayIconStyle(s.TrayIcon, s.Theme == "dark"); got != want {
+				t.Errorf("%s, %s: shown %q, want %q", s.Theme, s.TrayIcon, got, want)
+			}
+		}
+	}
+	(&ui{theme: u.theme}).applyPrefs(s) // no tray
+}
+
+// The tray helper is told too, at the start and whenever the mode changes.
+func TestTrayIconReported(t *testing.T) {
+	isolateExtensions(t)
+	b := &trayWindowBackend{newExtBackend(), make(chan bool, 16), make(chan string, 16)}
+	expect := func(what, want string) {
+		select {
+		case got := <-b.icon:
+			if got != want {
+				failf("%s: reported %q, want %q", what, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			failf("%s: not reported", what)
+		}
+	}
+	runUISteps(t, b, Options{}, steps(
+		stepLoaded,
+		uiStep{"icon", func(u *ui) bool {
+			s := u.c.host().Prefs()
+			expect("start", model.TrayIconStyle(s.TrayIcon, u.theme.isDark()))
+			for range 2 { // both ways, as with Ctrl+Shift+D
+				u.theme.toggle()
+				expect("mode switched", model.TrayIconStyle(model.TrayIconAuto, u.theme.isDark()))
+			}
+			s.Theme, s.TrayIcon = u.theme.mode, trayicon.Black
+			u.applyPrefs(s)
+			expect("black chosen", trayicon.Black)
+			return true
+		}},
+	)...)
 }

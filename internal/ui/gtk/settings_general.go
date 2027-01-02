@@ -1,7 +1,7 @@
 package gtkui
 
 // Settings → General (React GeneralSettingsScreen.tsx): start at login,
-// minimize to tray, language, font size, the zoom hint, and the GSK
+// minimize to tray, the tray icon, language, font size, the zoom hint, and the GSK
 // renderer (applies after a restart).
 
 import (
@@ -32,6 +32,13 @@ func settingsGeneralRows(*Host) []settingsRow {
 		rows = append(rows, settingsToggleRow("minimize-to-tray", i18n.T("Minimize to system tray"), i18n.Tf("Keep %s running when you close the window", appName),
 			func(s model.Settings) bool { return s.MinimizeToTray },
 			func(s *model.Settings, on bool) { s.MinimizeToTray = on }, settingsToggleOpts{}))
+		icons := make([]string, len(model.TrayIcons))
+		for i, icon := range model.TrayIcons {
+			icons[i] = view.TrayIconLabel(icon)
+		}
+		rows = append(rows, settingsDropdownRow("tray-icon", i18n.T("Tray icon"), icons,
+			func(s model.Settings) int { return slices.Index(model.TrayIcons, s.TrayIcon) },
+			func(s *model.Settings, i int) { s.TrayIcon = model.TrayIcons[i] }))
 	}
 
 	langs := languageOptions()
