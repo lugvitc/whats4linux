@@ -54,9 +54,9 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 	off := map[string]bool{
 		"BlockUnknown": d.BlockUnknown, "DisableLinkPreviews": d.DisableLinkPreviews,
-		"AskDownloadLocation": d.AskDownloadLocation,
-		"StartAtLogin":        d.StartAtLogin, "MinimizeToTray": d.MinimizeToTray,
+		"StartAtLogin": d.StartAtLogin, "MinimizeToTray": d.MinimizeToTray,
 		"SecurityNotifications": d.SecurityNotifications,
+		"AskDownloadLocation":   d.AskDownloadLocation,
 		"ReplyToSelection":      d.ReplyToSelection,
 	}
 	for k, v := range off {
