@@ -13,7 +13,7 @@ func TestEventCalendar(t *testing.T) {
 	start := time.Date(2026, 12, 28, 19, 0, 0, 0, time.FixedZone("Local", 19800))
 	ev := model.CalendarEvent{ID: "abc", ChatID: "group@g.us", StartAt: start, EndAt: start.Add(time.Hour),
 		Title: "Call, team; one", Description: strings.Repeat("🎉", 30) + "\r\nEND:VEVENT\nBEGIN:VEVENT", Location: "Room\\2",
-		JoinLink: "https://call.whatsapp.com/video/abcd"}
+		JoinLink: "https://call.whatsapp.com/video/AAAAAAAAAAAAAAAAAAAAAA"}
 	raw := eventCalendar(ev, start)
 	if !utf8.ValidString(raw) {
 		t.Fatal("split UTF-8")
@@ -34,6 +34,19 @@ func TestEventCalendar(t *testing.T) {
 	}
 }
 
+// Whoever sends an event writes its link. It must not add lines to the file.
+func TestEventCalendarHostileLink(t *testing.T) {
+	start := time.Date(2027, 1, 3, 9, 0, 0, 0, time.UTC)
+	for _, tail := range []string{"#\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Another", "#\nATTENDEE:x", "#\rATTENDEE:x", "?a=b", "#"} {
+		ev := model.CalendarEvent{ID: "abc", ChatID: "group@g.us", StartAt: start, Title: "Call", JoinLink: "https://call.whatsapp.com/video/AAAAAAAAAAAAAAAAAAAAAA" + tail}
+		want := ev
+		want.JoinLink = ""
+		if raw := eventCalendar(ev, start); raw != eventCalendar(want, start) {
+			t.Errorf("link with %q got into the file:\n%s", tail, raw)
+		}
+	}
+}
+
 func TestEventFilters(t *testing.T) {
 	now := time.Now()
 	future := now.Add(time.Hour)
@@ -43,7 +56,7 @@ func TestEventFilters(t *testing.T) {
 		{ID: "host", FromMe: true, StartAt: future, IsCall: true},
 		{ID: "legacy", Legacy: true, StartAt: future},
 		{ID: "ongoing", StartAt: now.Add(-time.Hour), EndAt: future, ChatName: "Remote team"},
-		{ID: "answer", StartAt: future, JoinLink: "https://call.whatsapp.com/voice/abcd", SelfRSVP: model.EventRSVPMaybe},
+		{ID: "answer", StartAt: future, JoinLink: "https://call.whatsapp.com/voice/AAAAAAAAAAAAAAAAAAAAAA", SelfRSVP: model.EventRSVPMaybe},
 	}
 	up, past := partitionEvents(rows, eventsFilterAll, "", now)
 	if len(up) != 4 || len(past) != 2 || up[0].ID != "ongoing" {

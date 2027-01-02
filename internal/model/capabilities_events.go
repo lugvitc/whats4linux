@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -115,19 +114,6 @@ type EventResponder interface {
 // Optional interface asserted on Backend; never call on the GTK main thread.
 type EventEditor interface {
 	EditEvent(ctx context.Context, chatID, eventID string, ev NewEvent) (CalendarEvent, error)
-}
-
-// ValidCallLink restricts event actions to HTTPS WhatsApp call links.
-func ValidCallLink(raw string) bool {
-	if len(raw) > 512 || !utf8.ValidString(raw) {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "call.whatsapp.com") || u.User != nil {
-		return false
-	}
-	kind, code, ok := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
-	return ok && (kind == "video" || kind == "voice" || kind == "audio") && code != "" && !strings.ContainsAny(code, "/ \t\r\n")
 }
 
 type EventGuest struct {

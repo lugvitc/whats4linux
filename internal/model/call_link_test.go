@@ -20,6 +20,9 @@ func TestParseCallLink(t *testing.T) {
 		if l.URL() != raw {
 			t.Fatalf("%s became %s", raw, l.URL())
 		}
+		if !ValidCallLink(raw) {
+			t.Fatalf("%s is not valid", raw)
+		}
 	}
 }
 
@@ -53,12 +56,17 @@ func TestParseCallLinkRefuses(t *testing.T) {
 		"escaped token":      "https://call.whatsapp.com/voice/%41bCdEfGhIjKlMnOpQr12",
 		"letters of others":  "https://call.whatsapp.com/voice/ÄbCdEfGhIjKlMnOpQrSt12",
 		"line break":         good + "\n",
+		"hidden lines":       good + "#\r\nEND:VEVENT\r\nBEGIN:VEVENT",
+		"empty fragment":     good + "#",
 		"space before":       " " + good,
 		"two lines":          "x\n" + good,
 		"not UTF-8":          "https://call.whatsapp.com/voice/\xff" + testCallToken[1:],
 	} {
 		if l, err := ParseCallLink(raw); !errors.Is(err, ErrCallLinkInvalid) || l != (CallLink{}) {
 			t.Errorf("%s: %+v, %v", name, l, err)
+		}
+		if ValidCallLink(raw) {
+			t.Errorf("%s is valid", name)
 		}
 	}
 }
