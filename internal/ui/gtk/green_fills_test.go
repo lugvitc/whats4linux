@@ -83,7 +83,7 @@ func TestCSSLightThemeGreens(t *testing.T) {
 			}
 		}
 		// What sits on the green has the colour that goes with it.
-		if c, ok := r.decl["color"]; ok && bg == "var(--accent)" && c != "var(--on-accent)" && name != ".login-logo" {
+		if c, ok := r.decl["color"]; ok && bg == "var(--accent)" && c != "var(--on-accent)" {
 			t.Errorf("%s: %s: color %s on the accent green, want var(--on-accent)", r.file, name, c)
 		}
 	}

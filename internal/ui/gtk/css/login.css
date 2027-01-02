@@ -41,9 +41,9 @@
 .login-logo {
   min-width: 40px;
   min-height: 40px;
-  border-radius: 20px;
+  border-radius: 10px;
   background-color: var(--accent);
-  color: #ffffff;
+  -gtk-icon-size: 34px;
 }
 
 .login-title {

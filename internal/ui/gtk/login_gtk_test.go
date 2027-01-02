@@ -7,6 +7,8 @@ package gtkui
 import (
 	"testing"
 
+	"github.com/diamondburned/gotk4/pkg/gtk/v4"
+
 	"github.com/lugvitc/whats4linux/internal/model"
 )
 
@@ -154,5 +156,21 @@ func TestConnBanner(t *testing.T) {
 	b.Show("")
 	if b.Visible() {
 		t.Fatal("banner kept after Show(\"\")")
+	}
+}
+
+// The logo is our own picture: a handset in a circle is another app's.
+func TestLoginLogo(t *testing.T) {
+	testUI(t)
+	l := NewLoginView(&Context{})
+	logo, ok := findClass(l.Root, "login-logo").(*gtk.Image)
+	if !ok {
+		t.Fatal("no logo")
+	}
+	if logo.Paintable() == nil {
+		t.Fatalf("the logo is not a picture of ours but the icon %q", logo.IconName())
+	}
+	if n := logo.PixelSize(); n != -1 {
+		t.Errorf("a fixed size of %d does not follow the font size", n)
 	}
 }
