@@ -1193,14 +1193,27 @@ func TestThemeToggleSaves(t *testing.T) {
 		}},
 		uiStep{"saved", func(u *ui) bool { return b.lastSave().Theme == u.theme.mode }},
 	)...)
-	// A forced --theme keeps the toggle local.
+	// With a forced --theme the keys change it for this run only, and another
+	// setting does not undo that.
 	setTestIsolate(t)
 	b2 := newSetTestBackend()
 	runUISteps(t, b2, Options{Theme: "light"}, steps(
 		stepLoaded,
 		uiStep{"forced", func(u *ui) bool {
-			if u.theme.onToggled != nil {
-				failf("hooked with a forced theme")
+			h := u.c.host()
+			saved := h.Prefs().Theme
+			for _, dark := range []bool{true, false} {
+				u.theme.toggle()
+				settingsPrefsOf(h).Update(func(s model.Settings) model.Settings {
+					s.MinimizeToTray = !s.MinimizeToTray
+					return s
+				}, nil)
+				if u.theme.isDark() != dark {
+					failf("another setting undid the keys: dark %v", u.theme.isDark())
+				}
+			}
+			if got := h.Prefs().Theme; got != saved {
+				failf("saved %q, want %q", got, saved)
 			}
 			return true
 		}},

@@ -861,13 +861,6 @@ func (u *ui) installShortcuts() {
 
 	ctrl := gtk.NewShortcutController()
 	ctrl.SetScope(gtk.ShortcutScopeManaged)
-	ctrl.AddShortcut(gtk.NewShortcut(
-		gtk.NewShortcutTriggerParseString("<Control><Shift>d"),
-		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool {
-			u.theme.toggle()
-			return true
-		}),
-	))
 	// Escape closes the top full page, else the side panel (a widget with
 	// focus inside them handles it first).
 	ctrl.AddShortcut(gtk.NewShortcut(
@@ -882,6 +875,22 @@ func (u *ui) installShortcuts() {
 		gtk.NewCallbackAction(func(gtk.Widgetter, *glib.Variant) bool { return u.c.host().runChatBack() }),
 	))
 	u.window.AddController(ctrl)
+	u.takeThemeKeys(&u.window.Window)
+}
+
+// takeThemeKeys switches the theme with Ctrl+Shift+D in w. Every GTK window
+// has these keys for its inspector and looks at them before a shortcut added
+// to it, so they arrive as its enable-debugging signal (toggle = true). GTK
+// opens the inspector whatever a handler returns, unless the signal is
+// stopped. The inspector's other keys, Ctrl+Shift+I (false), stay with GTK.
+func (u *ui) takeThemeKeys(w *gtk.Window) {
+	w.ConnectEnableDebugging(func(toggle bool) bool {
+		if toggle {
+			w.StopEmission("enable-debugging")
+			u.theme.toggle()
+		}
+		return toggle
+	})
 }
 
 // Keep focus in place for Tab, Shift+Tab and Ctrl+Tab. The composer

@@ -125,6 +125,7 @@ func newCallWindow(ctl *callCtl, app *gtk.Application, c model.Call) *callWindow
 	w.win.SetDefaultSize(fitToMonitors(scaleSize(callWindowWidth, pc), scaleSize(callWindowHeight, pc), displayMonitors()))
 	w.win.SetChild(w.build())
 	quietPointerPopovers(&w.win.Window)
+	w.h.u.takeThemeKeys(&w.win.Window)
 
 	w.win.ConnectCloseRequest(func() bool {
 		ctl.closeWindow()
