@@ -267,6 +267,10 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	hadUnread := false
+	if ch, e := b.st().Chat(chatID); e == nil {
+		hadUnread = ch.Unread > 0
+	}
 	if err := b.clearUnread(chatID); err != nil {
 		return err
 	}
@@ -276,9 +280,9 @@ func (b *Backend) MarkRead(ctx context.Context, chatID string, messageIDs []stri
 	// read when the window regains focus withdraws its notification).
 	b.publishChatUpdate(chatID)
 	// Receipts first (senders see blue ticks at once), then the app-state
-	// patch telling our other devices the marked chat was read.
+	// patch telling our other devices the chat was read.
 	err := b.sendReadReceipts(ctx, chatID, messageIDs)
-	if marked {
+	if marked || hadUnread {
 		b.syncMarkRead(ctx, chatID)
 	}
 	return err

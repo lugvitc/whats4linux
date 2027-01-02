@@ -110,6 +110,12 @@ type Sidebar struct {
 	// OnRename receives a newer value of a transient chat or a channel
 	// (its name arrived after it was opened).
 	OnRename func(chat model.Chat)
+
+	// Select chats multi-select mode (sidebar_menu.go).
+	selectMode  bool
+	selectedIDs map[string]bool
+	selectBar   *gtk.Box
+	selectCount *gtk.Label
 }
 
 // Each page owns its scroller and row factory. GTK can bind or tear down
@@ -348,6 +354,10 @@ func (s *Sidebar) escape() bool {
 		s.compose.back()
 		return true
 	}
+	if s.selectMode {
+		s.setSelectMode(false)
+		return true
+	}
 	if !s.list.archived {
 		return false
 	}
@@ -430,20 +440,7 @@ func (s *Sidebar) newHeaderMenu() gtk.Widgetter {
 	mb.SetVAlign(gtk.AlignCenter)
 	mb.SetAlwaysShowArrow(false)
 	mb.SetChild(newIcon(iconMenu, headerIconSize, ""))
-	menu := headerMenuModel()
-	if _, ok := s.c.Backend.(model.GroupManager); ok {
-		menu.Prepend(i18n.T("New group"), "groups.create")
-		group := gio.NewSimpleActionGroup()
-		create := gio.NewSimpleAction("create", nil)
-		create.ConnectActivate(func(*glib.Variant) { s.ShowTab(tabChats); s.openCompose(); s.compose.newGroup() })
-		group.AddAction(create)
-		mb.InsertActionGroup("groups", group)
-	}
-	mb.SetMenuModel(menu)
-	if pop := mb.Popover(); pop != nil {
-		pop.AddCSSClass("chat-menu")
-		pop.SetHasArrow(false)
-	}
+	mb.SetPopover(s.newHeaderMenuPopover())
 	guardMenuButton(mb)
 	s.headerMenu = mb
 	return mb
@@ -921,6 +918,10 @@ func (s *Sidebar) RefreshAvatar(jid string) {
 // Backend.MarkRead) and calls OnSelect.
 // Unknown IDs are ignored.
 func (s *Sidebar) Select(chatID string) {
+	if s.selectMode {
+		s.toggleSelectChat(chatID)
+		return
+	}
 	prev, _ := s.list.chat(chatID)
 	chat, ok := s.list.selectChat(chatID)
 	if !ok {
